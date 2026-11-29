@@ -104,6 +104,18 @@ test("e5 prefixes are counted as sent by the local backend", () => {
   expect(queryPrefixSentByProvider("local", "Q: ")).toBe("");
 });
 
+test("a symmetric call (no kind) gets the query prefix, as the e5 card prescribes", () => {
+  const p = new LocalTransformerProvider(localConfig()) as unknown as {
+    prefixFor(kind?: "query" | "passage"): string;
+  };
+  expect(p.prefixFor()).toBe(E5_QUERY_PREFIX);
+  expect(p.prefixFor("passage")).toBe(E5_PASSAGE_PREFIX);
+  const plain = new LocalTransformerProvider(
+    localConfig({ localModel: "BAAI/bge-m3" }),
+  ) as unknown as { prefixFor(kind?: "query" | "passage"): string };
+  expect(plain.prefixFor()).toBe("");
+});
+
 test("empty input embeds to nothing without loading a model", async () => {
   const p = new LocalTransformerProvider(localConfig({ localModel: "no/such-model" }));
   expect(await p.embed([])).toEqual([]);

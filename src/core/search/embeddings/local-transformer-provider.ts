@@ -191,7 +191,11 @@ export class LocalTransformerProvider implements EmbeddingProvider {
   private prefixFor(kind: EmbedKind | undefined): string {
     if (kind === "query") return this.queryPrefix;
     if (kind === "passage") return this.passagePrefix;
-    return "";
+    // No kind = a symmetric comparison (entity, principle and document
+    // dedup embed both sides the same way). The e5 model card: "Use
+    // 'query: ' prefix for symmetric tasks such as semantic similarity".
+    // Models without asymmetric prefixes resolve "" here anyway.
+    return this.queryPrefix;
   }
 
   async embed(
