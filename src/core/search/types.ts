@@ -1577,6 +1577,13 @@ export interface ResolvedEmbeddingConfig {
   readonly provider: EmbeddingProviderName;
   readonly baseUrl: string | null;
   readonly model: string | null;
+  /**
+   * Fork (local-transformer embeddings): the transformer the `local`
+   * provider runs in-process (`embedding_local_model`). Absent keeps the
+   * hashing embedder. Read through `isLocalTransformer` /
+   * `localEmbeddingModel` in `embeddings/signature.ts`.
+   */
+  readonly localModel?: string;
   readonly apiKey: string | null;
   /**
    * Ordered API-key failover list (multi-key fallback). When present and

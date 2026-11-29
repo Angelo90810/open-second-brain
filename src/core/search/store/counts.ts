@@ -24,7 +24,8 @@ import {
   NON_ASCII_CEILING_COEFFICIENT,
   textExtent,
   utf8ByteFloorUnderTokenBudget,
-  LOCAL_EMBEDDING_MODEL,
+  isLocalTransformer,
+  localEmbeddingModel,
 } from "../embeddings/signature.ts";
 import { LOCAL_DEFAULT_DIMENSION } from "../embeddings/local-provider.ts";
 import type { ResolvedEmbeddingConfig } from "../types.ts";
@@ -55,8 +56,9 @@ export function staleBaseline(
   db: Database,
   semantic: Pick<ResolvedEmbeddingConfig, "provider" | "model" | "dimension">,
 ): StaleBaseline {
-  const local = semantic.provider === "local";
-  const model = local ? LOCAL_EMBEDDING_MODEL : (semantic.model ?? null);
+  const local = semantic.provider === "local" && !isLocalTransformer(semantic);
+  const model =
+    semantic.provider === "local" ? localEmbeddingModel(semantic) : (semantic.model ?? null);
   if (semantic.dimension !== null && semantic.dimension !== undefined) {
     return { model, dimension: semantic.dimension };
   }

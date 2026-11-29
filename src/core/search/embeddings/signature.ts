@@ -29,6 +29,38 @@ export interface EmbeddingIdentity {
 /** Model name produced by the offline local embedder (priced at 0). */
 export const LOCAL_EMBEDDING_MODEL = "hashing-ngram-v1";
 
+/** Config key / env var that opt the `local` provider into a transformer. */
+export const LOCAL_MODEL_KEY = "embedding_local_model";
+export const LOCAL_MODEL_ENV = "OPEN_SECOND_BRAIN_EMBEDDING_LOCAL_MODEL";
+
+/**
+ * True when the `local` provider is opted into the in-process transformer
+ * (fork: local-transformer embeddings) through its OWN key,
+ * `embedding_local_model`. `embedding_model` keeps its contract - the
+ * `local` provider ignores it - so a stale remote model string left in a
+ * config never silently switches the local embedder. Without the key (or
+ * with the hashing model's own name) the hashing embedder stays in charge.
+ */
+export function isLocalTransformer(semantic: {
+  readonly provider: string;
+  readonly localModel?: string;
+}): boolean {
+  if (semantic.provider !== "local") return false;
+  const model = semantic.localModel?.trim() ?? "";
+  return model !== "" && model !== LOCAL_EMBEDDING_MODEL;
+}
+
+/**
+ * The model the `local` provider embeds with: the configured transformer
+ * model, or the hashing model when none is configured.
+ */
+export function localEmbeddingModel(semantic: {
+  readonly provider: string;
+  readonly localModel?: string;
+}): string {
+  return isLocalTransformer(semantic) ? semantic.localModel!.trim() : LOCAL_EMBEDDING_MODEL;
+}
+
 /** Sentinel for a null model/dimension so signatures stay parseable. */
 const NULL_FIELD = "?";
 

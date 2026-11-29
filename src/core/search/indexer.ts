@@ -31,7 +31,11 @@ import { sha256Hex } from "../integrity/digest.ts";
 import { parseAuthoredAtSeconds } from "./authored-at.ts";
 import { CHUNKER_VERSION, chunkMarkdown } from "./chunker.ts";
 import { expandTextForCjkFts } from "./cjk-tokenizer.ts";
-import { effectiveInputWindowTokens, passagePrefixSentByProvider } from "./embeddings/presets.ts";
+import {
+  effectiveInputWindowTokens,
+  findEmbeddingPreset,
+  passagePrefixSentByProvider,
+} from "./embeddings/presets.ts";
 import {
   activeEmbeddingModel,
   activeSpendQuote,
@@ -53,6 +57,8 @@ import { resolveProviderConsent, providerConsentIsDeclined } from "./provider-co
 import {
   embeddingSignature,
   isStaleSignature,
+  isLocalTransformer,
+  localEmbeddingModel,
   MODEL_NATIVE_DIMENSION,
   textExtent,
   tokenHoldFloor,
@@ -1054,7 +1060,7 @@ function censusChunkWindow(
   storedModel: string | null,
 ): ChunkWindowCensus | null {
   if (!config.semantic.enabled) return null;
-  if (config.semantic.provider === "local") return null;
+  if (config.semantic.provider === "local" && !isLocalTransformer(config.semantic)) return null;
   const chunksMeasured = store.chunkCount();
   if (chunksMeasured === 0) return null;
 
@@ -1071,7 +1077,11 @@ function censusChunkWindow(
   // report an overflow nobody can hit.
   const tally = store.chunkWindowTally(
     windowTokens,
-    passagePrefixSentByProvider(config.semantic.provider, config.semantic.passagePrefix),
+    passagePrefixSentByProvider(
+      config.semantic.provider,
+      config.semantic.passagePrefix,
+      isLocalTransformer(config.semantic),
+    ),
   );
   if (tally.overWindow > 0) {
     return Object.freeze({
@@ -1270,7 +1280,11 @@ function partitionHeldChunks(
   // Charge the text the provider will actually receive: only
   // `openai-compat` prepends the configured passage prefix, and a
   // prefix nobody sends cannot push a chunk over a window.
-  const prefix = passagePrefixSentByProvider(semantic.provider, semantic.passagePrefix);
+  const prefix = passagePrefixSentByProvider(
+    semantic.provider,
+    semantic.passagePrefix,
+    isLocalTransformer(semantic),
+  );
   const embeddable: Array<PendingCensusEntry> = [];
   const held: HeldChunkRecord[] = [];
   for (const chunk of pending) {
@@ -2010,7 +2024,12 @@ function stagingEmbeddingDimension(
   model: string | null,
 ): EmbeddingIdentity["dimension"] {
   if (config.semantic.dimension !== null) return config.semantic.dimension;
-  if (config.semantic.provider === "local") return LOCAL_DEFAULT_DIMENSION;
+  if (config.semantic.provider === "local") {
+    if (!isLocalTransformer(config.semantic)) return LOCAL_DEFAULT_DIMENSION;
+    return (
+      findEmbeddingPreset(localEmbeddingModel(config.semantic))?.dimension ?? MODEL_NATIVE_DIMENSION
+    );
+  }
   return model === null ? null : MODEL_NATIVE_DIMENSION;
 }
 

@@ -42,7 +42,12 @@ import {
   EMBEDDING_PRICE_SOURCE,
   type PriceQuote,
 } from "./pricing.ts";
-import { estimateTokens, textExtent, tokenEstimateCeiling } from "./signature.ts";
+import {
+  estimateTokens,
+  isLocalTransformer,
+  textExtent,
+  tokenEstimateCeiling,
+} from "./signature.ts";
 
 /** What a query fit decided: the text to send and what it costs. */
 export interface QueryFit {
@@ -188,7 +193,11 @@ export function prepareQueryEmbed(
   const windowTokens = effectiveInputWindowTokens(config.semantic);
   const fit = fitQueryToWindow(
     query,
-    queryPrefixSentByProvider(config.semantic.provider, config.semantic.queryPrefix),
+    queryPrefixSentByProvider(
+      config.semantic.provider,
+      config.semantic.queryPrefix,
+      isLocalTransformer(config.semantic),
+    ),
     windowTokens,
   );
   if (fit.truncated && windowTokens !== null) {

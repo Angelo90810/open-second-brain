@@ -15,6 +15,7 @@
  * width, useful when setting `embedding_dimension` up front.
  */
 
+import { isLocalTransformer, localEmbeddingModel } from "./signature.ts";
 import type { EmbeddingProviderName, ResolvedEmbeddingConfig } from "../types.ts";
 
 /**
@@ -193,10 +194,16 @@ export const INPUT_WINDOW_TOKENS_KEY = "embedding_input_window_tokens";
  * census chunks against.
  */
 export function effectiveInputWindowTokens(
-  semantic: Pick<ResolvedEmbeddingConfig, "provider" | "model" | "inputWindowTokens">,
+  semantic: Pick<
+    ResolvedEmbeddingConfig,
+    "provider" | "model" | "inputWindowTokens" | "localModel"
+  >,
   model: string | null = semantic.model,
 ): number | null {
-  if (semantic.provider === "local") return null;
+  if (semantic.provider === "local") {
+    if (!isLocalTransformer(semantic)) return null;
+    return semantic.inputWindowTokens ?? declaredInputWindowTokens(localEmbeddingModel(semantic));
+  }
   return semantic.inputWindowTokens ?? declaredInputWindowTokens(model);
 }
 
@@ -232,14 +239,17 @@ export function isE5FamilyModel(model: string | null): boolean {
 export function passagePrefixSentByProvider(
   provider: EmbeddingProviderName,
   configuredPassagePrefix: string | undefined,
+  /** Fork: the `local` provider is running its transformer, which prefixes like openai-compat. */
+  localTransformer = false,
 ): string {
   switch (provider) {
     case "openai-compat":
       // Exactly `OpenAICompatProvider.prefixFor("passage")`: an absent
       // configured prefix is no prefix, an empty one is disabled.
       return configuredPassagePrefix ?? "";
-    case "zeroentropy":
     case "local":
+      return localTransformer ? (configuredPassagePrefix ?? "") : "";
+    case "zeroentropy":
     case "disabled":
       return "";
   }
@@ -257,13 +267,16 @@ export function passagePrefixSentByProvider(
 export function queryPrefixSentByProvider(
   provider: EmbeddingProviderName,
   configuredQueryPrefix: string | undefined,
+  /** Fork: the `local` provider is running its transformer, which prefixes like openai-compat. */
+  localTransformer = false,
 ): string {
   switch (provider) {
     case "openai-compat":
       // Exactly `OpenAICompatProvider.prefixFor("query")`.
       return configuredQueryPrefix ?? "";
-    case "zeroentropy":
     case "local":
+      return localTransformer ? (configuredQueryPrefix ?? "") : "";
+    case "zeroentropy":
     case "disabled":
       return "";
   }

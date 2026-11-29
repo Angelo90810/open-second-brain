@@ -69,7 +69,7 @@ import {
   type EmbeddingSunsetSurvey,
   type EmbeddingSunsetVerdict,
 } from "../../search/embeddings/sunset.ts";
-import { LOCAL_EMBEDDING_MODEL } from "../../search/embeddings/signature.ts";
+import { localEmbeddingModel } from "../../search/embeddings/signature.ts";
 import type { DoctorIssue } from "../types.ts";
 import type { DoctorCheck, DoctorCheckContext, DoctorFindings } from "./check.ts";
 import { pushUncertain } from "./uncertain-stream.ts";
@@ -211,7 +211,7 @@ export function makeEmbeddingSunsetCheck(
       // The local embedder ships inside this build and carries no model
       // string in the configuration, so it is named the way the index
       // names it rather than reported as unresolved.
-      const model = semantic.provider === "local" ? LOCAL_EMBEDDING_MODEL : semantic.model;
+      const model = semantic.provider === "local" ? localEmbeddingModel(semantic) : semantic.model;
       // The operator's layer, read straight off the context rather than
       // loaded here: `_brain.yaml` is already resolved once per pass, and
       // a second read could disagree with the one every other check saw.

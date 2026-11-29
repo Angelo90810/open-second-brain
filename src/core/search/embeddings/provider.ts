@@ -30,6 +30,7 @@
 import { SearchError } from "../types.ts";
 import type { ResolvedEmbeddingConfig } from "../types.ts";
 import type { EmbeddingProvider } from "./contract.ts";
+import { isLocalTransformer } from "./signature.ts";
 import {
   providerConsentIsDeclined,
   resolveProviderConsent,
@@ -63,6 +64,12 @@ export function makeProvider(
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { NullProvider } = require("./null-provider.ts") as typeof import("./null-provider.ts");
     return new NullProvider();
+  }
+  if (config.provider === "local" && isLocalTransformer(config)) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { LocalTransformerProvider } =
+      require("./local-transformer-provider.ts") as typeof import("./local-transformer-provider.ts");
+    return new LocalTransformerProvider(config);
   }
   if (config.provider === "local") {
     // eslint-disable-next-line @typescript-eslint/no-require-imports

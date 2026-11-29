@@ -11,6 +11,7 @@ import { canonicalSourceSetKey } from "../../scope-key.ts";
 import { sha256Hex, canonicalJson } from "../../integrity/digest.ts";
 import { activationStateFingerprint } from "../activation/store.ts";
 import { effectiveInputWindowTokens, queryPrefixSentByProvider } from "../embeddings/presets.ts";
+import { isLocalTransformer } from "../embeddings/signature.ts";
 import { learnedWeightsFingerprint } from "../feedback.ts";
 import { buildCacheKey, getCachedOutcome, putCachedOutcome } from "../query-cache.ts";
 import { reinforceFingerprint } from "../reinforce.ts";
@@ -362,7 +363,11 @@ export function configFingerprint(config: ResolvedSearchConfig): string {
     ...(config.semantic.enabled
       ? {
           qWin: effectiveInputWindowTokens(config.semantic),
-          qPre: queryPrefixSentByProvider(config.semantic.provider, config.semantic.queryPrefix),
+          qPre: queryPrefixSentByProvider(
+            config.semantic.provider,
+            config.semantic.queryPrefix,
+            isLocalTransformer(config.semantic),
+          ),
         }
       : {}),
   });

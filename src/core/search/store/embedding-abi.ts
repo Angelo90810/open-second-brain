@@ -7,6 +7,8 @@
  * different fields.
  */
 
+import { findEmbeddingPreset } from "../embeddings/presets.ts";
+import { isLocalTransformer, localEmbeddingModel } from "../embeddings/signature.ts";
 import type { StampMismatch, StampTokens } from "../../integrity/stamp.ts";
 import { formatStampMismatch } from "../../integrity/stamp.ts";
 
@@ -70,6 +72,19 @@ export function runtimeEmbeddingAbi(
   config: ResolvedSearchConfig,
   vecVersion: string | null,
 ): StampTokens {
+  // Fork (local-transformer embeddings): the local transformer names its
+  // model through `embedding_local_model` and its width through the preset,
+  // which is what the indexer stamps; reading `embedding_model` here would
+  // report a drift against every index it wrote.
+  if (isLocalTransformer(config.semantic)) {
+    const model = localEmbeddingModel(config.semantic);
+    const dimension = config.semantic.dimension ?? findEmbeddingPreset(model)?.dimension ?? null;
+    return {
+      [EMBEDDING_MODEL_STATE_KEY]: model,
+      [EMBEDDING_DIMENSION_STATE_KEY]: dimension === null ? null : String(dimension),
+      [EMBEDDING_VEC_VERSION_STATE_KEY]: vecVersion,
+    };
+  }
   return {
     [EMBEDDING_MODEL_STATE_KEY]: config.semantic.model,
     [EMBEDDING_DIMENSION_STATE_KEY]:

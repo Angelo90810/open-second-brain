@@ -17,6 +17,7 @@
 import {
   EMBEDDING_PRICE_MODEL_KEY,
   EMBEDDING_PRICE_RATE_KEY,
+  EMBEDDING_PRICE_SOURCE,
   resolveEmbeddingPrice,
   type PriceQuote,
 } from "./embeddings/pricing.ts";
@@ -25,7 +26,8 @@ import {
   embeddingSignature,
   estimateCostUsd,
   estimateTokens,
-  LOCAL_EMBEDDING_MODEL,
+  isLocalTransformer,
+  localEmbeddingModel,
 } from "./embeddings/signature.ts";
 import { sha256Hex } from "../integrity/digest.ts";
 import type { Store } from "./store.ts";
@@ -109,7 +111,7 @@ export function activeEmbeddingModel(
   config: ResolvedSearchConfig,
   storedModel: string | null = null,
 ): string | null {
-  if (config.semantic.provider === "local") return LOCAL_EMBEDDING_MODEL;
+  if (config.semantic.provider === "local") return localEmbeddingModel(config.semantic);
   return config.semantic.model ?? storedModel;
 }
 
@@ -122,6 +124,14 @@ export function activeSpendQuote(config: ResolvedSearchConfig): {
   readonly quote: PriceQuote;
 } {
   const model = activeEmbeddingModel(config);
+  // Fork: the in-process transformer runs on this machine and is free,
+  // exactly like the hashing embedder the price table already lists at 0.
+  // An operator declaration for the same model still wins.
+  if (isLocalTransformer(config.semantic)) {
+    const declared = resolveEmbeddingPrice(model, config.semantic.priceOverride);
+    if (declared.source !== EMBEDDING_PRICE_SOURCE.unknown) return { model, quote: declared };
+    return { model, quote: { usdPerMtok: 0, source: EMBEDDING_PRICE_SOURCE.builtin } };
+  }
   return { model, quote: resolveEmbeddingPrice(model, config.semantic.priceOverride) };
 }
 
@@ -187,7 +197,11 @@ function holdKeySignature(config: ResolvedSearchConfig, model: string): string {
     model,
     dimension: config.semantic.dimension,
   });
-  const sent = passagePrefixSentByProvider(config.semantic.provider, config.semantic.passagePrefix);
+  const sent = passagePrefixSentByProvider(
+    config.semantic.provider,
+    config.semantic.passagePrefix,
+    isLocalTransformer(config.semantic),
+  );
   if (sent === "") return identity;
   const digest = sha256Hex(sent);
   return `pp-${digest.slice(0, 16)}:${identity}`;

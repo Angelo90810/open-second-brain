@@ -38,6 +38,7 @@ import {
   SEARCH_TRUST_GATE_MODE,
 } from "../brain/trust/retrieval-gate.ts";
 import { INPUT_WINDOW_TOKENS_KEY, resolveEmbeddingPrefixes } from "./embeddings/presets.ts";
+import { isLocalTransformer, LOCAL_MODEL_ENV, LOCAL_MODEL_KEY } from "./embeddings/signature.ts";
 import {
   EMBEDDING_PRICE_MODEL_ENV,
   EMBEDDING_PRICE_MODEL_KEY,
@@ -728,7 +729,7 @@ function validateResolvedConfig(config: ResolvedSearchConfig, extraBodySource: s
     validateIntegerRange(config.semantic.inputWindowTokens, INPUT_WINDOW_TOKENS_KEY, {
       min: 1,
     });
-    if (config.semantic.provider === "local") {
+    if (config.semantic.provider === "local" && !isLocalTransformer(config.semantic)) {
       throw new SearchError(
         "INVALID_INPUT",
         `${INPUT_WINDOW_TOKENS_KEY} is not read by the 'local' provider, ` +
@@ -970,6 +971,9 @@ export function resolveSearchConfig(opts: {
       "embedding_allow_insecure_http",
     ) && explicitBaseUrl !== null;
   const model = explicitModel ?? registryExpansion?.model ?? null;
+  // Fork (local-transformer embeddings): the local provider's own model key.
+  const localModelRaw = envOrConfig(env, config, LOCAL_MODEL_ENV, LOCAL_MODEL_KEY)?.trim() ?? "";
+  const localModel = localModelRaw === "" ? null : localModelRaw;
   const apiKey = explicitApiKey ?? registryExpansion?.apiKey ?? null;
   // Multi-key failover list: an explicit key is single-valued; otherwise
   // use the registry profile's ordered probe list. Empty when no key.
@@ -1064,7 +1068,7 @@ export function resolveSearchConfig(opts: {
   // a preset prefix rather than fall through to the default. An absent key
   // (null) falls through to the preset / structural e5 default.
   const { queryPrefix, passagePrefix } = resolveEmbeddingPrefixes(
-    model,
+    provider === "local" && localModel !== null ? localModel : model,
     rawSetting(env, config, "OPEN_SECOND_BRAIN_EMBEDDING_PREFIX_QUERY", "embedding_prefix_query"),
     rawSetting(
       env,
@@ -1079,6 +1083,7 @@ export function resolveSearchConfig(opts: {
     provider,
     baseUrl,
     model,
+    ...(localModel === null ? {} : { localModel }),
     apiKey,
     apiKeys: Object.freeze(apiKeys),
     ...(embeddingAllowInsecureHttp ? { allowInsecureHttp: true } : {}),
