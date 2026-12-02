@@ -7,8 +7,9 @@
  * via parallel suites in tests/core/config.test.ts.
  */
 
-import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
+import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -346,6 +347,7 @@ export function setConfigValue(key: string, value: string, path?: string): strin
     Object.entries(data)
       .map(([k, v]) => `${k}: "${v}"`)
       .join("\n") + "\n";
+  ensureConfigDirectory(resolved);
   atomicWriteText(resolved, body, { mode: configWriteMode(resolved, discovery.exists) });
   return resolved;
 }
@@ -369,18 +371,44 @@ export function setConfigJsonValue(key: string, value: unknown, path?: string): 
     Object.entries(data)
       .map(([k, v]) => `${k}: "${v}"`)
       .join("\n") + "\n";
+  ensureConfigDirectory(resolved);
   atomicWriteText(resolved, body, { mode: configWriteMode(resolved, discovery.exists) });
   return resolved;
 }
 
-/** Preserve an existing machine config's permissions; new configs are owner-only. */
+/**
+ * New POSIX configs are 0600; a rewrite keeps the owner's read and write
+ * bits and drops every other bit, so the file is never wider than 0600 and
+ * never wider than it was (0400 stays 0400). Windows keeps its prior mode
+ * behavior.
+ */
 function configWriteMode(path: string, exists: boolean): number {
   if (!exists) return 0o600;
   const stat = statConfigPath(path);
   if (stat === undefined || !stat.isFile()) {
     throw new ConfigReadError(path, "path changed while preparing a write");
   }
-  return stat.mode & 0o7777;
+  return process.platform === "win32" ? stat.mode & 0o7777 : privateConfigMode(stat.mode);
+}
+
+/**
+ * The mode a rewrite gives an existing POSIX machine config: the owner's
+ * read and write bits of `mode`, or 0600 when it has neither.
+ */
+export function privateConfigMode(mode: number): number {
+  return mode & 0o600 || 0o600;
+}
+
+/** Create a missing config directory privately without changing an existing directory. */
+function ensureConfigDirectory(path: string): void {
+  const dir = dirname(path);
+  if (process.platform === "win32") {
+    mkdirSync(dir, { recursive: true });
+    return;
+  }
+  const existed = existsSync(dir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!existed) chmodSync(dir, 0o700);
 }
 
 export interface TimezoneValidationResult {
@@ -645,7 +673,7 @@ export function resolveDeviceId(configPath?: string): string {
   // unlocked path - losing the lock costs at most a duplicate generation,
   // which is not worth failing over.
   const dir = dirname(resolved);
-  mkdirSync(dir, { recursive: true });
+  ensureConfigDirectory(resolved);
   let release: (() => void) | undefined;
   try {
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -760,7 +788,7 @@ export function resolveInstallationSecret(configPath?: string, secretsVault?: st
   // in both halves: a lock failure falls through to the unlocked path,
   // while a config that could not be READ never reaches here at all.
   const dir = dirname(resolved);
-  mkdirSync(dir, { recursive: true });
+  ensureConfigDirectory(resolved);
   let release: (() => void) | undefined;
   try {
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -2014,6 +2042,21 @@ export function resolveStopGuardrailEnabled(configPath?: string): boolean {
 }
 
 /**
+ * End-of-turn ask check (`hooks/lib/pulse-ask-check.ts`, run inside the
+ * Stop log guardrail's hook). Default ON: a final message whose question
+ * lines name no pulse item continues the turn once. `pulse_ask_check_enabled:
+ * "false"` (or `"0"`, or the env override) turns it off on this machine; the
+ * guardrail itself keeps its own switch.
+ */
+export function resolvePulseAskCheckEnabled(configPath?: string): boolean {
+  return resolveConfigSwitchDefaultOn(
+    "OPEN_SECOND_BRAIN_PULSE_ASK_CHECK_ENABLED",
+    "pulse_ask_check_enabled",
+    configPath,
+  );
+}
+
+/**
  * Answer-time quote check (`hooks/answer-quote-check.ts`) master switch.
  * Default ON. `quote_check_enabled: "false"` (or `"0"`, or the env
  * override) turns the whole hook off on this machine: no annotation, no
@@ -2279,6 +2322,177 @@ export function resolveBenchJudgeCmd(configPath?: string): string | undefined {
   const env = process.env["OPEN_SECOND_BRAIN_BENCH_JUDGE_CMD"]?.trim();
   const raw = env || discoverConfig(configPath).data["bench_judge_cmd"]?.trim();
   return raw !== undefined && raw !== "" ? raw : undefined;
+}
+
+/** The change command's time limit: default, least and greatest, in milliseconds. */
+export const PULSE_COMMAND_TIMEOUT_MS = Object.freeze({
+  fallback: 30_000,
+  min: 100,
+  max: 600_000,
+});
+
+/** The change command's batching window: default, least and greatest, in milliseconds. */
+export const PULSE_COMMAND_WINDOW_MS = Object.freeze({ fallback: 2000, min: 0, max: 60_000 });
+
+/**
+ * The pulse board's change command (design D7): the command line the
+ * operator of this machine runs after board changes. Read from the
+ * machine config only: no environment twin, no shared setting, no MCP
+ * argument. Unset or blank means no command.
+ */
+export function resolvePulseCommand(configPath?: string): string | undefined {
+  const raw = discoverConfig(configPath).data["pulse_command"]?.trim();
+  return raw !== undefined && raw !== "" ? raw : undefined;
+}
+
+/**
+ * A whole number (milliseconds, or the watch interval's seconds) from the
+ * machine config, inside `range`; anything else gives the default,
+ * handing the ignored text to `onIgnored` (the change command's
+ * dispatcher and the watch service log it).
+ */
+function resolvePulseMs(
+  key: string,
+  range: { readonly fallback: number; readonly min: number; readonly max: number },
+  configPath: string | undefined,
+  onIgnored: ((raw: string) => void) | undefined,
+): number {
+  const raw = discoverConfig(configPath).data[key]?.trim();
+  if (raw === undefined || raw === "") return range.fallback;
+  const value = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(value) || value < range.min || value > range.max) {
+    onIgnored?.(raw);
+    return range.fallback;
+  }
+  return value;
+}
+
+/**
+ * The change command's time limit in milliseconds (design D7): the
+ * machine config key `pulse_command_timeout_ms`, a whole number from
+ * 100 to 600000, default 30000; no environment twin.
+ */
+export function resolvePulseCommandTimeoutMs(
+  configPath?: string,
+  onIgnored?: (raw: string) => void,
+): number {
+  return resolvePulseMs(
+    "pulse_command_timeout_ms",
+    PULSE_COMMAND_TIMEOUT_MS,
+    configPath,
+    onIgnored,
+  );
+}
+
+/**
+ * The change command's batching window in milliseconds (design D7): the
+ * machine config key `pulse_command_window_ms`, a whole number from
+ * 0 to 60000, default 2000; no environment twin.
+ */
+export function resolvePulseCommandWindowMs(
+  configPath?: string,
+  onIgnored?: (raw: string) => void,
+): number {
+  return resolvePulseMs("pulse_command_window_ms", PULSE_COMMAND_WINDOW_MS, configPath, onIgnored);
+}
+
+/** The watch service's interval: default, least and greatest, in seconds (design D10.3). */
+export const PULSE_WATCH_INTERVAL_S = Object.freeze({ fallback: 60, min: 5, max: 3600 });
+
+/**
+ * How often the pulse board's watch service checks the board (design
+ * D10.3): the machine config key `pulse_watch_interval_s`, a whole number
+ * of seconds from 5 to 3600, default 60; anything else gives the default,
+ * handing the ignored text to `onIgnored` (the service names it in its
+ * log). No environment twin.
+ */
+export function resolvePulseWatchIntervalS(
+  configPath?: string,
+  onIgnored?: (raw: string) => void,
+): number {
+  return resolvePulseMs("pulse_watch_interval_s", PULSE_WATCH_INTERVAL_S, configPath, onIgnored);
+}
+
+/** The address the pulse web page binds by default: the IPv4 loopback address. */
+export const PULSE_WEB_DEFAULT_BIND = "127.0.0.1";
+
+/** The least length of the pulse web page's access token. */
+export const PULSE_WEB_TOKEN_MIN_CHARS = 16;
+
+/**
+ * Whether this machine serves the pulse board's web page (design D13):
+ * the machine config key `pulse_web`, `on` or `off`, default `on`; any
+ * other value gives the default, handing the ignored text to `onIgnored`.
+ * No environment twin.
+ */
+export function resolvePulseWeb(configPath?: string, onIgnored?: (raw: string) => void): boolean {
+  const raw = discoverConfig(configPath).data["pulse_web"]?.trim();
+  if (raw === undefined || raw === "") return true;
+  if (raw === "on" || raw === "off") return raw === "on";
+  onIgnored?.(raw);
+  return true;
+}
+
+/**
+ * The address the pulse web page binds (design D13): the machine config
+ * key `pulse_web_bind`, one IPv4 or IPv6 address, default the IPv4
+ * loopback address. A name, a port or brackets are the wrong shape and
+ * give the default. No environment twin.
+ */
+export function resolvePulseWebBind(
+  configPath?: string,
+  onIgnored?: (raw: string) => void,
+): string {
+  const raw = discoverConfig(configPath).data["pulse_web_bind"]?.trim();
+  if (raw === undefined || raw === "") return PULSE_WEB_DEFAULT_BIND;
+  if (isIP(raw) !== 0) return raw.toLowerCase();
+  onIgnored?.(raw);
+  return PULSE_WEB_DEFAULT_BIND;
+}
+
+/** One DNS host name: dot-separated labels of letters, digits and inner hyphens. */
+const HOST_NAME_RE =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+/**
+ * The host names, beside the bound loopback authority, that a request to
+ * the pulse web page may carry (design D13): the machine config key
+ * `pulse_web_hosts`, comma-separated, lower-cased, default none. One name
+ * of the wrong shape makes the whole value the default. No environment
+ * twin.
+ */
+export function resolvePulseWebHosts(
+  configPath?: string,
+  onIgnored?: (raw: string) => void,
+): string[] {
+  const raw = discoverConfig(configPath).data["pulse_web_hosts"]?.trim();
+  if (raw === undefined || raw === "") return [];
+  const names = raw
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part !== "");
+  if (names.every((name) => HOST_NAME_RE.test(name))) return [...new Set(names)];
+  onIgnored?.(raw);
+  return [];
+}
+
+/**
+ * The pulse web page's access token (design D13): the machine config key
+ * `pulse_web_token`, at least {@link PULSE_WEB_TOKEN_MIN_CHARS} characters
+ * that an address path and an `Authorization` header carry unchanged
+ * (letters, digits, `-`, `.`, `_`, `~`); unset by default. A value of
+ * another shape gives no token and is handed to `onIgnored`. No
+ * environment twin.
+ */
+export function resolvePulseWebToken(
+  configPath?: string,
+  onIgnored?: (raw: string) => void,
+): string | undefined {
+  const raw = discoverConfig(configPath).data["pulse_web_token"]?.trim();
+  if (raw === undefined || raw === "") return undefined;
+  if (raw.length >= PULSE_WEB_TOKEN_MIN_CHARS && /^[A-Za-z0-9._~-]+$/.test(raw)) return raw;
+  onIgnored?.(raw);
+  return undefined;
 }
 
 export const SESSION_CAPTURE_ROLES = ["user", "assistant", "system", "tool", "meta"] as const;

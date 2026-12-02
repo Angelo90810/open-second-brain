@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 
+import { PULSE_RECORD_KINDS, PULSE_V2_RECORD_KINDS } from "../../../src/core/pulse/constants.ts";
 import {
   AUTHORITIES,
   AUTHORITY_FIELD,
@@ -71,6 +72,17 @@ describe("FORMAT.md", () => {
   test.each([...DUAL_WRITE_RECORD_KINDS])("documents the dual-write record kind %s", (kind) => {
     expect(doc).toMatch(bullet(kind));
   });
+
+  test.each([...PULSE_RECORD_KINDS])("documents the pulse record kind %s", (kind) => {
+    expect(doc).toMatch(bullet(kind));
+  });
+
+  test.each([...PULSE_V2_RECORD_KINDS])(
+    "documents the pulse record kind beside 2.2.0 %s",
+    (kind) => {
+      expect(doc).toMatch(bullet(kind));
+    },
+  );
 
   test.each(Object.values(DUAL_WRITE_LEDGERS))("documents the dual-write ledger %s", (name) => {
     expect(doc).toContain(`\`${name}\``);

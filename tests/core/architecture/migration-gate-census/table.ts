@@ -146,6 +146,34 @@ export const OUTSIDE = Object.freeze({
   scratch:
     "works on a throwaway vault, config and search store it creates in the temp directory and " +
     "removes; it never opens the configured vault.",
+  opener:
+    "is the program `o2b brain board open` starts to show a page (the platform's opener or the " +
+    "configured `board_open_command`), handed one path or link the product built from fixed " +
+    "names; it writes nothing of the product's, and a census run never starts it.",
+  pulseDevice:
+    "writes the pulse board's device-local files (the change command's queue, state and " +
+    "log) in the store's device-local state directory, outside every vault, and runs the " +
+    "operator's own change command, which a census run never configures.",
+  pulseView:
+    "reads the pulse board and, doing so, rewrites the board's device-local snapshot in " +
+    "the store's device-local state directory, outside every vault; on the machine that " +
+    "writes the human view, which only a switched machine does, it also renders the board's " +
+    "page into the view folder, so on a machine that has not switched it changes nothing in " +
+    "the vault.",
+  pulseCommand:
+    "is the operator's own change command of the pulse board (`pulse_command` in the " +
+    "machine config), handed one JSON document on standard input; it writes nothing of the " +
+    "product's, and a census run never configures it.",
+  pulseWatch:
+    "runs the pulse board's watch service until it is stopped: it writes the board's " +
+    "device-local files (the snapshot, its state, its log, the wake channel) in the store's " +
+    "device-local state directory and the renumber records of a collision into the brain " +
+    "store, outside every vault, and on the machine that writes the human view, which only a " +
+    "switched machine does, the board's page into the view folder; a census run never starts it.",
+  pulseOpen:
+    "starts the pulse board's watch service in the background when none runs (its writes are " +
+    "`brain pulse watch`'s) and the opener of the page's address; it writes no file itself, " +
+    "and a census run never starts either.",
 } as const);
 
 export type OutsideReason = keyof typeof OUTSIDE;
@@ -233,6 +261,23 @@ export const CLI_CENSUS: Readonly<Record<string, CliRow>> = Object.freeze({
   ]),
   "brain apply-markers": u("fixtureState"),
   "brain architect": u("inputs"),
+  "brain pulse": o("pulseView"),
+  "brain pulse adopt": o("store"),
+  "brain pulse answer": o("store"),
+  "brain pulse checkpoint": o("store"),
+  "brain pulse done": o("store"),
+  "brain pulse list": o("pulseView"),
+  "brain pulse name": o("store"),
+  "brain pulse order": o("store"),
+  "brain pulse rename": o("store"),
+  "brain pulse reopen": o("store"),
+  "brain pulse show": o("pulseView"),
+  "brain pulse open": o("pulseOpen"),
+  "brain pulse trigger run": o("pulseDevice"),
+  "brain pulse trigger test": o("pulseDevice"),
+  "brain pulse watch": o("pulseWatch"),
+  "brain pulse watch status": r,
+  "brain pulse withdraw": o("store"),
   "brain attention-flows": u("inputs"),
   "brain attest keygen": w(V, ["brain", "attest", "keygen"]),
   "brain attest list": r,
@@ -391,6 +436,32 @@ export const CLI_CENSUS: Readonly<Record<string, CliRow>> = Object.freeze({
     "notes/shared-renamed.md",
     "--apply",
   ]),
+  // The task board: every card is a private store record (outside the
+  // vault); a close as done of a pledge or an obligation writes its page
+  // through the lane writers, which pass the guard. The reads write nothing;
+  // export writes only to the path its --out names (DESTINATION_ARGV);
+  // capture and add answer not-built until WP9.
+  "brain board": r,
+  "brain board accept": o("store"),
+  "brain board ack": o("store"),
+  "brain board add": r,
+  "brain board capture": r,
+  "brain board check": r,
+  "brain board claim": o("store"),
+  "brain board close": u("inputs"),
+  "brain board defer": o("store"),
+  "brain board dismiss": o("store"),
+  "brain board edit": o("store"),
+  "brain board export": o("outPath"),
+  "brain board merge": o("store"),
+  "brain board move": o("store"),
+  "brain board note": o("store"),
+  "brain board open": r,
+  "brain board release": o("store"),
+  "brain board reopen": o("store"),
+  "brain board show": r,
+  "brain board undo": o("store"),
+  "brain board why": r,
   "brain obligation": w(V, [
     "brain",
     "obligation",
@@ -735,10 +806,14 @@ export const MCP_CENSUS: Readonly<Record<string, McpRow>> = Object.freeze({
   brain_append_note: { kind: "writer", guard: V },
   brain_apply_evidence: { kind: "writer", guard: V },
   brain_artifact_get: { kind: "reader" },
+  brain_pulse: { kind: "outside", reason: "store" },
   brain_attestations: { kind: "reader" },
   brain_audit: { kind: "reader" },
   brain_backlinks: { kind: "reader" },
   brain_benchmark: { kind: "reader" },
+  // A card is a private store record; a close as done of a pledge or an
+  // obligation writes its page through the lane writers, which pass the guard.
+  brain_board: { kind: "writer", guard: V, undriven: true },
   brain_bridges: { kind: "writer", guard: V },
   brain_brief: { kind: "writer", guard: V, undriven: true },
   brain_changes: { kind: "reader" },
@@ -873,9 +948,12 @@ export const HOOK_CENSUS: Readonly<Record<string, HookRow>> = Object.freeze({
   "PostToolUse:reground-deliver": { kind: "reader" },
   "PostToolUse:session-capture": { kind: "writer", guard: V },
   "PostToolUse:subagent-inject": { kind: "reader" },
+  "PreToolUse:pulse-gate": { kind: "reader" },
   "PreToolUse:pretool-host-backup": { kind: "reader" },
   "PreToolUse:pretool-orient": { kind: "reader" },
   "SessionEnd:gap-promote": { kind: "reader" },
+  // Appends one record to the brain store (design D11.2), never a file of the vault.
+  "SessionEnd:pulse-session-end": { kind: "reader" },
   "SessionEnd:session-capture": { kind: "writer", guard: V },
   "SessionStart:active-inject": { kind: "writer", guard: B },
   "SessionStart:backlog-nudge": { kind: "reader" },
@@ -890,6 +968,10 @@ export const HOOK_CENSUS: Readonly<Record<string, HookRow>> = Object.freeze({
   "Stop:stop-log-guardrail": { kind: "reader" },
   "SubagentStart:subagent-inject": { kind: "reader" },
   "SubagentStop:session-capture": { kind: "writer", guard: V },
+  // Records what it read of the install record for the session (the
+  // outdated-session notice, design D4.2) in the session's hook state,
+  // through the gate `updateHookState` asks.
+  "UserPromptSubmit:pulse-reply": { kind: "writer", guard: G },
   "UserPromptSubmit:counterparty-brief": { kind: "reader" },
   "UserPromptSubmit:nav-inject": { kind: "reader" },
   "UserPromptSubmit:neighbour-updates": { kind: "writer", guard: B },
@@ -936,6 +1018,22 @@ export const WORKER_CENSUS: Readonly<Record<string, WorkerRow>> = Object.freeze(
   // The dream worker the day check starts (change dream-session-trigger):
   // a whole live pass, the same code as the dream verb in the foreground.
   "dream worker (dream run --claim)": { kind: "same-as", entry: "cli:dream run" },
+  // The program "show the board" starts (change task-board, WP18): it
+  // outlives its launcher, and the product never signals it.
+  "board opener program": { kind: "outside", reason: "opener" },
+  // The pulse board's change command dispatcher (design D7): the same
+  // code as the trigger verb in the foreground.
+  "pulse change command dispatcher (brain pulse trigger run)": {
+    kind: "same-as",
+    entry: "cli:brain pulse trigger run",
+  },
+  // The operator's change command the dispatcher runs, in a process group of
+  // its own so its time limit stops what it started (design D7).
+  "pulse change command (the operator's own)": { kind: "outside", reason: "pulseCommand" },
+  // The pulse board's watch service `brain pulse open` and a session start
+  // start when none runs (design D10.2): the same code as the watch verb in
+  // the foreground.
+  "pulse watch service (brain pulse watch)": { kind: "same-as", entry: "cli:brain pulse watch" },
 });
 
 /**
@@ -998,6 +1096,28 @@ export const WORKER_SPAWN_SITES: Readonly<Record<string, SpawnSite>> = Object.fr
     calls: 1,
     starts: ["search writer-lock heartbeat thread"],
   },
+  // Starts the program that shows the board, detached, through a launcher
+  // that exits by the deadline (change task-board, WP18).
+  "src/core/board/opener.ts": { calls: 1, starts: ["board opener program"] },
+  // A board change on a machine with a change command starts its
+  // dispatcher (design D7).
+  "src/core/pulse/trigger.ts": {
+    calls: 1,
+    starts: ["pulse change command dispatcher (brain pulse trigger run)"],
+  },
+  // Runs the operator's change command in a process group of its own,
+  // awaited and stopped with what it started at its time limit (design D7).
+  "src/core/pulse/trigger-run.ts": {
+    calls: 1,
+    starts: ["pulse change command (the operator's own)"],
+  },
+  // `brain pulse open` and a session start (`hooks/lib/pulse-watch-start.ts`,
+  // through this file's start) start the watch service detached when none
+  // runs for the store (design D10.2).
+  "src/core/pulse/watch.ts": {
+    calls: 1,
+    starts: ["pulse watch service (brain pulse watch)"],
+  },
 });
 
 /**
@@ -1024,6 +1144,15 @@ export const DESTINATION_ARGV: Readonly<Record<string, ReadonlyArray<string>>> =
   ],
   "brain graph-export": ["brain", "graph-export", "--out", "{dest}/graph.json"],
   "brain bank-export": ["brain", "bank-export", "--out", "{dest}/bank.json"],
+  "brain board export": [
+    "brain",
+    "board",
+    "export",
+    "--format",
+    "json",
+    "--out",
+    "{dest}/board.json",
+  ],
   "brain continuity": [
     "brain",
     "continuity",

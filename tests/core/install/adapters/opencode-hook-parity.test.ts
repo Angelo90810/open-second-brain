@@ -73,6 +73,8 @@ const DECLARED_OPENCODE_DIVERGENCES: Readonly<Record<string, string>> = Object.f
     "opencode exposes no session-start hook to a loaded plugin; the human view render runs there at the end of every dream pass instead",
   "SessionEnd:gap-promote":
     "opencode exposes no session-end hook; gap promotion runs only where the Claude Code lane fires it",
+  "SessionEnd:pulse-session-end":
+    "opencode exposes no session-end hook; a session's block of pulse work lines leaves the board after four hours of silence instead",
   "SubagentStop:session-capture":
     "opencode has no subagent lifecycle events, so a delegated sub-agent's turns never enter a capturable session",
 });
@@ -106,8 +108,8 @@ const COVERAGE_FAMILIES: ReadonlyArray<{
   },
   {
     id: "tool gate (PreToolUse relay)",
-    rows: ["PreToolUse:pretool-orient", "PreToolUse:pretool-host-backup"],
-    markers: [/execute\.before/, /"pretool-orient"/, /"pretool-host-backup"/],
+    rows: ["PreToolUse:pretool-orient", "PreToolUse:pretool-host-backup", "PreToolUse:pulse-gate"],
+    markers: [/execute\.before/, /"pretool-orient"/, /"pretool-host-backup"/, /"pulse-gate"/],
   },
   {
     id: "prompt lane (UserPromptSubmit relay)",
@@ -116,6 +118,7 @@ const COVERAGE_FAMILIES: ReadonlyArray<{
       "UserPromptSubmit:nav-inject",
       "UserPromptSubmit:neighbour-updates",
       "UserPromptSubmit:counterparty-brief",
+      "UserPromptSubmit:pulse-reply",
       "UserPromptSubmit:reground-deliver",
     ],
     markers: [
@@ -127,6 +130,7 @@ const COVERAGE_FAMILIES: ReadonlyArray<{
       // behaviour itself is pinned in tests/plugins/opencode-plugin.test.ts.
       /name: "neighbour-updates",[^}]*defaultOn: true/,
       /"counterparty-brief"/,
+      /"pulse-reply"/,
       /"reground-deliver"/,
     ],
   },

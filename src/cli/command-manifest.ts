@@ -934,7 +934,108 @@ export const CLI_COMMAND_MANIFEST: CliRootManifest = Object.freeze({
         command("procedural-graph", "Rebuild or show the procedural graph and hint projections"),
         command("recurrence", "Inspect and update recurrence and support diagnostics"),
         command("attention-flows", "Declarative attention recipes over open loops and learnings"),
+        runnable(
+          "board",
+          "This machine's private task board: show, why, export, and manage its cards",
+          [],
+          [
+            ["show", "Show the board, a level or a slice (the default)"],
+            ["open", "Show the board where it is best read: Obsidian, the HTML page or text"],
+            ["why", "Why an item is on the board: its project, evidence and history"],
+            ["export", "Export a level and slice as text, JSON or CSV, to stdout or --out"],
+            ["check", "List the open cards of a session's task before saying all done"],
+            ["capture", "Capture one item: To do, Waiting or Inbox by its kind"],
+            ["add", "Add one To do card of your own, titled by its argument"],
+            ["accept", "Accept an Inbox card into To do"],
+            ["dismiss", "Dismiss a card"],
+            ["move", "Move an item to To do, Doing or Waiting"],
+            ["close", "Close an item: done, cancelled, dismissed, superseded or merged"],
+            ["reopen", "Reopen a closed or deferred card"],
+            ["defer", "Defer a card until a date or a condition"],
+            ["edit", "Edit a card's title, due date, topic, parent or project"],
+            ["merge", "Merge a card into another"],
+            ["claim", "Claim an item as yours"],
+            ["release", "Release your claim on an item"],
+            ["note", "Note progress and what is left on a card"],
+            ["ack", "Acknowledge a card's open question"],
+            ["undo", "Undo a card's latest change"],
+          ].map(([name, summary]) => command(name!, summary!)),
+        ),
         command("obligation", "Recurring obligations with cadence-driven next-due dates"),
+        runnable(
+          "pulse",
+          "The pulse board: what the agents need from the owner (list, show, answer, done, withdraw, reopen, checkpoint, rename, name, order, adopt, trigger, watch, open)",
+          [flag("json", "boolean")],
+          [
+            command("list", "Every group's work lines and items", [flag("json", "boolean")]),
+            command("show", "One item in full, archived or displaced included", [
+              flag("json", "boolean"),
+            ]),
+            command("answer", "Answer an item as the owner", [
+              flag("text-file", "string"),
+              flag("item", "string"),
+              flag("json", "boolean"),
+            ]),
+            command("done", "Close an item as done", [
+              flag("note", "string"),
+              flag("keep-until", "string"),
+              flag("checkpoint", "string"),
+              flag("json", "boolean"),
+            ]),
+            command("withdraw", "Close an item as withdrawn", [
+              flag("note", "string"),
+              flag("keep-until", "string"),
+              flag("checkpoint", "string"),
+              flag("json", "boolean"),
+            ]),
+            command("reopen", "Reopen a closed item with a reason", [
+              flag("reason", "string"),
+              flag("json", "boolean"),
+            ]),
+            command("checkpoint", "Declare a checkpoint label reached for a group", [
+              flag("project", "string"),
+              flag("json", "boolean"),
+            ]),
+            command("rename", "Give a project new letters for its tokens", [
+              flag("json", "boolean"),
+            ]),
+            command("order", "Set the order of the projects on every page of the board", [
+              flag("clear", "boolean"),
+              flag("json", "boolean"),
+            ]),
+            command("name", "Set or clear the display name a project is shown by", [
+              flag("clear", "boolean"),
+              flag("json", "boolean"),
+            ]),
+            command(
+              "adopt",
+              "Place a group of an earlier version in a project or Outside projects",
+              [flag("json", "boolean")],
+            ),
+            command(
+              "trigger",
+              "This machine's change command after board changes (test, run)",
+              [],
+              [
+                command("test", "Run the change command once with a sample change", [
+                  flag("json", "boolean"),
+                ]),
+                command("run", "The change command's dispatcher, started after board changes"),
+              ],
+            ),
+            runnable(
+              "watch",
+              "The watch service in the foreground: keeps the board and its pages current (status)",
+              [],
+              [
+                command("status", "Whether the watch service runs, its web page and last check", [
+                  flag("json", "boolean"),
+                ]),
+              ],
+            ),
+            command("open", "Open the live web page, starting the watch service when none runs"),
+          ],
+        ),
         command("agenda", "Synthesize agenda conflicts and focus blocks from provided events"),
         command("today", "Today dashboard: due obligations, open loops, recent activity, totals"),
         command("apply-markers", "Apply @osb set frontmatter write-backs (report by default)"),

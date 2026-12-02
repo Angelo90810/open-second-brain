@@ -90,6 +90,8 @@ async function runHookEnv(
       ...hookBaseEnv(),
       OPEN_SECOND_BRAIN_RUNTIME_NOTICES: "false",
       OPEN_SECOND_BRAIN_SEARCH_FRESHEN_INTERVAL_S: "0",
+      // No pulse board watch service outlives the test.
+      OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO: "false",
       ...extra,
     },
   });
@@ -242,6 +244,10 @@ describe("hooks with no vault", () => {
       payload: () => ({ hook_event_name: "UserPromptSubmit", prompt: "Ada said hi" }),
       flags: { OPEN_SECOND_BRAIN_COUNTERPARTY_BRIEF_ENABLED: "true" },
     },
+    "pulse-reply": {
+      payload: () => ({ hook_event_name: "UserPromptSubmit", prompt: "=1 yes" }),
+      flags: {},
+    },
     "reground-deliver": {
       payload: () => ({ hook_event_name: "UserPromptSubmit", prompt: "go" }),
       flags: { OPEN_SECOND_BRAIN_REGROUND_PARTS_ENABLED: "true" },
@@ -264,6 +270,16 @@ describe("hooks with no vault", () => {
         tool_input: { file_path: join(cwd, ".claude", "settings.json"), content: "{}" },
       }),
       flags: { [HOST_SETTINGS_BACKUP_ENV]: "true" },
+    },
+    "pulse-gate": {
+      // A subagent's write, so the no-vault run reaches the deny output too.
+      payload: () => ({
+        hook_event_name: "PreToolUse",
+        tool_name: "brain_pulse",
+        tool_input: { op: "write" },
+        agent_id: "agent-novault",
+      }),
+      flags: {},
     },
     "post-write-reminder": {
       payload: (cwd) => ({
@@ -290,6 +306,10 @@ describe("hooks with no vault", () => {
     },
     "session-capture": {
       payload: () => ({ hook_event_name: "SessionEnd", reason: "exit" }),
+      flags: {},
+    },
+    "pulse-session-end": {
+      payload: () => ({ hook_event_name: "SessionEnd", reason: "exit", session_id: "s1" }),
       flags: {},
     },
   };

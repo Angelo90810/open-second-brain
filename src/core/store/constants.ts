@@ -36,6 +36,8 @@ export const STORE_STREAMS = Object.freeze([
   "digests",
   "dream-work",
   "dream-replay",
+  "board",
+  "pulse",
 ] as const);
 export type StoreStream = (typeof STORE_STREAMS)[number];
 
@@ -258,6 +260,50 @@ export const SETTING_DREAM_APPLY_DRAFTS = "dream.apply_drafts";
  * `dream-session-trigger`, design D5.
  */
 export const SETTING_DREAM_AUTO = "dream.auto";
+/**
+ * The board's shared settings (change task-board, design D14): `on` or
+ * `off` switches and integers, each with its default and range in
+ * `fold-settings.ts`. `board.vault_board` is `off` by default (design L5).
+ */
+export const SETTING_BOARD_CAPTURE = "board.capture";
+export const SETTING_BOARD_SESSION_CARDS = "board.session_cards";
+export const SETTING_BOARD_VAULT_BOARD = "board.vault_board";
+export const SETTING_BOARD_VAULT_NOTES = "board.vault_notes";
+export const SETTING_BOARD_VAULT_CAP = "board.vault_cap";
+export const SETTING_BOARD_OBLIGATION_LEAD_DAYS = "board.obligation_lead_days";
+export const SETTING_BOARD_DUE_SOON_DAYS = "board.due_soon_days";
+export const SETTING_BOARD_INBOX_EXPIRY_DAYS = "board.inbox_expiry_days";
+export const SETTING_BOARD_QUIET_DAYS = "board.quiet_days";
+export const SETTING_BOARD_DONE_WINDOW_DAYS = "board.done_window_days";
+export const SETTING_BOARD_TRIGGER_DAILY_CAP = "board.trigger_daily_cap";
+/**
+ * The language tag of the pulse board's text; when it is not set, the
+ * board falls back to `view.language`, then to `en` (change
+ * pulse-board, design D14).
+ */
+export const SETTING_PULSE_LANGUAGE = "pulse.language";
+/**
+ * The owner's order of the projects on the pulse board: a list of project
+ * ids, `outside` for "Outside projects" (change pulse-project-order,
+ * design D1). Operator-only.
+ */
+export const SETTING_PULSE_PROJECT_ORDER = "pulse.project_order";
+/**
+ * The display names of the projects on the pulse board: a list of entries
+ * `<key> <name>`, folded per entry with the key as its slot (change
+ * pulse-project-names, design D1). Operator-only.
+ */
+export const SETTING_PULSE_PROJECT_NAMES = "pulse.project_names";
+/**
+ * The pulse board's settings only the owner writes (change
+ * pulse-project-names, design D4.1): the settings fold rejects every
+ * record of them whose authority is not `human`, `brain_settings` refuses
+ * them, and the write gate denies their shell forms. One list, so the
+ * fold, the settings table and the gate cannot disagree.
+ */
+export const PULSE_OWNER_SETTINGS: ReadonlySet<string> = Object.freeze(
+  new Set([SETTING_PULSE_PROJECT_ORDER, SETTING_PULSE_PROJECT_NAMES]),
+);
 export const SETTING_KEYS = Object.freeze([
   SETTING_VIEW_LANGUAGE,
   SETTING_TOPIC_MIN_RECORDS,
@@ -266,6 +312,20 @@ export const SETTING_KEYS = Object.freeze([
   SETTING_SILENT_DEVICE_DAYS,
   SETTING_DREAM_APPLY_DRAFTS,
   SETTING_DREAM_AUTO,
+  SETTING_BOARD_CAPTURE,
+  SETTING_BOARD_SESSION_CARDS,
+  SETTING_BOARD_VAULT_BOARD,
+  SETTING_BOARD_VAULT_NOTES,
+  SETTING_BOARD_VAULT_CAP,
+  SETTING_BOARD_OBLIGATION_LEAD_DAYS,
+  SETTING_BOARD_DUE_SOON_DAYS,
+  SETTING_BOARD_INBOX_EXPIRY_DAYS,
+  SETTING_BOARD_QUIET_DAYS,
+  SETTING_BOARD_DONE_WINDOW_DAYS,
+  SETTING_BOARD_TRIGGER_DAILY_CAP,
+  SETTING_PULSE_LANGUAGE,
+  SETTING_PULSE_PROJECT_ORDER,
+  SETTING_PULSE_PROJECT_NAMES,
 ] as const);
 export type SettingKey = (typeof SETTING_KEYS)[number];
 

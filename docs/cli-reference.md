@@ -13,7 +13,7 @@ o2b init --interactive        Guided first-time setup wizard
 o2b onboarding                The guided first-run checklist: vault config, the Brain scaffold, the first index, the agent identity, an optional embedding key, a first feedback signal, importing existing sessions and a health check, each marked done or open with the command that does it, then the runtime notices. With no vault it walks the store instead and names the vault as an optional step. Reads state only. --vault, --config
 o2b setup --target <host>     Configure the brain, connect an agent host and verify; --vault <path> or --no-vault, --agent-name, --timezone, --apply, --yes, --config, --json
 o2b install                   Runtime installer: bare form detects, --target <name> plans, --target <name> --apply writes (consent-gated), --check verifies (see "Exit codes" below); --friction reports what each host costs instead of acting on one; --apply for a target whose host reads an agent-instruction file also writes the Open Second Brain write-gate managed block into that file at the vault root under the same consent verdict (codex, opencode and aider read AGENTS.md; gemini-cli reads GEMINI.md, name-implied only; copilot-cli, grok, kiro, pi and generic install no instruction step and the plan says so), preserving every byte outside the block, refusing a hand-edited block with exit 4 unless --force, and recording the ownership entry at <vault>/.open-second-brain/instruction-block.lock.json
-o2b install-cli               Symlink o2b and vault-log into ~/.local/bin
+o2b install-cli               Put o2b, o2b-hook and vault-log on PATH (~/.local/bin on Linux and macOS, %USERPROFILE%\.local\bin as .cmd launchers on Windows). From a Claude Code plugin cache the entries lead to a launcher that follows one pointer; from a checkout or a registry package they link to that install's scripts (see "The launcher of a plugin-cache install"). --bindir <dir>
 o2b aider wrap [--session-id ID] [--aider-bin PATH] [--chat-history PATH] [-- <aider args...>]
                               Run an interactive Aider session bracketed by memory (Aider has no MCP client): before it the live context sidecar is regenerated and handed to Aider with `--read`; after it the new tail of the chat history (default `<cwd>/.aider.chat.history.md`) is written to the brain through the pre-compact extraction, flagged `interrupted` when Aider exits non-zero or on a signal. Everything after `--` goes to Aider unchanged. The exit code is Aider's own (127 when it cannot be started); a usage error exits 2. --vault, --config
 o2b-mcp                       Console-script alias for `o2b mcp`, forwards all flags
@@ -78,12 +78,12 @@ o2b topic archive <topic>     Close a topic: its status becomes closed
 o2b topic undo <record>       Undo one topic record by its id
 o2b topic record <topic> <decision|open-question|log-entry|milestone|question-resolved|milestone-done> [--text <text>] [--class <class>] [--reason <text>] [--item <id>] [--question <id>] [--answer <text>] [--milestone <id>] [--evidence <text>] [--owner <topic>] [--as-human]
                               Record a decision, an open question, a log entry, a milestone, a resolved question or a done milestone on a topic. It writes with agent authority unless `--as-human`; every other topic verb writes as the person who runs it. Every topic verb takes `--config <file>` and `--json`, exits 1 when the action is refused and 2 on a usage error
-o2b tool-call                 Invoke an MCP tool handler from the CLI
+o2b tool-call                 Invoke an MCP tool handler from the CLI: `o2b tool-call <tool> [--tool-arg key=value]... [--vault <path>]`, each value read as JSON first, else as text, a later key over an earlier one. `brain_pulse` alone runs with the shell's working folder as the caller's folder and the session `OPEN_SECOND_BRAIN_SESSION_ID` names, so a raise from a project folder lands in that project (the way a session whose own server answers `server_outdated` still reaches the owner); every other tool runs with no caller's folder. For every tool the outdated-server guard judges the version installed for the shell's working folder, as a server started there would. A subagent's or a child session's call of `brain_pulse` with `op` `write` is denied by the pulse write gate
 o2b version                   Print the installed Open Second Brain version; --version is a synonym
 o2b help --json               Print the command/flag manifest as JSON
 o2b completions --shell zsh   Print completions for bash|zsh|fish|elvish|nushell|powershell
-o2b uninstall                 Print uninstall plan; --apply-local cleans config; --remove-cli removes symlinks; --target <name> --apply also removes the instruction block this tool recorded for that host (only a lock-recorded pair is removed, an absent pair is a named skip, and the ownership entry at <vault>/.open-second-brain/instruction-block.lock.json is cleared either way)
-o2b update                    Update Open Second Brain across all detected runtimes, then run the store migration when one is pending (see "The automatic store migration"); --target <name> / --dry-run / --force / --json / --skip-store-migration
+o2b uninstall                 Print uninstall plan; --apply-local cleans config; --remove-cli removes the CLI entries (those of the launcher first, then the launcher folder once no entry of the bin folder leads to it); --target <name> --apply also removes the instruction block this tool recorded for that host (only a lock-recorded pair is removed, an absent pair is a named skip, and the ownership entry at <vault>/.open-second-brain/instruction-block.lock.json is cleared either way)
+o2b update                    Update Open Second Brain across all detected runtimes, then run the store migration when one is pending (see "The automatic store migration"), keep the launcher's pointer and entries when the code runs from a plugin cache (one `cli links:` line, `cli_links` under --json; this runs first, so the watch unit started next runs through the pointer it moved), keep the pulse watch unit (an existing unit is rewritten, restarted or removed only once its own file shows that it serves this update's store and, when it runs, that its main process is this store's service; otherwise it is left as it is with one `pulse watch service:` line, `pulse_watch_unit` under --json with the action `other-store`, `store-unknown` or `left`), and restart the unit of an older pulse watch service only when the unit is this product's, active, and runs the process this store's watch state names, and that state names an older version or none (it says `restarted` only once the new service names this version, else that the restart did not take, with the command to run; a newer service, a detached one, an inactive unit or a unit of another process is left as it is with the command the owner can run; one `pulse watch service:` line, `pulse_watch_restart` under --json), and on Linux and macOS narrow a machine config that grants group or other users any access to its owner's read and write bits (never wider, never created; a symbolic link, a missing file, a dry run and Windows are `skipped`; one `machine config permissions:` line, `machine_config_permissions` under --json, never the exit code); --target <name> / --dry-run / --force / --json / --skip-store-migration
 o2b bootstrap                 One-command harness provisioning for --target <name> (codex, grok, opencode run the adapter's idempotent apply; generic prints the payload plus manual steps; claude-code and zcode are plugin verify-only). --token mints mcp_token_<target> and prints the material exactly once - never on argv, never in a harness config; a second identical run is a byte-identical no-op; --rotate re-mints under the same name (effective on the next request, no restart); --check verifies drift; receipt at <vault>/.open-second-brain/bootstrap.lock.json, in the device-local state instead once the machine is store-only
 o2b mcp token                 Per-agent MCP token management over the vault's hash-at-rest store: mint (derives mcp_token_<agent> unless --name), rotate, revoke, list; mint and rotate print the material exactly once with a shown-once notice, list shows metadata only
 ```
@@ -212,6 +212,84 @@ healthy runs on one machine stringify byte-identically. Exit codes reuse
 the doctor table above: `0` every stage passed, `1` a stage failed, `6`
 the harness itself could not run (temp storage unavailable), because it
 then established nothing about the store.
+
+### The launcher of a plugin-cache install (since v2.3.1)
+
+The commands on PATH of a Claude Code plugin install do not lead into the
+cache, where the host replaces a version folder at every update. They lead
+to a launcher in `open-second-brain/launcher` of the data folder
+(`${XDG_DATA_HOME:-~/.local/share}` on Linux and macOS, `%LOCALAPPDATA%` on
+Windows): three scripts, `o2b`, `o2b-hook` and `vault-log` (`.cmd` on
+Windows), that run `scripts/<name>` of the one root their `pointer` file
+names and nothing else. The pointer is moved only by the code of the folder
+it comes to name, under one rule:
+
+- a session start sets it to its own folder when the pointer is missing,
+  when the host's install record (`installed_plugins.json`) names that
+  folder for the machine, or, with no entry for the machine, for the
+  working folder or its nearest parent (a project-only install), an update
+  and a rollback alike, or, while that
+  record cannot be used, to repair a pointer whose root is gone when the
+  version in its path is not newer than the running one;
+- `o2b install-cli` and `o2b update` follow the same rule and, in addition,
+  set a dead pointer whose path names no version; `o2b install-cli` run
+  from a folder the record does not name changes nothing, exits 1 and names
+  the `scripts/o2b install-cli` of the installed folder;
+- in every other case the pointer is left, so a session of an earlier
+  version after an update, or of a newer one after a rollback, never moves
+  the commands on PATH. After an update they follow at the first session of
+  the installed version; when the host removed the pointed folder first,
+  `o2b` and `vault-log` print one line saying so and exit 127 (`9009` on
+  Windows) and `o2b-hook` prints it and exits 0, until that session starts.
+
+The pointer holds exactly one absolute path on one line, at most 4096
+bytes, with no control character and no quote (on Windows also none of
+`% ! ^ & | < >`); the scripts check that before they name any target and
+treat any other text as unusable, with the same line and exit code, and a
+root whose path would break the rule is refused by the writer with its
+reason. On Linux and macOS the folder (0700) and the pointer (0600) must be
+the user's and neither writable by its group or by others, nor the pointer
+a symbolic link: otherwise the scripts run nothing, as root too, and print
+one line naming `install-cli`, which resets the modes. A launcher script
+whose body, kind or mode (0755) is not the one this version writes is
+written again at the next step.
+
+The same session start moves an entry of `~/.local/bin` that leads, or
+dangles, into `scripts/<name>` of a plugin cache to the launcher, and leaves
+every other entry alone: it never creates one. `o2b install-cli` from a
+cache folder creates the missing entries and moves the ones of any Open
+Second Brain install, a checkout's included, so a machine whose entries lead
+to a checkout (a Codex clone, a Hermes link) runs it only from its own
+install; from a checkout it links the entries to the checkout's scripts and
+leaves the launcher folder in place. When the host's record or a version
+folder is not trusted (a link, another owner, writable by others, writable by
+a group that is not the user's primary group, larger than 1 MiB, not parsing,
+naming no installed version) `o2b install-cli` prints the reason and the
+pointer follows the rule without the record; the `cli_launcher` check of
+`o2b doctor` reports the entries, the pointer, the version the record installs
+for the user and every such reason, and whether the launcher's scripts and
+modes are in order. An entry counts as written only when it leads to
+exactly the launcher's script of its name; `o2b install-cli` writes any
+other entry into the launcher folder again, and adds its bin folder
+(`--bindir` included) to the launcher folder's list `bindirs`, all while
+it holds the launcher folder's lock. When the launcher folder holds a newer
+format, which an older version leaves whole, a bin folder its list does not
+name gets no entry: `o2b install-cli` exits 1 and names the newer version's
+`install-cli --bindir <folder>` to run instead.
+`o2b uninstall --remove-cli` removes the entries of its bin folder that
+lead to the launcher or into its own `scripts/` first, then the launcher
+folder, unless a bin folder of that list still holds an entry that leads
+to it: then the folder stays and the output names that bin folder. It does
+this under the same lock, waiting up to ten seconds for a step that holds
+it; when the lock stays busy it removes its own entries, leaves the
+launcher folder in place, says so and exits 1.
+
+`o2b update --json` reports the step as `cli_links`: `pointer` (`set`,
+`kept`, `refused`, `not-installed-version` or `not-plugin-cache`), `root`
+(the root the pointer names after the step, or `null`), `entries` (one item
+per name with `moved`, `unchanged`, `skipped` or `refused` and its `target`)
+and `reason`. The outcome never changes the exit code; `--dry-run` does not
+run the step and reports `null`.
 
 ### The automatic Brain upgrade check
 
@@ -595,7 +673,7 @@ o2b brain unfreeze            (CLI-only) Remove the freeze marker and reopen the
 o2b brain log verify          Walk every JSONL shard of the Brain log and report where each one stops linking up (--json). Each appended row carries `prev` and `h`: `h = sha256(canonical JSON of { prev, ts, kind, payload })`, `prev` the previous chained line's `h` or null at the shard's genesis, so an edited or deleted line is detectable. Output names the shard path, the line number, and the break - `hash-mismatch` (the line was edited), `prev-mismatch` (a line was removed or reordered), `malformed` (a line carries no chain link where the chain had already started). Rows written before the chain shipped carry no `h` and are counted as legacy: clean while they precede the chain, a break after it. The markdown twin is a derived rendering and is not chained. Reports only - nothing rewrites a log to make it verify and the read path never consults the chain - and exits 1 when any shard does not link up
 o2b brain attest              Ed25519-signed store attestations (since v1.97.0): `keygen` creates the operator keypair under `.open-second-brain/keys/attestation/` (private half 0600, never synced; the optional passphrase arrives as an env var NAME via `--passphrase-from-env` or on stdin, never argv, and a lost key leaves every past attestation unverifiable); `sign` measures the store (log heads, ledger inventories, index stamp), seals and signs one attestation record, and writes it as one JSON file - signing never creates a key, and on a machine that reads the brain from the store and no longer holds the legacy `Brain/log` it refuses with exit 1, because the manifest would measure nothing of the brain; `list` prints every attestation newest first; `verify` re-measures the store against the newest one (per-shard intact/appended/diverged/missing, the signature, the store digest). Exit 0 with the store intact or legitimately appended, 1 on diverged or missing shards, a store-digest drift no appended shard explains, or an invalid signature, 2 on usage errors. Reports only - nothing here repairs a store, and keygen + sign have no MCP surface (read-only `brain_attestations` mirrors list and verify)
 o2b brain set-primary         (CLI-only) Declare or clear primary_agent in the brain settings (--clear)
-o2b brain settings            Shared brain settings: get|set|unset|list <block>.<field> (store records once switched, _brain.yaml before). Settings native to the store keep their own key: `view.language`, the operator-only `permissions.document`, the operator-only `vault_map.document` (the text of the vault map the role tokens of `o2b vault map` resolve through; the migration imports `Brain/_vault-map.yaml` into it), and the operator-only `migration.silent_device_days` (days without evidence of life after which a migration cohort device that has not switched counts as retired by silence, an integer from 0 to 3650, default 30, 0 turns the rule off)
+o2b brain settings            Shared brain settings: get|set|unset|list <block>.<field> (store records once switched, _brain.yaml before). Settings native to the store keep their own key: `view.language`, the operator-only `permissions.document`, the operator-only `vault_map.document` (the text of the vault map the role tokens of `o2b vault map` resolve through; the migration imports `Brain/_vault-map.yaml` into it), and the operator-only `migration.silent_device_days` (days without evidence of life after which a migration cohort device that has not switched counts as retired by silence, an integer from 0 to 3650, default 30, 0 turns the rule off). A `set` or `unset` appends to the store its settings were read from: when the configuration names another store by then, it fails and writes nothing (since 2.3.1)
 o2b brain protect             (CLI-only) Emit / apply native deny rules for Brain/ (--target {claudecode|codex} [--apply])
 o2b brain unprotect           (CLI-only) Remove the Open-Second-Brain-managed deny rules for the chosen target
 o2b brain permissions         (CLI-only) Show the trust policy document (the operator-only `permissions.document` brain setting; on a machine not yet switched to the brain store with the setting unset, Brain/_permissions.yaml, which the migration imports into the setting) and a dry-run decision table resolving every declared agent against write/ingest/owner_write (`show`, --json adds the resolved rows), or list the decision ledger rows the gates append (`ledger --actor <name> --action <write|ingest|owner_write> --verdict <allow|ask|deny> --since <iso> --until <iso> --limit <n>`, --json). With no document every write is ungated; a document that cannot be read fails closed - `show` names the field and the file, and `o2b brain doctor` reports the same fault as `permissions-unreadable` with this verb as the exit
@@ -628,6 +706,33 @@ o2b brain semantics-backfill  Dry-run typed preference-edge backfill preview (si
 o2b brain mcp-landscape       List MCP servers configured across the vault (since v0.19.0): name, source file, packages, required env-var names (values never read)
 o2b brain scan-inline         Capture `@osb` markers from folders listed under `notes.read_paths` in _brain.yaml
 o2b brain today               Read-only today dashboard: due and overdue obligations, one-off pledges, open loops (`@osb loop <text>` markers, closed by `@osb loop close id=<id>`), merged recent activity, totals; --lookback-days (default 7), --limit (default 20), --json. Each section derives live; a failing section is reported and the rest still render (pledges section since v1.91.0)
+o2b brain pulse [list]    The pulse board (see "The pulse board" below), in the board language: a first line naming the board and its language, then every project's work lines and items in the page's order; --json prints the brain_pulse read of every project. Not `o2b brain attention-flows`, the attention-flow recipes over open loops
+o2b brain pulse show <token> [--json]
+                              One item in full, archived or displaced included, with its answers by round and its former spellings (`--json` adds its `id`); exit 1 when no item has the token
+o2b brain pulse answer [--item <id>] <token> (<text> | --text-file <path>) [--json]
+                              The owner's answer to an open or answered item; a closed item takes no answer until it is reopened (refused `closed`); --item names the item meant when the token names several
+o2b brain pulse done|withdraw <token> [--note <text>] [--keep-until <YYYY-MM-DD>] [--checkpoint <label>] [--json]
+                              Close an item as done or withdrawn; --note is kept as the close's answer; the item stays on the board for seven days unless --keep-until or --checkpoint says otherwise
+o2b brain pulse reopen <token> --reason <text> [--json]
+                              Reopen a closed item with the reason; it starts a new round
+o2b brain pulse checkpoint <label> --project <letters|key> [--json]
+                              Declare a label reached for one project, named by its letters or its key; the closed items of that project kept until that label leave the board
+o2b brain pulse rename <old> <new> [--json]
+                              Give the project of the letters <old> (its current letters, or its key) the letters <new> (two to four lower-case letters, never q); every item of the project shows them, the old spellings keep reaching the same items, and the old letters stay reserved to it
+o2b brain pulse order <project>... | --clear [--json]
+                              The order of the projects on every page of the board (the Markdown page, the web page, this verb and the tool): each project by its current letters, its folder name or one of its ids, `q` (or `outside`) for Outside projects, a group an earlier version wrote by its key (or `old:<key>`); the projects not named follow in their order of first appearance, and Outside projects stays last unless named. Stored as the shared setting `pulse.project_order` (at most 64 groups); `--clear` removes it. Exit 1 `unknown-project` for a name that is no project of the board, `incomplete-read` when a part of the board cannot be read whole, `other-store` when the configuration names another store than the one opened (nothing written in each case), `child-session`, 2 for a project named twice. Like `rename`, an agent's shell run of it, and of `o2b brain settings set` or `unset` of `pulse.project_order`, is denied by the write gate
+o2b brain pulse name <project> <name> | <project> --clear [--json]
+                              The name a project is shown by wherever a person reads the board (the Markdown page's heading, the web page's chip, card title and notification title, this listing, the session block and the prompt hook's lines), in place of its key: the project by its letters, its folder name or its id, never by a name; the name trimmed once, one line of 1 to 64 code points with at most 16 combining marks, no control or bidirectional character, something visible. Stored as an entry `<key> <name>` of the shared setting `pulse.project_names`; `--clear` removes it. Prints one line naming the project by its letters; `--json` prints `{ status, key, letters, name, language }`. Exit 1 `unknown-project`, `not-a-project` (`q`, `outside` or a group an earlier version wrote, which keep their labels), `invalid-name` (naming the rule broken, or a private region), `incomplete-read`, `other-store`, `private_setting_value`, `child-session` (nothing written in each case), 2 for a name with `--clear` or neither
+o2b brain pulse adopt <key> <project|q> [--json]
+                              Place the group an earlier version (2.2.0) wrote under `<key>` (its heading on the pages, or the key a refusal names): into the project named by its letters, folder name or id, or into Outside projects with `q` (or `outside`). Appends the adoption record a first write from the key's folder would, with human authority, and prints `Group <key> now belongs to <project> (<n> items).`; `--json` prints `{ status, key, target, items, language }`. Exit 1 `unknown-group`, `already-adopted` (naming the target), `unknown-project`, `incomplete-read`, `child-session` (nothing written in each case)
+o2b brain pulse trigger test [--json]
+                              Run this machine's change command once, within its time limit, with a sample change (`event` `pulse-test`); print its exit status and the first 2000 characters of its standard output and error. Writes no record. Exit 1 when the command fails or when no `pulse_command` is configured
+o2b brain pulse trigger run
+                              The change command's dispatcher: a board change on a machine with a `pulse_command` starts it in the background; it sends the queued changes, one call at a time, and exits when the queue is empty
+o2b brain pulse watch         The board's watch service in the foreground until Ctrl+C (see "The watch service and the web page" below): keeps the snapshot current, rewrites the Markdown page on the machine that writes it, feeds the change command, appends the renumbers a collision owes and serves the web page; a second start for the same store reports the first and exits 0. Exit 78 when it cannot start on its configuration: `not-on-store` off the brain store, an unreadable machine config, or a state file it cannot write (its systemd unit does not restart on 78)
+o2b brain pulse watch status [--json]
+                              Whether the service runs (`running`, `pid`), whether the installer's unit is on this machine (`installed`), its interval (`interval_s`; the default, with one line naming why, when the machine config cannot be read: `config_problem`), whether this machine writes the Markdown page (`writer`), the last successful check (`last_check_at`), the web page (`web`: `running` with `web_address`, `starting`, `listener-failed` with `web_message`, `off`, `not-running`) and, while the service runs, whether its last check read the board whole (`snapshot`: `complete` or `incomplete`). Exit 1 `not-on-store` off the brain store
+o2b brain pulse open          Start the service in the background when none runs, wait until it serves, print the page's address and open it with `board_open_command`, else the platform's opener (with `pulse_web_token` set, at the address that carries the token). Opens nothing, and exits 0, when the page is off, its listener failed or no desktop is there; exit 1 when the service cannot start, the opener fails, or off the brain store
 o2b brain apply-markers       Turn `@osb set note=<target> field=<field> value=<value>` markers into schema-validated frontmatter writes. Report mode by default (writes nothing); --apply needs `guardrails.marker_writeback` in _brain.yaml, consumes applied markers so a re-run is idempotent, and leaves unresolvable or refused targets unconsumed; --path <subdir> (repeatable) or notes.read_paths
 o2b brain import-session      Replay signals from a registered agent session .jsonl (or directory); --recall also stores turns in the session recall DAG. Since v1.50.0 the path argument has a machine-wide sibling: --status reports per-runtime coverage, --discover lists what has never been imported, --discover --all imports it, and --propose-backlog batches the already-imported undistilled backlog into one ask-once distill envelope (see "Session logs this machine already has" below)
 o2b brain session-hook        Internal hook bridge: read one lifecycle payload from stdin, capture prompt markers / brain_feedback, append lifecycle audit/log rows
@@ -665,6 +770,342 @@ works on vault files (`doctor --repair`, `doctor --remediate`,
 `dream --step`, the staged `dream` lifecycle, `search watch`,
 `search query --global`, the search provider registries) says it needs a
 vault and exits 1 inside `o2b brain`.
+
+### The pulse board
+
+`o2b brain pulse` is the owner's side of the pulse board, where the
+agents of each project ask the owner for something: a question, an
+approval, an action or a notice. The agents' side is the MCP tool
+`brain_pulse` ([mcp.md](mcp.md#the-pulse-board) describes the
+board, its groups, rounds and refusals). The verb needs the brain store: a
+machine that is not on it refuses with `not-on-store` and the cause.
+
+An item is named by a token: its project's letters and a number (`osb4`;
+`q3` for "Outside projects"), or, for an item raised by 2.2.0, the number
+it keeps (`12`, `2.1`). `show`, `answer`, `done`, `withdraw` and `reopen`
+take any spelling of an item: its token, a 2.2.0 number (its displaced
+form `<number>@<device>` too, as input only), or a spelling it had before
+a rename or a renumber; every subcommand resolves it one way, over the
+whole board, archived items included. A spelling that names more than one
+item (two items raised at once on two machines, or a 2.2.0 number one
+item lost, within seven days of the renumber that settled it) is listed whole by
+`show`, each item with its current token, project, summary and raise
+time (`--json` adds its `id`) and never as `<number>@<device>`, and refuses a write `invalid`
+naming `<token>` with nothing recorded; `answer --item <id>` then records
+the answer on the one meant. A displaced item is listed by the token it
+claimed with the mark "number is changing", a renumbered one by its new
+token with "was <token>" for seven days; outside those seven days a
+number names its holder alone. An item 2.2.0 numbered that lost its
+number gets a token at the next board write (of the project its group is
+adopted into, else `q`).
+
+`rename <old> <new>` is the one way the owner gives a project new letters
+without an agent: every item of the project, closed ones too, then shows
+`<new><n>`, `=<old><n>` keeps reaching the same item, and `<old>` stays
+reserved to the project. Letters another project holds or held are
+refused `invalid` naming `<new>` and that project.
+
+`order <project>...` sets the order the projects come in, one for the
+whole board: every machine's pages and the tool show the projects named
+first, in that order, then the others in their order of first
+appearance; a project that appears later goes after the named ones. The
+web page sets the same order when the owner drags a project chip
+([pulse-web.md](pulse-web.md#the-order-of-the-projects)). Like `answer`
+and `rename`, it is the owner's word: an agent's shell call of it is
+denied.
+
+`name <project> <name>` gives a project the name a person reads it by.
+The name is cosmetic and never an address: no command takes a project by
+its display name, so two projects may carry one name and a name may equal
+any word. `order`, `name` and the project of `adopt` take a project by
+its current letters, its folder name (in any letter case) or one of its
+ids, and `q` (or `outside`) for Outside projects, which `name` refuses as
+no project; `order` alone also takes a group an earlier version wrote, by
+its key or `old:<key>`. `rename <old>` takes the project's current letters
+or its key as written, never an id. `checkpoint --project` takes the
+project's key (any word that keys to it, its folder name too) or its
+current letters, and `q` for Outside projects, never an id. Every
+program-facing output keeps its fields and adds one: `project_name`
+beside every `project` of `--json` and of the tool's answers,
+`display_name` in the web page's board JSON. The setting
+`pulse.project_names` folds per entry, so two machines that name two
+projects before they sync keep both names. An agent relays the owner's
+naming of its own project through `brain_pulse` with the owner's own
+words as its quote ([mcp.md](mcp.md#the-pulse-board)); a clear is this
+command only.
+
+`adopt <key> <project|q>` places a group an earlier version wrote. The
+first write of an agent from a folder that resolves to no project binds
+that folder's 2.2.0 group into Outside projects for good; while an item of
+that key is open or answered, wherever it is shown, such a write is refused
+`invalid` naming `adoption`, with a text that names this command, and
+nothing is written. `adopt <key> <project>` binds the key to a project
+(for a key whose items stand under the project of the same key, nothing
+moves), `adopt <key> q` allows the move. A key whose items are all closed
+is adopted by the first write as before.
+
+The two pulse settings, `pulse.project_order` and `pulse.project_names`,
+are the owner's. `brain_settings` refuses either to an agent
+(`operator_only_setting`), the settings fold rejects every record of
+either whose authority is not `human` (a set, a seed, an unset, an
+entry), a relayed name needs the owner's own words, and the write gate
+denies an agent's shell run of `name`, `order`, `adopt`, and of
+`o2b brain settings set` or `unset` of either key under every spelling the
+settings command takes. The gate sees only the forms its grammar reads on
+a host whose pre-tool hook runs: not a script file, an alias or a shell
+function, the binary held together with more words of the command in one variable or
+expansion, a computed program that is a Windows shell, a
+launcher it does not list, a script read from a pipe or a redirected file,
+nor any call on a host whose pre-tool hook does not run. On those paths an
+agent can run the owner's command and its record carries human authority;
+nothing is claimed for them.
+
+In an agent's session the owner answers without the verb, by a prompt
+line: `=<token> <text>` replies to an item of the session's project,
+`=<token> ?` (or the token alone) shows any item and records nothing,
+and `=<token> ! <text>` in another project's session records the answer
+on that item by its id, while the work and the close stay with the
+item's project ([mcp.md](mcp.md#replies)). `answer` records an answer
+from any folder.
+
+Every change the verb makes to an item gets the fixed sentence of its op
+in the board language as its change text ("Answered by the owner from a
+terminal.", "Closed by the owner from a terminal.", and so on;
+[mcp.md](mcp.md#the-change-text)); the verb takes no text of its own for
+it.
+
+Every write is the owner's (human authority) and may change any item of any
+project: like every CLI write, the verb's run is an operator's, so an agent
+writes the board with `brain_pulse` and never with this verb. In a child session
+(`OPEN_SECOND_BRAIN_SESSION_ROLE=child`) every write is refused
+`child-session`; reads work. The texts have the tool's limits, counted in
+Unicode code points: the answer text and `--note` 1 to 1500 characters of
+plain text (nothing in it renders on the page), `--reason` 1 to 400 characters on
+one line, `--checkpoint` and the checkpoint label 1 to 60 characters on one
+line, `--keep-until` a calendar date. A text that holds a `<private>` region
+or the placeholder `***PRIVATE***` is refused `invalid` naming its flag, on
+every machine, since the board is written to the `shared` partition only.
+`checkpoint --project` takes the project's letters (`q` for "Outside
+projects") or its key, the name keyed by the rule that keys every
+project, and is refused `invalid` naming `--project` when the board has no
+project of those letters or that key.
+
+Every listing, item and outcome is printed in the board language
+(`pulse.language`, else `en`; [mcp.md](mcp.md#language-session-start-and-brain_context)):
+the kinds, states, waiting words, work line labels and the labels of
+`show` come from the language tables `en` and `ru`, and record texts are
+printed as written. No token holds a device id; `show` lists the items
+a spelling names in the page's order. `--json` carries `language` and
+`language_note`, a refusal's too. The
+verb never sets the board language: only an agent's write that names the
+owner's language seeds it, and `o2b brain settings set pulse.language`
+sets it.
+
+Each subcommand takes only the flags its usage shows; a flag of another
+subcommand (`answer osb12 x --keep-until 2099-01-01`, `done osb3 --project beta`)
+is a usage error that names the flag and the subcommand, never dropped.
+`--text-file` names a regular file of at most 6002 bytes (1500 characters
+of four bytes and a final line break); a missing file, a folder, a file it
+cannot read or a larger one is a usage error that names the path.
+
+Exit 0 on success; 1 on a refusal, printed with its reason and the refused
+flag (`child-session`, `not-on-store`, `busy`, `incomplete-read`,
+`invalid`, `unknown-number`, `closed`, `not-closed`); 2 on a usage error.
+`--json` prints the tool's answer, and a refusal still exits 1, printed as
+the refusal (`status`, `reason`, `message`, `refusals`): `show` of a token
+no item holds prints `unknown-number` that way. A listing
+over a shard of the board that cannot be read whole prints what could be
+read, with a warning on stderr that names the shard and `o2b brain doctor`
+(`--json` carries the shards in `incomplete`); a write is refused
+`incomplete-read`.
+
+#### The change command
+
+The operator of a machine can have a command of their own run whenever the
+board changes, to re-render it elsewhere or announce it. Three keys of the
+machine config set it, and only the machine config: none has an
+environment variable twin, none is a shared setting (`o2b brain settings
+set pulse_command ...` is refused), and no MCP argument reaches them.
+
+| Key | Value | Default |
+|---|---|---|
+| `pulse_command` | the command line, run through the platform shell (`sh -c`, or `cmd.exe /d /s /c` on Windows) | none: nothing runs |
+| `pulse_command_timeout_ms` | the time limit of one run, a whole number from 100 to 600000 | 30000 |
+| `pulse_command_window_ms` | the batching window, a whole number from 0 to 60000 | 2000 |
+
+A number outside its range, or not a whole number, gives the default and
+one line in the trigger log naming the ignored value.
+
+After a board entry point (a tool call, a verb run, a hook, `brain_context`
+or a view render pass) writes a snapshot with changes, the changes are
+queued and a dispatcher (`o2b brain pulse trigger run`) is started in
+a detached process when none runs, so the write never waits for the
+command. The dispatcher waits for the window after the batch's first change,
+then runs the command once with every queued change as one JSON document on
+standard input (the payload is in
+[brain-store.md](brain-store.md#the-change-commands-payload)); changes that
+arrive during a run make the next call after it ends. At most one call runs
+at a time on a machine. A run past its time limit stops the command with
+the processes of its process group, even one that ignores the termination
+signal: on Linux and macOS the command runs in a process group of its own,
+which gets the kill signal, and on Windows its process tree is ended; a
+process that left the group (a new session) is not stopped, and the run
+still ends shortly after the limit. `trigger test` stops it the same way. A child the command leaves running after it exits before
+the limit is its own, except under `trigger test`, which waits for the
+command's output to close: a child left holding that output is stopped at
+the limit. A run ends at most a second after the limit even when a process
+the stop cannot reach (one that left the command's process group) still
+holds its output. A non-zero exit, a stop at the limit and a failure to
+start are logged and never reach the write. A machine's first snapshot is
+a baseline and runs nothing, and a change that arrives by sync runs the command once, on each machine that
+has one, at that machine's next board entry point.
+
+The files are device-local, in the board's folder of the store's
+device-local state: `pulse/trigger-pending.json` (the queue),
+`pulse/trigger-state.json` (which dispatcher runs),
+`pulse/trigger.log` (one line per failure, its last 200 kept) and
+`pulse/trigger-run.log` (the dispatcher's own error output). `o2b brain
+pulse trigger test` runs the command once with a sample change and
+prints what it did: the command's output on stdout (at most 1 MiB of each
+stream is kept; a line says when more was dropped, and `--json` carries it
+as `truncated`, apart from `error`, which names only a failure to start),
+and when the run failed (a non-zero exit, a stop at the limit, a failure to
+start) the failure line on stderr and exit 1.
+
+#### The watch service and the web page
+
+`o2b brain pulse watch` keeps the board current with no agent session, no
+model and no tokens: it checks the board's shards and the settings every
+`pulse_watch_interval_s` seconds, at its start, after the machine wakes, at
+the next time-driven change (a stale mark, a retention end, a session block
+that expires), at once after a board write on this machine (through its
+wake channel), and when the Markdown page is missing; on a change it
+rebuilds the snapshot, rewrites the Markdown page on the machine that
+writes it and feeds the change command. While a shard of the board cannot
+be read whole it keeps the last complete page and tries again at the next
+check. The same process serves the board as a live web page;
+[pulse-web.md](pulse-web.md) describes the page, its exposure rules,
+publishing it under a host name of your own, the access token and the
+browser notifications.
+
+The promise: the page follows a change within one interval after the
+change's records are complete on this machine. The syncer's own delay (the
+time your sync tool takes to bring another machine's shards) is outside
+the product; the service's log (`pulse/watch.log`) records the record's
+time, the arrival time, the page rewrite time and the snapshot time of each
+change it wrote, so the delays can be told apart.
+
+The keys are machine config keys, without an environment variable twin and
+never shared settings:
+
+| Key | Value | Default |
+|---|---|---|
+| `pulse_watch_interval_s` | how often the service checks, a whole number of seconds from 5 to 3600, read again at every check | 60 |
+| `pulse_web` | `on` or `off`: whether this machine serves the web page | `on` |
+| `pulse_web_bind` | one IPv4 or IPv6 address the page binds; any other than loopback needs `pulse_web_token` | `127.0.0.1` |
+| `pulse_web_hosts` | host names, comma-separated, a request may carry beside the bound address | none |
+| `pulse_web_token` | the access token, 16 or more letters, digits, `-`, `.`, `_` or `~`; required on every request when set | unset |
+
+A value of the wrong shape gives the default and one line in the service's
+log naming it. The four web page keys are read again at every check too,
+so a change of them applies within one interval without a restart.
+
+The service runs on a machine that writes the Markdown page or serves the
+web page. On Linux and macOS, `o2b install --target <t> --apply` and the
+upkeep run `o2b update` keep a systemd user unit
+(`open-second-brain-pulse-watch.service` in
+`${XDG_CONFIG_HOME:-~/.config}/systemd/user/`) or a launchd agent
+(`~/Library/LaunchAgents/open-second-brain.pulse-watch.plist`) while either
+holds: started at login, restarted on failure, running the installed `o2b`
+with `brain pulse watch` and the variables of the installer's environment
+that name the machine config, the store root, the device, the vault, the
+view folder and the per-user folders (`OPEN_SECOND_BRAIN_STORE_ROOT`,
+`O2B_DEVICE_ID`, `VAULT_DIR`, `OPEN_SECOND_BRAIN_VIEW_TARGET`, the `XDG_`
+bases, `OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO`, those that are set, each as set
+with a leading `~` or `~/` expanded against the installer's home (`HOME`
+itself is not carried); a value with a control character is left out, and a machine config
+path with one gets no unit, the line saying the unit cannot name it; a
+relative `XDG_CONFIG_HOME` is ignored for the unit's own folder, as systemd
+ignores it). A start that fails on its configuration exits with 78, which
+the systemd unit does not restart (`RestartPreventExitStatus`); the launchd
+agent restarts at most once a minute. A running service never ends on its
+configuration: a machine config it cannot read leaves it with its last
+interval and web page settings, named once in its log and again when it
+clears; a store root absent at every check for ten minutes ends it with 78,
+its device-local folder not made again. The plan of `o2b install --target
+<t>` shows the unit and its listener as a `[service-unit]` step before
+anything is written, and a run that names its config with `--config`
+leaves the machine's unit alone and says so. Each run prints one line `pulse watch
+service: ...` (the `pulse_watch_unit` field under `install --json` and
+`update --json`: `action`, `kind`, `path`, `detail`) and never changes the
+exit code; it says the service runs only once the service answered within
+three seconds, else "not running yet", with the reason the service manager
+gives (an exit 78 names the configuration). A dry run writes and runs
+nothing. The unit is removed by the next run once neither reason holds
+(with its `default.target.wants` link, also when the service manager
+cannot be asked), and by `o2b uninstall --apply-local`, which removes the
+unit first and then stops the store's running service by the process its
+state file names, while its process start identity confirms it: asked to
+end, killed after ten seconds, and when it still runs, or when the process
+the file names may be the service but its start identity cannot be
+confirmed (it gets no signal and must be stopped by hand), the machine-local
+config folder is kept and the command exits 1. With the store not opening,
+it says that a service of that store stops by itself within ten minutes.
+`o2b uninstall --target <t>` leaves the service and the unit, which are
+machine-wide, and says so. A machine whose user service manager does
+not answer gets no unit and no error, and no installed `o2b` (neither on
+PATH nor `~/.local/bin/o2b`) gives no unit and a line that names
+`o2b install-cli`. Where no unit is on the machine, the session start of a
+main session (not a child session, a subagent or an automated run with
+`CI` set) starts the service in the background when none runs for the
+store, and opens no tab; its error output is appended to
+`pulse/watch-run.log`, which each background start (not the running
+service) cuts to its last 128 KiB once it passes 256 KiB. A state file
+names a running service while its process is alive with the recorded start
+identity, however old the file; where that identity cannot be read, while
+the file is also written within three intervals (at least five minutes).
+Any other file the next start takes over: it claims the store before it
+binds, passes over a port a former service of the store still answers on,
+and that former service stops at its next check, unless the claim's own
+start does not run by the same rule, whose claim it takes back. The machine switch `OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO=false` (or `0`,
+`off`, `no`) keeps the service from starting by itself: no session starts
+it, and the installer sets up no unit and removes its own; `watch` and
+`open` still start it.
+
+After an update, run `o2b update` (or `o2b install --target <t> --apply
+--yes` for the host you use) once on each machine to get the unit, and
+check it with `o2b brain pulse watch status`: `installed: yes`, then
+`systemctl --user status open-second-brain-pulse-watch.service` on Linux or
+`launchctl print gui/$(id -u)/open-second-brain.pulse-watch` on macOS. A
+service a session started before the unit existed keeps running and
+serving; the unit's own start finds it and ends at once, so the unit shows
+as inactive until the next login. To hand the service to the unit now,
+stop the process whose pid `watch status` names and run `systemctl --user
+restart open-second-brain-pulse-watch.service` (on macOS, `launchctl
+kickstart -k gui/$(id -u)/open-second-brain.pulse-watch`).
+
+#### Keeping the service running on Windows
+
+Windows gets no unit; a session start still starts the service while a
+session runs. To keep it running from login, register a scheduled task for
+your user in PowerShell, with the path `where o2b` prints (the
+`o2b install-cli` launcher is `%USERPROFILE%\.local\bin\o2b.cmd`):
+
+```powershell
+$o2b      = "$env:USERPROFILE\.local\bin\o2b.cmd"
+$action   = New-ScheduledTaskAction -Execute $o2b -Argument "brain pulse watch"
+$trigger  = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
+  -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+  -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName "Open Second Brain pulse watch" `
+  -Action $action -Trigger $trigger -Settings $settings
+```
+
+`Start-ScheduledTask -TaskName "Open Second Brain pulse watch"` starts it
+now; `Unregister-ScheduledTask -TaskName "Open Second Brain pulse watch"
+-Confirm:$false` removes it. A second start for the same store finds the
+first and exits 0, so the task and a session start never run two.
 
 ### Time axis (since v0.10.18)
 
@@ -729,6 +1170,7 @@ o2b brain refresh             --stale [--dry-run] [--json] - targeted recompile 
 o2b brain anticipate          --session <id> [--refresh] [--signal <text>] [--json] - read or warm the anticipatory context cache for the session's lineage root (since v1.3.0)
 o2b brain intention           set|show|list|move [--scope S] [--text T] [--json] - scoped current-intention chains under Brain/intentions/ (since v0.37.0)
 o2b brain obligation          add|done|list|show|remove [--title T] [--cadence C] [--anchor YYYY-MM-DD] [--date YYYY-MM-DD] [--slug S] [--notes N] [--overdue] [--json] - recurring obligations under Brain/obligations/ with a deterministic cadence-driven next-due date; cadences: daily|weekly|biweekly|monthly|quarterly|yearly|every-<N>-days (since v1.15.0); show, done and remove take the slug list prints or the title itself, and a title reaches only the obligation that stores exactly that title (whitespace runs and Unicode form aside), at its slug or at the Latin-only slug an older release gave it, so "Water, the plants" never completes or archives "Water the plants"; a value that is both a slug and a stored title reaches the obligation that stores it as its title, and add refuses a title whose slug is the exact title of an obligation under its old slug; the slug a title keys to, with no page at it, reaches the one obligation under an old slug (Latin-only or hashed) whose title keys to it; a decision's review obligation opened beside another obligation that held its slug sits at review-decision-<slug>-<hex>, which show, done and remove reach by its title or that slug
+o2b brain board               [<action>] [<id>] [flags] - this machine's private task board, the CLI twin of the MCP tool brain_board (human authority; see "Task board" below)
 o2b brain agenda              --events <file|-> [--focus-min N] [--owner-domain D[,D2]] [--workday-start HH:MM --workday-end HH:MM] [--json] - stateless agenda synthesis over caller-provided calendar events: overlap conflicts, free focus blocks, external-organizer flags; no vault writes (since v1.15.0)
 o2b brain okf-export          --out <dir> [--force] [--json] - write a portable Open Knowledge Format bundle (concepts/queries/references + date-grouped log.md + okf.json manifest) to a directory; read-only on the vault (since v1.15.0)
 o2b brain okf-import          <bundle-dir> [--trusted] [--json] - import an Open Knowledge Format bundle; default stages pages under OKF Review/ as review candidates, --trusted writes them to their recorded paths; foreign-producer provenance is stamped (since v1.15.0); the manifest producer is never trusted - without --trusted, machinery frontmatter (_status, owner, origin_channel, ...) is stripped from every bundle, and only --trusted admits the Brain/sources/ and Brain/reports/ lanes
@@ -736,10 +1178,58 @@ o2b brain okf-import          <bundle-dir> [--trusted] [--json] - import an Open
 
 Receipts, telemetry, transforms, and session recall import are opt-in. Receipt and telemetry records store redaction-safe payloads, source references, hashes, counters, and bounded snippets rather than raw private prompt context; session recall stores redacted turn text only when explicitly imported for later expansion.
 
+### Task board
+
+`o2b brain board` shows and manages this machine's private task board,
+with the same actions as the MCP tool `brain_board` (see
+[`mcp.md`](mcp.md)), served by the same code, with human authority. The
+current project is resolved from the working directory on every run (the
+linked project, else the git repository of its verified main working
+tree, else none). `--json` prints the answer object the text is rendered
+from. A refusal prints its line on stderr (under `--json`, `{ "refusal":
+... }` on stdout) and exits 1, having written nothing; on a machine whose
+store does not hold the private partition every subcommand refuses with
+`brain_board: the board lives in this machine's private partition, which
+this machine does not hold`.
+
+```text
+o2b brain board [show]        [--board common|project:<name>|no-project|topic:<id>] [--slice board|next|owed|waiting-on-me|stuck|changed|done] [--view board|project|portfolio] [--layout lists|table] [--json] - the board (the default subcommand)
+o2b brain board open          [--surface auto|vault|html|text] [--new] [--layout lists|table] [--json] - the board where it is best read: the vault board in Obsidian, the HTML page in the browser, or the text; the answer names the surface and action_taken
+o2b brain board why           <id> [--json] - why an item is where it is: its rule, its history, the grounds of a completion
+o2b brain board export        [--board ...] [--slice <slice>] --format text|json|csv [--out <path> [--force]] [--json] - a snapshot of the slice
+o2b brain board check         --session <id> [--json] - the open cards of the session's task; changes nothing
+o2b brain board capture       --kind next-step|request|promise|waiting|discovered|finding --title <text> --quote <words> [--due <date>] [--waiting-for <text>] [--waiting-on user|agent|other] [--discovered-from <id>] [--ref <pledge:...|obligation:...|milestone:...>] [--project <name>|""] [--session <id>] [--json] - capture one item: To do, Waiting or Inbox by its kind; a retry of the same capture answers duplicate, a restatement of an open card adds evidence, a restated pledge, obligation or milestone answers on-board; refused capture-off while board.capture is off
+o2b brain board add           <title> [--quote <words>] [--due <date>] [--project <name>|""] [--session <id>] [--json] - a person's own To do card
+o2b brain board accept        <id> - accept an Inbox card onto the board
+o2b brain board dismiss       <id> - dismiss an Inbox card
+o2b brain board move          <id> --column todo|doing|waiting [--waiting-for <text>] [--waiting-on user|agent|other]
+o2b brain board close         <id> [--reason done|cancelled|dismissed|superseded|merged] [--into <id>] [--evidence <text>] - a pledge or an obligation occurrence closed as done is completed through its own page
+o2b brain board reopen        <id>
+o2b brain board defer         <id> [--until YYYY-MM-DD] [--condition <text>]
+o2b brain board edit          <id> [--title <t>] [--due YYYY-MM-DD] [--topic <id>] [--parent <id>] [--project <name>] [--waiting-for <t>] [--waiting-on user|agent|other]
+o2b brain board merge         <id> --into <id>
+o2b brain board claim         <id>
+o2b brain board release       <id>
+o2b brain board note          <id> [--progress <text>] [--remainder <text>]
+o2b brain board ack           <id> - keep the card: closes its open proposal and starts a new quiet period
+o2b brain board undo          <id> - undo the latest change to the card that is still in force; an undo can itself be undone
+```
+
+`export` prints the export on standard output, or writes it to `--out
+<path>` under the rules of `o2b brain export --out`: a path inside the
+vault is refused while a migration of that vault holds the gate, an
+existing file is kept unless `--force` is passed, and the file is written
+atomically. The export passes the shared egress guard like every other
+export (registry entry `brain-board-export`): a secret-shaped string in a
+card title is redacted in the export, a note on stderr says so, and the
+store keeps the title as written. The export holds this machine's private
+cards and goes wherever your own sync takes the folder it is written to.
+Every subcommand also takes `--vault`, `--agent` and `--session`.
+
 ### Workspace reach and proactive insight (since v0.38.0)
 
 ```text
-o2b brain project             link <path> [--vault V] | list | remove <path> | status [path] [--json] - .o2b-vault.json pointer files; resolveVault honours the nearest pointer (env override still wins)
+o2b brain project             link <path> [--vault V] | list | remove <path> | status [path] [--json] - .o2b-vault.json pointer files; resolveVault honours the nearest pointer (env override still wins). A pointer is read only as a regular file that is itself no symbolic link, opened without waiting: a link, folder, FIFO, socket or device at the name is no pointer, and the walk goes on to the parent; a regular file over 64 KiB is not read and counts as a malformed pointer
 o2b brain source              add <vault> --alias <name> | list | remove <alias> [--json] - read-only recall sources of the active vault; BROKEN flag for missing targets
 o2b brain links               normalize [path-prefix] [--mode preserve|full|short] [--write] [--json] - wikilink path format rewrite; dry-run by default; config key wiki_link_format
 o2b brain profile             [--stale-seconds N] [--force] [--json] - materialize Brain/profile.md digest + .o2bfs root marker (age-gated)
@@ -1646,14 +2136,19 @@ the basename IS the secret-shaped identifier, where it is named by runtime
 and start instant instead, because printing it is the one thing that code
 path exists to prevent.
 
+**Dream sessions stay out.** A transcript whose first user message begins
+with the dream session line is the dream agent's own work, which session
+capture never records either; the export skips it by the same test and
+counts it (`dream_sessions`).
+
 An export that matched nothing says which filter emptied it, on stderr, with
 every scanned file on exactly one counter:
 
 ```text
-note: no conversation matched; <scanned> transcript file(s) scanned, <n> from another runtime, <n> outside the window, <n> with no exportable turn, <n> empty
+note: no conversation matched; <scanned> transcript file(s) scanned, <n> from another runtime, <n> outside the window, <n> with no exportable turn, <n> dream session(s), <n> empty
 ```
 
-The four reasons sum to `scanned` minus the exported records, so an empty
+The five reasons sum to `scanned` minus the exported records, so an empty
 file under exit `0` can never be read as a machine that recorded nothing.
 
 ### Session hallways (since v1.80.0)

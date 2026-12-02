@@ -1,0 +1,404 @@
+/**
+ * The device-local snapshot of the pulse board, the index of spellings
+ * written beside it, and the changes taken between two snapshots (design
+ * D5, D7).
+ *
+ * A leaf: it imports nothing of the board but `constants.ts`, and
+ * nothing of the human view, so the snapshot module, the resolver of
+ * spellings, the view's page writer and the change command can all import
+ * it without an import cycle.
+ */
+
+import type {
+  PULSE_INDEX_SCHEMA,
+  PULSE_SNAPSHOT_SCHEMA,
+  PulseAuthority,
+  PulseItemKind,
+  PulseState,
+  PulseWaiting,
+} from "./constants.ts";
+
+/** One answer of an item's current round. */
+export interface SnapshotAnswer {
+  readonly round: number;
+  readonly text: string;
+  readonly authority: PulseAuthority;
+  /** ISO 8601 instant of the record's clock. */
+  readonly at: string;
+}
+
+/** The ops of an item's recent changes (design D15), as the records name them. */
+export const PULSE_DIFF_OPS = Object.freeze([
+  "raised",
+  "edited",
+  "closed",
+  "withdrawn",
+  "reopened",
+  "answered",
+  "renumbered",
+  "renamed",
+  "adopted",
+  "archived",
+] as const);
+export type PulseDiffOp = (typeof PULSE_DIFF_OPS)[number];
+
+/**
+ * One recent change of an item (design D15): the record that made it, by
+ * its id (the same on every machine and for ever) and its clock, its op,
+ * and the sentence the owner reads, of at most 200 code points on one line.
+ */
+export interface SnapshotDiffEntry {
+  readonly id: string;
+  /** ISO 8601 instant of the record's clock. */
+  readonly at: string;
+  readonly op: PulseDiffOp;
+  readonly text: string;
+}
+
+/** One item on the board. */
+export interface SnapshotItem {
+  readonly id: string;
+  readonly number: string;
+  /**
+   * The item's ten newest changes, newest last (design D15); nothing
+   * else is kept of them, and no page shows them.
+   */
+  readonly diff: ReadonlyArray<SnapshotDiffEntry>;
+  readonly former_numbers: ReadonlyArray<string>;
+  /** Whether its number is changing: another item holds the number it claimed (design D2). */
+  readonly displaced: boolean;
+  /** The token it claimed before its renumber, while the seven-day mark "was" stands; else `null`. */
+  readonly was: string | null;
+  /** ISO 8601 instant the mark "was" ends; `null` without the mark. */
+  readonly was_until: string | null;
+  readonly kind: PulseItemKind;
+  readonly state: PulseState;
+  readonly round: number;
+  readonly waiting: PulseWaiting | null;
+  readonly meanwhile: string | null;
+  readonly deadline: string | null;
+  readonly summary: string;
+  readonly details: string | null;
+  readonly agent: string;
+  readonly device: string;
+  readonly raised_at: string;
+  readonly updated_at: string;
+  readonly updated_device: string;
+  readonly stale: boolean;
+  /** The current round's answers. */
+  readonly answers: ReadonlyArray<SnapshotAnswer>;
+  /** ISO 8601 instant of the winning close while the item is closed; `null` while it is open or answered. */
+  readonly closed_at: string | null;
+  readonly keep_until: string | null;
+  readonly checkpoint: string | null;
+}
+
+/** The work lines of a group. */
+export interface SnapshotLines {
+  readonly now: string | null;
+  readonly recent: ReadonlyArray<string>;
+  readonly next: ReadonlyArray<string>;
+}
+
+/**
+ * One block of work lines of a group (design D11): a session's, or the
+ * lines 2.2.0 wrote, which name no session.
+ */
+export interface SnapshotSession {
+  /** The agent's name while the group shows two blocks or more; `null` otherwise and for 2.2.0 lines. */
+  readonly label: string | null;
+  /** The first six characters of the session stamp when two labels match; else `null`. */
+  readonly tag: string | null;
+  /** The agent of its newest lines. */
+  readonly agent: string;
+  /** The session stamp (a hash of the host's session id); `null` for 2.2.0 lines. */
+  readonly session: string | null;
+  readonly lines: SnapshotLines;
+  /** ISO 8601 instant of the block's last board write. */
+  readonly at: string;
+  /** The device of its newest lines (for the change command's origin; never shown). */
+  readonly device: string;
+}
+
+/** What a group is (design D4): a project, a 2.2.0 group nobody adopted yet, or outside projects. */
+export type SnapshotGroupKind = "project" | "old" | "outside";
+
+/** One group of the board. */
+export interface SnapshotGroup {
+  /** The group's key: a project's key, an old group's key, or the group of outside projects. */
+  readonly project: string;
+  /** The canonical id of its project, `outside` for outside projects, `null` for an old group. */
+  readonly id: string | null;
+  readonly kind: SnapshotGroupKind;
+  /** A project's name as its folder is named, an old group's key; `null` for outside projects. */
+  readonly name: string | null;
+  /**
+   * The project's display name (change pulse-project-names, design D6):
+   * the entry of `pulse.project_names` for its key; `null` for a project
+   * without one, an old group and outside projects. Absent in a snapshot
+   * of 2.3.0, which a reader takes as `null`. A human reader passes it
+   * through `pulseShownName` before it prints it.
+   */
+  readonly display_name?: string | null;
+  /** A project's letters, `q` for outside projects; `null` for an old group. */
+  readonly letters: string | null;
+  /** The blocks of work lines shown, at most three, the most recently active first (design D11.4). */
+  readonly sessions: ReadonlyArray<SnapshotSession>;
+  /** The live blocks beyond the ones shown. */
+  readonly more_sessions: number;
+  readonly open_by_agent: Readonly<Record<string, number>>;
+  /** Items on the board, in board order. */
+  readonly items: ReadonlyArray<SnapshotItem>;
+}
+
+/** What the cheap check compares a shard with. */
+export interface SnapshotSource {
+  readonly size: number;
+  readonly mtime_ms: number;
+  readonly ctime_ms: number;
+  /** Whether the stamp was trusted at the build (design D5). */
+  readonly settled: boolean;
+}
+
+export interface SnapshotCounts {
+  readonly groups: number;
+  readonly open: number;
+  readonly answered: number;
+  readonly blocked: number;
+  readonly stale: number;
+  /** Closed items still on the board. */
+  readonly closed: number;
+}
+
+/**
+ * The snapshot file, `pulse/board.json` in the store's device-local state
+ * directory. It carries no index of spellings: that is the file of its
+ * own beside it ({@link PulseIndexFile}), which only the prompt hook
+ * reads, and only for a prompt with a reply line.
+ */
+export interface PulseSnapshot {
+  readonly schema: typeof PULSE_SNAPSHOT_SCHEMA;
+  readonly store_id: string;
+  readonly device: string;
+  readonly built_at: string;
+  /**
+   * The generation stamp of the index of spellings written with this
+   * snapshot (the digest of that index): the prompt hook reads the index
+   * file only while its stamp is this one, and otherwise resolves from
+   * the snapshot's own items. `null` for a snapshot folded in memory and
+   * never written, and for one of a build before the stamp.
+   */
+  readonly generation: string | null;
+  readonly language: string;
+  /** Whether the board language was seeded from a write's `owner_language` (design D9). */
+  readonly language_seeded: boolean;
+  /**
+   * Whether the page carries the notice that a machine still on 2.2.0
+   * writes the board (design D12.3): a record of a 2.2.0 kind is newer
+   * than the newest record of a kind beside 2.2.0.
+   */
+  readonly notice: boolean;
+  readonly last_change_at: string | null;
+  readonly next_change_at: string | null;
+  /** Keyed by the partition-relative shard path with the partition: `shared/pulse/<device>/<file>`. */
+  readonly source: Readonly<Record<string, SnapshotSource>>;
+  readonly counts: SnapshotCounts;
+  /**
+   * The owner's order of the projects in force (change
+   * pulse-project-order, design D2): canonical project ids, `outside`
+   * for "Outside projects"; absent when none is set. `groups` come in
+   * that order; a reader that adds the empty "Outside projects" group
+   * places it by this list.
+   */
+  readonly project_order?: ReadonlyArray<string>;
+  /**
+   * The shared setting keys whose values the build applied (change
+   * pulse-project-names, design D6 "Upgrade"): `pulse.language`,
+   * `pulse.project_order` and `pulse.project_names` in this release.
+   * Absent in a snapshot of 2.3.0; a snapshot that lacks a key the running
+   * release applies is rebuilt once, whatever its stamps.
+   */
+  readonly settings_applied?: ReadonlyArray<string>;
+  readonly groups: ReadonlyArray<SnapshotGroup>;
+}
+
+/** An item's metadata in the index of spellings, as every listing of a spelling shows it. */
+export interface SpellingItem {
+  /** The token the item is shown by; never `n@device`. */
+  readonly number: string;
+  /**
+   * Present, `true`, while its number is changing: another item holds the
+   * number it claimed (design D2), so a list of candidates shows it with
+   * that mark. Absent otherwise.
+   */
+  readonly displaced?: true;
+  readonly project: string;
+  /** The item's summary, cut to `PULSE_INDEX_SUMMARY` code points. */
+  readonly summary: string;
+  /** ISO 8601 instant of the item's raise. */
+  readonly raised_at: string;
+}
+
+/**
+ * Every spelling of the board (design D5.3; built by `resolver.ts`): each
+ * item's metadata once under its immutable id, and each spelling with the
+ * ids of the items it names, in fold order.
+ */
+export interface SpellingIndex {
+  readonly items: Readonly<Record<string, SpellingItem>>;
+  readonly spellings: Readonly<Record<string, ReadonlyArray<string>>>;
+}
+
+/**
+ * The index file, `pulse/spellings.json` beside the snapshot: the index
+ * of every spelling of every item, archived ones included (design D5.3),
+ * with the store it belongs to. The refresh writes it with the snapshot
+ * and replaces it at every successful rebuild; a snapshot of a build that
+ * wrote none is still a snapshot, answered with an empty index.
+ */
+export interface PulseIndexFile extends SpellingIndex {
+  readonly schema: typeof PULSE_INDEX_SCHEMA;
+  readonly store_id: string;
+  /** The stamp of the snapshot written with it ({@link PulseSnapshot.generation}). */
+  readonly generation: string;
+}
+
+/** The ops of an item change, in their precedence (design D7, D15). */
+export const PULSE_CHANGE_OPS = Object.freeze([
+  "raised",
+  "archived",
+  "reopened",
+  "closed",
+  "withdrawn",
+  "answered",
+  "renumbered",
+  "renamed",
+  "adopted",
+  "edited",
+  "stale",
+] as const);
+export type PulseChangeOp = (typeof PULSE_CHANGE_OPS)[number];
+
+/** Where a change came from: this device's record, another device's, or time alone. */
+export type PulseChangeOrigin = "local" | "sync" | "time";
+
+/**
+ * One item change between two snapshots: the item as the page shows it,
+ * and the entry of its recent changes that made it (design D15): `id`,
+ * `at` and `text` are the entry's. A `stale` change has no record: its
+ * `id` is `null`, its `at` the boundary instant and its `text` the fixed
+ * sentence of the stale mark.
+ */
+export interface PulseItemChange {
+  readonly op: PulseChangeOp;
+  /** The item's token as the page shows it (`osb4`, `q1`, or a 2.2.0 number). */
+  readonly token: string;
+  /** Its token before the change when it changed; else `null`. */
+  readonly previous_token: string | null;
+  /** The item's immutable id. */
+  readonly item: string;
+  readonly kind: PulseItemKind;
+  readonly project: string;
+  /**
+   * The display name of `project` in force in the rebuild that built the
+   * document (change pulse-project-names); `null` when none is set, for a
+   * 2.2.0 group and outside projects.
+   */
+  readonly project_name: string | null;
+  readonly summary: string;
+  readonly waiting: PulseWaiting | null;
+  readonly state: PulseState;
+  readonly origin: PulseChangeOrigin;
+  readonly at: string;
+  /** The identifier of the record that made the change; `null` for `stale`. */
+  readonly id: string | null;
+  /** The sentence of the change, as the board's JSON holds it. */
+  readonly text: string;
+}
+
+/** One session block whose work lines changed. */
+export interface PulseLineChange {
+  readonly project: string;
+  /** The display name of `project` in force, as in {@link PulseItemChange}. */
+  readonly project_name: string | null;
+  /** The session stamp of the block; `null` for the lines 2.2.0 wrote. */
+  readonly session: string | null;
+  readonly now: string | null;
+  readonly recent: ReadonlyArray<string>;
+  readonly next: ReadonlyArray<string>;
+  readonly origin: PulseChangeOrigin;
+  readonly at: string;
+}
+
+/** The changes of one rebuild. */
+export interface PulseChanges {
+  readonly changes: ReadonlyArray<PulseItemChange>;
+  readonly line_changes: ReadonlyArray<PulseLineChange>;
+}
+
+/** The change command's queue, `trigger-pending.json` (design D7). */
+export interface PulseTriggerQueue {
+  readonly schema: number;
+  /** The `last_change_at` of the snapshot the batch's first rebuild replaced. */
+  readonly previous_change_at: string | null;
+  readonly first_queued_at: string;
+  readonly changes: ReadonlyArray<PulseItemChange>;
+  readonly line_changes: ReadonlyArray<PulseLineChange>;
+}
+
+/** Which dispatcher runs, `trigger-state.json` (design D7). */
+export interface PulseTriggerState {
+  readonly pid: number;
+  /** The dispatcher's process start identity; `null` until the dispatcher records it. */
+  readonly started: string | null;
+  readonly beat_at: string;
+  /**
+   * The dispatcher a refresh started this one over, when its pid was still
+   * alive with a stale beat: the new dispatcher's start checks it exactly
+   * and gives the file back when it truly runs (design D7).
+   */
+  readonly replaces?: PulseTriggerHolder;
+  /**
+   * The command the dispatcher runs now, written when it is spawned and
+   * removed when the run ends: a dispatcher that was killed mid-run leaves
+   * it, and the one that takes the file over stops that command before
+   * its own first call (design D7).
+   */
+  readonly command?: PulseTriggerCommand;
+}
+
+/** A dispatcher as the liveness file names it. */
+export interface PulseTriggerHolder {
+  readonly pid: number;
+  readonly started: string | null;
+  readonly beat_at: string;
+}
+
+/** The command a dispatcher runs, as the liveness file names it while it runs. */
+export interface PulseTriggerCommand {
+  readonly pid: number;
+  /** The command's process start identity; `null` when it could not be read at the spawn. */
+  readonly started: string | null;
+  /**
+   * The pid of the dispatcher that runs the command, recorded with it: the
+   * dispatcher that takes the file over names that one, not itself, when it
+   * stops the command.
+   */
+  readonly dispatcher?: number;
+}
+
+/** The document the change command reads on standard input (design D7). */
+export interface PulseTriggerPayload {
+  readonly schema: number;
+  readonly event: "pulse-changed" | "pulse-test";
+  readonly store_id: string | null;
+  readonly device: string | null;
+  readonly language: string;
+  readonly changes: ReadonlyArray<PulseItemChange>;
+  readonly line_changes: ReadonlyArray<PulseLineChange>;
+  readonly previous_change_at: string | null;
+  readonly seconds_since_previous: number | null;
+  /** The absolute path of the snapshot. */
+  readonly snapshot: string | null;
+  readonly counts: SnapshotCounts | null;
+}

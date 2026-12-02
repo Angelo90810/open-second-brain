@@ -24,6 +24,7 @@ import { join } from "node:path";
 
 import { collectSurfaces } from "../../scripts/feature-catalog.ts";
 import { CLI_COMMAND_MANIFEST, type CliCommandManifest } from "../../src/cli/command-manifest.ts";
+import { STORE_ROOT_ENV } from "../../src/core/store/constants.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
 import { runCli } from "../helpers/run-cli.ts";
 
@@ -33,13 +34,21 @@ setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
  * How a runnable command is run when its bare form needs input: `search`
  * runs a query given as its positional, `brain skill-proposals` takes its
  * operation as a positional, and `mcp` serves until stopped, so its probe
- * stands in for it. Every other runnable command runs bare.
+ * stands in for it; `brain pulse watch` runs its service until stopped, so
+ * its status stands in for it. Every other runnable command runs bare.
  */
 const RUN_WITH: Readonly<Record<string, ReadonlyArray<string>>> = Object.freeze({
   mcp: ["mcp", "--probe"],
   search: ["search", "anything"],
   "brain skill-proposals": ["brain", "skill-proposals", "list"],
+  "brain pulse watch": ["brain", "pulse", "watch", "status"],
 });
+
+/**
+ * Runnable commands whose bare run needs the brain store: they run on the
+ * store `init` creates, with a fixed device.
+ */
+const RUNS_ON_STORE: ReadonlySet<string> = new Set(["brain pulse", "brain pulse watch"]);
 
 interface Parent {
   readonly path: string;
@@ -76,6 +85,7 @@ function parents(): Parent[] {
 
 let root: string;
 let env: Record<string, string>;
+let storeEnv: Record<string, string>;
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "o2b-manifest-runnable-"));
@@ -86,6 +96,9 @@ beforeAll(async () => {
     XDG_STATE_HOME: join(root, "state"),
     LOCALAPPDATA: join(root, "state"),
     VAULT_DIR: vault,
+    // One store for every run: the one `init` creates, with the private
+    // partition `o2b brain board` shows its board from.
+    [STORE_ROOT_ENV]: join(root, "store"),
   };
   const init = await runCli(
     ["init", "--vault", vault, "--agent-name", "census", "--timezone", "UTC"],
@@ -95,6 +108,11 @@ beforeAll(async () => {
   // A query needs an index to answer from.
   const index = await runCli(["search", "index"], { env });
   expect({ code: index.returncode, stderr: index.stderr }).toEqual({ code: 0, stderr: "" });
+  // The store `init` created, with a fixed device for the runs on it.
+  storeEnv = {
+    ...env,
+    O2B_DEVICE_ID: "census-dev",
+  };
 });
 afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
@@ -126,7 +144,7 @@ describe("the manifest's runnable commands", () => {
     if (parent.runnable) {
       test(`${parent.path} runs by itself`, async () => {
         const args = RUN_WITH[parent.path] ?? parent.path.split(" ");
-        const result = await runCli(args, { env });
+        const result = await runCli(args, { env: RUNS_ON_STORE.has(parent.path) ? storeEnv : env });
         expect({ args, code: result.returncode, stderr: result.stderr.slice(0, 300) }).toEqual({
           args,
           code: 0,

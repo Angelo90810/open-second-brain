@@ -4,15 +4,24 @@
  * sleep, clock) so the policy is pinned on any host, not only on Windows.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-import { renameWithRetry, unlinkWithRetry } from "../../src/core/fs-atomic.ts";
+import { atomicWriteFileSync, renameWithRetry, unlinkWithRetry } from "../../src/core/fs-atomic.ts";
+import { tempDirs } from "../helpers/temp-dir.ts";
+
+const mkTemp = tempDirs();
 
 function errno(code: string): NodeJS.ErrnoException {
   const e: NodeJS.ErrnoException = new Error(code);
   e.code = code;
   return e;
 }
+
+afterEach(() => {
+  setSystemTime();
+});
 
 /** A fake clock that advances only when the retry loop sleeps. */
 function fakeTime() {
@@ -90,6 +99,37 @@ describe("renameWithRetry on win32", () => {
     expect(calls).toBe(clock.sleeps.length + 1);
   });
 
+  test("a wall clock that stands still does not stretch the budget: under a frozen Date.now (a test's setSystemTime, a clock stepped back) a lock that never clears is rethrown once the budget is spent", () => {
+    setSystemTime(new Date("2026-11-01T12:00:00Z"));
+    // Above the 250 ms backoff cap, as the default 2 s is: a budget timed on
+    // the frozen wall clock is never spent, and the loop would never end.
+    const budgetMs = 300;
+    // A bound of this test's own, so a retry timed on the wall clock fails
+    // here, naming the cause, instead of blocking the test process for ever.
+    const maxCalls = 12;
+    let calls = 0;
+    let thrown: unknown;
+    const started = performance.now();
+    try {
+      renameWithRetry("a", "b", {
+        platform: "win32",
+        budgetMs,
+        rename: () => {
+          calls += 1;
+          if (calls > maxCalls) {
+            throw errno(`ESTILLRETRYING: ${maxCalls} attempts and the budget is not spent`);
+          }
+          throw errno("EPERM");
+        },
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    expect((thrown as NodeJS.ErrnoException).code).toBe("EPERM");
+    expect(calls).toBeLessThanOrEqual(maxCalls);
+    expect(performance.now() - started).toBeLessThan(budgetMs * 4);
+  });
+
   test("off Windows it is a single rename: a POSIX EPERM is a real error", () => {
     const clock = fakeTime();
     let calls = 0;
@@ -136,5 +176,43 @@ describe("unlinkWithRetry", () => {
         },
       }),
     ).toThrow("ENOENT");
+  });
+});
+
+describe("atomicWriteFileSync on win32: the check before the rename", () => {
+  test("is asked before every attempt, so a refusal that comes during the backoff publishes nothing", () => {
+    const dir = mkTemp("o2b-atomic-retry-");
+    const target = join(dir, "entry.cmd");
+    writeFileSync(target, "old");
+    const clock = fakeTime();
+    let held = true;
+    let attempts = 0;
+    const asked: number[] = [];
+    expect(() =>
+      atomicWriteFileSync(target, "new", {
+        // The step's lock: lost while the write waits out the sharing violation.
+        beforeRename: () => {
+          asked.push(attempts);
+          if (!held) throw new Error("the lock was lost");
+        },
+        retry: {
+          platform: "win32",
+          now: clock.now,
+          sleep: (ms) => {
+            clock.sleep(ms);
+            held = false;
+          },
+          rename: (from, to) => {
+            attempts += 1;
+            if (attempts === 1) throw errno("EBUSY");
+            renameSync(from, to);
+          },
+        },
+      }),
+    ).toThrow("the lock was lost");
+    expect(asked).toEqual([0, 1]);
+    expect(attempts).toBe(1);
+    expect(readFileSync(target, "utf8")).toBe("old");
+    expect(readdirSync(dir)).toEqual(["entry.cmd"]);
   });
 });

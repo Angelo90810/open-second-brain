@@ -1,0 +1,458 @@
+/**
+ * `brain_pulse` (design D8): the pulse board on the always-loaded
+ * writer server. `read` shows the board (the caller's project, or every
+ * project) or items by token; `write` replaces this session's work lines
+ * and raises, edits, closes, withdraws and reopens items, relays an
+ * owner's answer on an item named by its id (design D2, D6) and an
+ * owner's rename of the project's letters (design D3) and the owner's
+ * naming of the project (change pulse-project-names, design D8), in one
+ * batch.
+ *
+ * The caller never names a project, an agent, a device or a session: the
+ * project is resolved from the server's launch directory, the agent is the
+ * token's or the server's, the session is the one the host started this
+ * server for (none below local reach). Every change of an item carries
+ * `change_text`, the sentence the owner reads as a notification (design
+ * D15), written by the agent in the same call. The shape of the arguments
+ * is checked here, at every level, before the store is touched; the values
+ * and the outcomes are the shared handler's (`core/pulse/handler.ts`). A
+ * write that relays a rename or a name reads the calling session's log
+ * first, where the owner's words are looked for (`readCallerTranscript`).
+ */
+
+import { homedir } from "node:os";
+
+import {
+  PULSE_ACTIONS,
+  PULSE_BATCH_MAX,
+  PULSE_ITEM_KINDS,
+  PULSE_LINES_MAX,
+  PULSE_PREVIEW_BUDGET,
+  PULSE_WAITING,
+} from "../../core/pulse/constants.ts";
+import {
+  pulseRead,
+  pulseWrite,
+  type PulseCaller,
+  type PulseWriteInput,
+} from "../../core/pulse/handler.ts";
+import { pulseFolderKeyOf, pulseProjectOf, pulseSessionOf } from "../../core/pulse/identity.ts";
+import type { PulseChangeInput } from "../../core/pulse/outcomes.ts";
+import { readCallerTranscript } from "../../core/pulse/rename.ts";
+import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
+import { coerceStr, unknownOperationError } from "../coerce.ts";
+import { INVALID_PARAMS, MCPError } from "../protocol.ts";
+import {
+  contextReach,
+  contextVault,
+  type ServerContext,
+  type ToolDefinition,
+} from "../tool-contract.ts";
+
+const TOOL = "brain_pulse";
+const OPS = ["read", "write"] as const;
+
+/**
+ * The properties each action takes besides `action`: `string` and
+ * `nullable` (a string or null) may be left out, `required` may not.
+ * The schema advertises null for `waiting`, `meanwhile`, `details` and
+ * `deadline`; on a raise and a reopen the handler takes null as absent.
+ * Every change of an item requires `change_text` (design D15); an
+ * `answer` names its item by the immutable id and carries the owner's
+ * words (design D2, D6); a `rename` carries the new letters and the
+ * owner's words that ask for them (design D3).
+ */
+const ACTION_PROPERTIES: Readonly<
+  Record<string, Readonly<Record<string, "string" | "nullable" | "required">>>
+> = {
+  raise: {
+    kind: "string",
+    summary: "string",
+    waiting: "nullable",
+    meanwhile: "nullable",
+    key: "string",
+    details: "nullable",
+    deadline: "nullable",
+    change_text: "required",
+  },
+  edit: {
+    number: "string",
+    kind: "string",
+    summary: "string",
+    details: "nullable",
+    waiting: "nullable",
+    meanwhile: "nullable",
+    deadline: "nullable",
+    change_text: "required",
+  },
+  close: {
+    number: "string",
+    answer: "string",
+    keep_until: "string",
+    checkpoint: "string",
+    change_text: "required",
+  },
+  withdraw: {
+    number: "string",
+    answer: "string",
+    keep_until: "string",
+    checkpoint: "string",
+    change_text: "required",
+  },
+  reopen: {
+    number: "string",
+    reason: "string",
+    waiting: "nullable",
+    meanwhile: "nullable",
+    change_text: "required",
+  },
+  answer: { item: "required", text: "required", change_text: "required" },
+  rename: { letters: "required", quote: "string" },
+  name: { name: "required", quote: "required" },
+  checkpoint: { label: "string" },
+};
+
+const shapeError = (message: string): MCPError =>
+  new MCPError(INVALID_PARAMS, `${TOOL}: ${message}`);
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function onlyKeys(value: Record<string, unknown>, allowed: ReadonlyArray<string>, at: string) {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      throw shapeError(`${at === "" ? key : `${at}.${key}`} is not a property it takes`);
+    }
+  }
+}
+
+function stringList(value: unknown, path: string, min: number, max: number): string[] {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string"))
+    throw shapeError(`${path} must be a list of strings`);
+  if (value.length < min || value.length > max)
+    throw shapeError(`${path} must hold ${min} to ${max} entries`);
+  return value as string[];
+}
+
+/** The read arguments, shape-checked (design D8, layer 2). */
+function readInput(args: Record<string, unknown>): {
+  scope?: "project" | "all";
+  tokens?: string[];
+} {
+  onlyKeys(args, ["op", "scope", "tokens"], "");
+  const out: { scope?: "project" | "all"; tokens?: string[] } = {};
+  if (args["scope"] !== undefined) {
+    if (args["scope"] !== "project" && args["scope"] !== "all")
+      throw shapeError("scope must be project or all");
+    out.scope = args["scope"];
+  }
+  if (args["tokens"] !== undefined) {
+    if (out.scope !== undefined) throw shapeError("scope and tokens cannot be given together");
+    out.tokens = stringList(args["tokens"], "tokens", 1, PULSE_BATCH_MAX);
+  }
+  return out;
+}
+
+function linesInput(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) throw shapeError("lines must be an object");
+  onlyKeys(value, ["now", "recent", "next"], "lines");
+  if (value["now"] !== undefined && value["now"] !== null && typeof value["now"] !== "string")
+    throw shapeError("lines.now must be a string or null");
+  for (const key of ["recent", "next"]) {
+    if (value[key] !== undefined) stringList(value[key], `lines.${key}`, 0, PULSE_LINES_MAX);
+  }
+  return value;
+}
+
+function changeInput(value: unknown, index: number): PulseChangeInput {
+  const at = `changes[${index}]`;
+  if (!isObject(value)) throw shapeError(`${at} must be an object`);
+  const action = value["action"];
+  if (typeof action !== "string") throw shapeError(`${at}.action must be a string`);
+  // Checked against the list before any lookup, so a name `Object`'s
+  // prototype holds (`toString`, `__proto__`) is no action either.
+  if (
+    !(PULSE_ACTIONS as ReadonlyArray<string>).includes(action) ||
+    !Object.hasOwn(ACTION_PROPERTIES, action)
+  )
+    throw shapeError(`${at}.action must be one of ${PULSE_ACTIONS.join(", ")}`);
+  const properties = ACTION_PROPERTIES[action]!;
+  onlyKeys(value, ["action", ...Object.keys(properties)], at);
+  for (const [key, type] of Object.entries(properties)) {
+    const v = value[key];
+    if (v === undefined && type === "required") {
+      throw shapeError(
+        key === "change_text"
+          ? `${at}.change_text is required: one short sentence the owner reads as a notification of this change`
+          : `${at}.${key} is required`,
+      );
+    }
+    if (v === undefined || typeof v === "string" || (v === null && type === "nullable")) continue;
+    throw shapeError(`${at}.${key} must be a string${type === "nullable" ? " or null" : ""}`);
+  }
+  return value as PulseChangeInput;
+}
+
+/** The write arguments, shape-checked (design D8, layer 2). */
+function writeInput(args: Record<string, unknown>): {
+  lines?: Record<string, unknown>;
+  changes?: PulseChangeInput[];
+  owner_language?: string;
+} {
+  onlyKeys(args, ["op", "lines", "changes", "owner_language"], "");
+  if (args["lines"] === undefined && args["changes"] === undefined)
+    throw shapeError("a write takes lines, changes or both");
+  const out: {
+    lines?: Record<string, unknown>;
+    changes?: PulseChangeInput[];
+    owner_language?: string;
+  } = {};
+  // Its shape as a tag is the handler's to judge (refused `invalid`).
+  if (args["owner_language"] !== undefined) {
+    if (typeof args["owner_language"] !== "string")
+      throw shapeError("owner_language must be a string");
+    out.owner_language = args["owner_language"];
+  }
+  if (args["lines"] !== undefined) out.lines = linesInput(args["lines"]);
+  if (args["changes"] !== undefined) {
+    const changes = args["changes"];
+    if (!Array.isArray(changes)) throw shapeError("changes must be a list");
+    if (changes.length < 1 || changes.length > PULSE_BATCH_MAX)
+      throw shapeError(`changes must hold 1 to ${PULSE_BATCH_MAX} entries`);
+    out.changes = changes.map((c, i) => changeInput(c, i));
+  }
+  return out;
+}
+
+/** Whether the caller is local: no transport below local reach and no token. */
+const isLocal = (ctx: ServerContext): boolean =>
+  contextReach(ctx) === TRANSPORT_REACH.local && ctx.requestIdentity === undefined;
+
+/**
+ * The caller as the server stamps it: the project of the server's launch
+ * directory and that folder's 2.2.0 key, the token's agent or the
+ * server's, and the session the host started this server for (none below
+ * local reach or under a token).
+ */
+function callerOf(ctx: ServerContext): PulseCaller {
+  const session = isLocal(ctx) ? pulseSessionOf(process.env, ctx.ruleScope?.harness ?? null) : null;
+  const agent = ctx.requestIdentity?.via === "token" ? ctx.requestIdentity.agent : ctx.agentName;
+  const dir = ctx.ruleScope?.workspaceDir ?? null;
+  const vault = contextVault(ctx);
+  return {
+    project: pulseProjectOf(dir, vault),
+    // The 2.2.0 key of the same folder, whose old group a write adopts (design D4.3).
+    folderKey: pulseFolderKeyOf(dir, vault),
+    ...(agent !== undefined ? { agent } : {}),
+    session,
+    authority: "agent",
+  };
+}
+
+/** The home folder as the environment names it (HOME, USERPROFILE on Windows). */
+const homeDir = (): string =>
+  process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] || homedir();
+
+/**
+ * The calling session's log, read only for a write that relays a rename
+ * (design D3) or a name (change pulse-project-names, D8): where the host
+ * names it to a local caller, else `null`, so the relayed change is
+ * refused naming `quote`.
+ */
+async function transcriptFor(ctx: ServerContext, input: PulseWriteInput) {
+  if (!(input.changes ?? []).some((c) => c.action === "rename" || c.action === "name"))
+    return undefined;
+  if (!isLocal(ctx)) return null;
+  return await readCallerTranscript({
+    env: process.env,
+    harness: ctx.ruleScope?.harness ?? null,
+    home: homeDir(),
+    ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
+  });
+}
+
+async function toolBrainPulse(ctx: ServerContext, args: Record<string, unknown>): Promise<unknown> {
+  const op = coerceStr(args, "op", true)!;
+  if (!(OPS as ReadonlyArray<string>).includes(op))
+    throw unknownOperationError(`${TOOL}: 'op' must be one of ${OPS.join(", ")}`);
+  const configPath = ctx.configPath !== null ? { configPath: ctx.configPath } : {};
+  if (op === "read") return pulseRead({ caller: callerOf(ctx), ...configPath }, readInput(args));
+  const input = writeInput(args);
+  const transcript = await transcriptFor(ctx, input);
+  const caller = callerOf(ctx);
+  return pulseWrite(
+    {
+      caller: transcript === undefined ? caller : { ...caller, transcript },
+      ...configPath,
+      vault: contextVault(ctx),
+    },
+    input,
+  );
+}
+
+const nullableString = { type: ["string", "null"] } as const;
+
+export const PULSE_TOOLS: ReadonlyArray<ToolDefinition> = Object.freeze([
+  {
+    name: TOOL,
+    kind: "write",
+    description:
+      "Pulse board: what agents need from the owner. read: board or items by token. write: lines, changes (raise, edit, close, withdraw, reopen, answer carry change_text; rename: letters, quote; name: name, quote). '=<token> text' replies, '?' shows, '!' answers from another project. In board language.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: [...OPS], description: "read the board, or write to it." },
+        scope: {
+          type: "string",
+          enum: ["project", "all"],
+          description: "read: this project (default) or every project.",
+        },
+        tokens: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          maxItems: PULSE_BATCH_MAX,
+          description:
+            "read: full items by token (osb4, q3, a 2.2.0 number such as 2.1), archived included; one naming several items lists them all.",
+        },
+        lines: {
+          type: "object",
+          additionalProperties: false,
+          description:
+            "write: this session's work lines, replacing its previous ones; refused where the host gives the session no identity.",
+          properties: {
+            now: {
+              ...nullableString,
+              description: "What the agents work on now (one line), in the board language.",
+            },
+            recent: {
+              type: "array",
+              items: { type: "string" },
+              maxItems: PULSE_LINES_MAX,
+              description: "Up to three lines done recently, in the board language.",
+            },
+            next: {
+              type: "array",
+              items: { type: "string" },
+              maxItems: PULSE_LINES_MAX,
+              description: "Up to three lines planned next, in the board language.",
+            },
+          },
+        },
+        owner_language: {
+          type: "string",
+          description:
+            "write: the language the owner writes to you in (a tag such as en or ru); leave it out when no owner is in the conversation. It seeds an unset board language.",
+        },
+        changes: {
+          type: "array",
+          minItems: 1,
+          maxItems: PULSE_BATCH_MAX,
+          description:
+            "write: item changes, applied in order; any refusal refuses the batch. raise, edit, close, withdraw, reopen, answer need change_text; no reference to earlier messages.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["action"],
+            properties: {
+              action: {
+                type: "string",
+                enum: [...PULSE_ACTIONS],
+                description:
+                  "raise, edit, close, withdraw, reopen, answer (the owner's words on an item named by id), rename (letters and quote only), name (name and quote only), or checkpoint.",
+              },
+              number: {
+                type: "string",
+                description:
+                  "edit, close, withdraw, reopen: the item's token; a token naming several items is refused invalid.",
+              },
+              change_text: {
+                type: "string",
+                description:
+                  "All but rename, name, checkpoint: notification: what changed and for what; board language, one line, max 200; no ids, tokens, paths, code, links, own abbreviations",
+              },
+              item: {
+                type: "string",
+                description:
+                  "answer: the immutable id of the item the owner answers: a listed choice, or the item of a '=<token> !' reply from another project.",
+              },
+              text: {
+                type: "string",
+                description:
+                  "answer: the owner's words, as the owner wrote them (after the ! of an insisting reply).",
+              },
+              letters: {
+                type: "string",
+                description: "rename: the project's new letters, two to four lower-case letters.",
+              },
+              name: {
+                type: "string",
+                description:
+                  "name: this project's display name the owner gave, 1 to 64 code points, written in quote as it is; a clear is the owner's command.",
+              },
+              quote: {
+                type: "string",
+                description:
+                  "rename, name: the owner's own words asking for the new letters or the name, as they stand in this session.",
+              },
+              kind: {
+                type: "string",
+                enum: [...PULSE_ITEM_KINDS],
+                description: "raise, edit: what the owner is asked for.",
+              },
+              summary: {
+                type: "string",
+                description: "raise, edit: one line, at most 400, in the board language.",
+              },
+              details: {
+                ...nullableString,
+                description:
+                  "raise, edit: plain text, at most 1500, in the board language; nothing in it renders (null clears).",
+              },
+              waiting: {
+                type: ["string", "null"],
+                enum: [...PULSE_WAITING, null],
+                description:
+                  "raise (not notice), edit, reopen: blocked, or continuing with meanwhile.",
+              },
+              meanwhile: {
+                ...nullableString,
+                description:
+                  "What the agent does while it waits (with continuing), in the board language.",
+              },
+              deadline: {
+                ...nullableString,
+                description: "raise, edit: YYYY-MM-DD (null clears).",
+              },
+              key: {
+                type: "string",
+                description: "raise: a stable key; raising it again restates that item.",
+              },
+              answer: {
+                type: "string",
+                description: "close, withdraw: the answer it ends with, in the board language.",
+              },
+              keep_until: {
+                type: "string",
+                description: "close, withdraw: keep it on the board until this day (YYYY-MM-DD).",
+              },
+              checkpoint: {
+                type: "string",
+                description: "close, withdraw: keep it until this label is declared reached.",
+              },
+              reason: {
+                type: "string",
+                description: "reopen: why the item is open again, in the board language.",
+              },
+              label: { type: "string", description: "checkpoint: the label reached." },
+            },
+          },
+        },
+      },
+      required: ["op"],
+      additionalProperties: false,
+    },
+    previewBudget: PULSE_PREVIEW_BUDGET,
+    handler: toolBrainPulse,
+  },
+]);

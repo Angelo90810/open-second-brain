@@ -1,0 +1,1380 @@
+/**
+ * The device-local snapshot of the pulse board (design D5) and the
+ * changes between two snapshots (design D7).
+ *
+ * `refreshPulse` is the one entry every board entry point calls:
+ *
+ *  1. the cheap check, with no lock: the `pulse` shards of `shared`
+ *     are listed and stated and compared with the snapshot's `source`; a
+ *     shard of this device is trusted by its stamp at once (only this
+ *     device appends to it, and every append grows it), a shard of
+ *     another device only when its stamp was at least two seconds old at
+ *     the build (`FORMAT.md` "Reading"). Nothing changed and no retention
+ *     end or stale time come: the snapshot on disk is the answer;
+ *  2. otherwise, under the refresh lock, the check again, then the stream
+ *     read whole (an unreadable shard: nothing written, a fold made in
+ *     memory answered with `incomplete`), the fold, the diff against the
+ *     snapshot on disk, and the `settings` stream of `shared` read once
+ *     for the board language and the view writer role, without the
+ *     device clock (the refresh appends nothing, so it never waits for
+ *     the clock lock);
+ *  3. the new snapshot written atomically; a failed write is noted in the
+ *     device-local hook audit and answered `rebuilt: true` with no
+ *     changes, so the next written rebuild finds the same changes;
+ *  4. only after a written rebuild with changes: the change command's
+ *     queue and the view writer's page, whose lock a budgeted refresh
+ *     waits for only until its deadline (a page then left is noted, and
+ *     the next refresh writes it);
+ *  5. on every path but an incomplete read: the queue check, a baseline
+ *     included (a queue an earlier version left waits for it).
+ *
+ * A refresh with a budget has one deadline, the budget from its entry:
+ * every lock wait inside the call gets what is left of it, so a refresh
+ * never waits twice its budget. The page an earlier refresh left is
+ * written by a call that did not just try the page itself, while anything
+ * is left of the deadline; its note goes only when the page was written
+ * or a whole read of the settings shows this machine is not the view
+ * writer.
+ *
+ * It appends no record. A snapshot with no usable predecessor (none, one
+ * that does not parse, one of another schema, store or device) is a
+ * baseline: its diff is empty by definition.
+ *
+ * The index of spellings (design D5.3; `resolver.ts`) is a file of its
+ * own beside the snapshot, `spellings.json`: each item's metadata once
+ * under its id, each spelling with the ids it names, summaries cut to
+ * `PULSE_INDEX_SUMMARY`. A rebuild writes it first and the snapshot
+ * after it, each atomically; a failed write of either is one failure,
+ * noted as the snapshot's, and a failed index write writes no snapshot,
+ * so the pair on disk stays the one an earlier rebuild wrote. Both carry
+ * one generation stamp, the digest of the index: the prompt hook reads
+ * the index only while its stamp is the snapshot's
+ * ({@link pulseReplyIndex}), and otherwise resolves from the snapshot's
+ * own items, so it never pairs a snapshot with the index of another
+ * rebuild (a reader between the two replacements, a write that failed
+ * between them, a snapshot folded in memory). The snapshot carries no
+ * index, so parsing it costs what it cost before the index existed, and
+ * only the prompt hook reads the index, and only for a prompt with a
+ * reply line. A snapshot of a build that wrote no index file, or no
+ * stamp, is still a snapshot (its diff goes on).
+ */
+
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import { readOwnRegularFile } from "../board/regular-file.ts";
+import { atomicWriteText } from "../fs-atomic.ts";
+import { sha256Hex } from "../integrity/digest.ts";
+import { appendAuditRecord } from "../reliability/audit.ts";
+import {
+  SETTING_PULSE_LANGUAGE,
+  SETTING_PULSE_PROJECT_NAMES,
+  SETTING_PULSE_PROJECT_ORDER,
+} from "../store/constants.ts";
+import { foldSettings, settingSeeded, settingValue } from "../store/fold-settings.ts";
+import { prepareRecords } from "../store/fold.ts";
+import type { StoreRecord } from "../store/envelope.ts";
+import { LockBusyError, withLocalLock } from "../store/local-lock.ts";
+import { listShards, type ShardEntry } from "../store/shard-list.ts";
+import type { StoreHandle } from "../store/store-open.ts";
+import { readStreamRecords } from "../store/read/stream-read.ts";
+import { partitionDir } from "../store/store-paths.ts";
+import { refreshPulsePage, renderPulsePage } from "../view/pulse-page.ts";
+import { DEVICE_HOOK_AUDIT_DIR } from "../view/constants.ts";
+import { PULSE_DEFAULT_LANGUAGE, pulseLanguage } from "./i18n.ts";
+import { foldViewWriter } from "../view/writer-fold.ts";
+import {
+  PULSE_AUTHORITIES,
+  PULSE_INDEX_FILE,
+  PULSE_INDEX_SCHEMA,
+  PULSE_ITEM_KINDS,
+  PULSE_REFRESH_LOCK,
+  PULSE_SESSIONS_SHOWN,
+  PULSE_SETTLE_MS,
+  PULSE_SNAPSHOT_FILE,
+  PULSE_SNAPSHOT_SCHEMA,
+  PULSE_STATE_DIR,
+  PULSE_STATES,
+  PULSE_STREAM,
+  PULSE_WAITING,
+  pulseOneLine,
+} from "./constants.ts";
+import {
+  foldPulse,
+  readPulseRecords,
+  recordMs,
+  type FoldedDiffEntry,
+  type PulseFold,
+  type FoldedItem,
+} from "./fold.ts";
+import { EMPTY_LINES, isoOf } from "./read.ts";
+import { knownProjectOrder, orderPulseGroups, pulseProjectOrderOf } from "./group-order.ts";
+import { pulseProjectNamesOf } from "./project-name-read.ts";
+import {
+  buildSpellingIndex,
+  EMPTY_INDEX,
+  snapshotSpellingIndex,
+  type SpellingIndex,
+} from "./resolver.ts";
+import { checkPulseQueue, queuePulseChanges } from "./trigger.ts";
+import type {
+  PulseChangeOp,
+  PulseChangeOrigin,
+  PulseChanges,
+  PulseDiffOp,
+  PulseIndexFile,
+  PulseItemChange,
+  PulseLineChange,
+  PulseSnapshot,
+  SnapshotGroup,
+  SnapshotDiffEntry,
+  SnapshotGroupKind,
+  SnapshotItem,
+  SnapshotLines,
+  SnapshotSource,
+} from "./types.ts";
+
+/** What {@link refreshPulse} takes. */
+export interface RefreshOptions {
+  /** Epoch milliseconds now (production passes `Date.now`). */
+  readonly now: () => number;
+  /** The machine config of the caller. */
+  readonly configPath?: string;
+  /** The caller already knows this device writes the view (the render pass). */
+  readonly viewWriter?: boolean;
+  /** The view folder of the caller; absent: the one the machine config names. */
+  readonly viewTarget?: string;
+  /**
+   * How long to wait for the refresh lock and the page lock, in
+   * milliseconds; absent: the store lock wait. A caller that passes one
+   * (a hook) gets the snapshot on disk when the refresh lock stays busy,
+   * and {@link PulseBoardBusyError} when no usable snapshot is on disk: it
+   * never folds the stream once its budget is spent. Any other caller gets
+   * a fold made in memory.
+   */
+  readonly budgetMs?: number;
+}
+
+/**
+ * The refresh lock stayed busy past a caller's budget and no usable
+ * snapshot is on disk (none, or one of another schema): a hook answers
+ * that the board could not be read just now, instead of folding the whole
+ * stream with no deadline the host could still meet.
+ */
+export class PulseBoardBusyError extends Error {
+  constructor() {
+    super(
+      "the pulse board's refresh lock stayed busy past the hook's budget and no snapshot is on disk",
+    );
+    this.name = "PulseBoardBusyError";
+  }
+}
+
+/** What {@link refreshPulse} answers. */
+export interface RefreshResult {
+  readonly snapshot: PulseSnapshot;
+  /** Whether this call folded the board again. */
+  readonly rebuilt: boolean;
+  /** The changes this call took against the snapshot on disk (empty unless it wrote one). */
+  readonly changes: PulseChanges;
+  /** Partition-relative paths of the board shards that could not be read whole. */
+  readonly incomplete: ReadonlyArray<string>;
+  /** The fold this call made, when it folded (a rebuild or a fold in memory); absent otherwise. */
+  readonly fold?: PulseFold;
+}
+
+const NO_CHANGES: PulseChanges = Object.freeze({ changes: [], line_changes: [] });
+
+/**
+ * The largest snapshot a reader opens (change stale-session-after-update,
+ * review of group 5): a larger file, like one that is no regular file, is
+ * no snapshot, so a hook that reads it never waits on a FIFO or reads
+ * without end.
+ */
+export const PULSE_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024;
+
+/** The snapshot file of this machine's board. */
+export function pulseSnapshotPath(store: StoreHandle): string {
+  return join(store.deviceStateDir, PULSE_STATE_DIR, PULSE_SNAPSHOT_FILE);
+}
+
+/** The index of spellings beside the snapshot. */
+export function pulseIndexPath(store: StoreHandle): string {
+  return join(store.deviceStateDir, PULSE_STATE_DIR, PULSE_INDEX_FILE);
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// The full shape check of a snapshot on disk: every field a reader of the
+// snapshot (the diff, the page, the session block, the reply line, the
+// change command's payload) takes from it. A file that parses but fails it
+// is no snapshot, and the next refresh writes a baseline. The index of
+// spellings is checked apart: a file that is missing or fails its check
+// names nothing until the next rebuild replaces it.
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const isNullableString = (value: unknown): boolean => value === null || isString(value);
+const isDate = (value: unknown): boolean => isString(value) && Number.isFinite(Date.parse(value));
+const isNullableDate = (value: unknown): boolean => value === null || isDate(value);
+const isStringList = (value: unknown): boolean => Array.isArray(value) && value.every(isString);
+const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0;
+const isFiniteNumber = (value: unknown): boolean =>
+  typeof value === "number" && Number.isFinite(value);
+const isOneOf = (list: ReadonlyArray<string>, value: unknown): boolean =>
+  isString(value) && list.includes(value);
+
+const isSnapshotAnswer = (a: unknown): boolean =>
+  isRecord(a) &&
+  isCount(a["round"]) &&
+  isString(a["text"]) &&
+  isOneOf(PULSE_AUTHORITIES, a["authority"]) &&
+  isDate(a["at"]);
+
+const isSnapshotItem = (i: unknown): boolean =>
+  isRecord(i) &&
+  isString(i["id"]) &&
+  isString(i["number"]) &&
+  isStringList(i["former_numbers"]) &&
+  typeof i["displaced"] === "boolean" &&
+  isNullableString(i["was"]) &&
+  isNullableDate(i["was_until"]) &&
+  isOneOf(PULSE_ITEM_KINDS, i["kind"]) &&
+  isOneOf(PULSE_STATES, i["state"]) &&
+  isCount(i["round"]) &&
+  (i["waiting"] === null || isOneOf(PULSE_WAITING, i["waiting"])) &&
+  isNullableString(i["meanwhile"]) &&
+  isNullableString(i["deadline"]) &&
+  isString(i["summary"]) &&
+  isNullableString(i["details"]) &&
+  isString(i["agent"]) &&
+  isString(i["device"]) &&
+  isDate(i["raised_at"]) &&
+  isDate(i["updated_at"]) &&
+  isString(i["updated_device"]) &&
+  typeof i["stale"] === "boolean" &&
+  Array.isArray(i["answers"]) &&
+  i["answers"].every(isSnapshotAnswer) &&
+  isNullableDate(i["closed_at"]) &&
+  isNullableString(i["keep_until"]) &&
+  isNullableString(i["checkpoint"]);
+
+const isSnapshotLines = (lines: unknown): boolean =>
+  isRecord(lines) &&
+  isNullableString(lines["now"]) &&
+  isStringList(lines["recent"]) &&
+  isStringList(lines["next"]);
+
+const isSnapshotSession = (b: unknown): boolean =>
+  isRecord(b) &&
+  isNullableString(b["label"]) &&
+  isNullableString(b["tag"]) &&
+  isString(b["agent"]) &&
+  isNullableString(b["session"]) &&
+  isSnapshotLines(b["lines"]) &&
+  isDate(b["at"]) &&
+  isString(b["device"]);
+
+const isSnapshotGroup = (g: unknown): boolean =>
+  isRecord(g) &&
+  isString(g["project"]) &&
+  isNullableString(g["id"]) &&
+  isOneOf(SNAPSHOT_GROUP_KINDS, g["kind"]) &&
+  isNullableString(g["name"]) &&
+  (g["display_name"] === undefined || isNullableString(g["display_name"])) &&
+  isNullableString(g["letters"]) &&
+  Array.isArray(g["sessions"]) &&
+  g["sessions"].every(isSnapshotSession) &&
+  isCount(g["more_sessions"]) &&
+  isRecord(g["open_by_agent"]) &&
+  Object.values(g["open_by_agent"]).every(isCount) &&
+  Array.isArray(g["items"]) &&
+  g["items"].every(isSnapshotItem);
+
+const isSpellingItem = (item: unknown): boolean =>
+  isRecord(item) &&
+  isString(item["number"]) &&
+  (item["displaced"] === undefined || item["displaced"] === true) &&
+  isString(item["project"]) &&
+  isString(item["summary"]) &&
+  isDate(item["raised_at"]);
+
+const isSpellingIndex = (index: unknown): boolean =>
+  isRecord(index) &&
+  isRecord(index["items"]) &&
+  Object.values(index["items"]).every(isSpellingItem) &&
+  isRecord(index["spellings"]) &&
+  Object.values(index["spellings"]).every(isStringList);
+
+const isIndexFile = (file: unknown, store: StoreHandle): file is PulseIndexFile =>
+  isRecord(file) &&
+  file["schema"] === PULSE_INDEX_SCHEMA &&
+  file["store_id"] === store.storeId &&
+  isString(file["generation"]) &&
+  isSpellingIndex(file);
+
+const isSnapshotSource = (entry: unknown): boolean =>
+  isRecord(entry) &&
+  isFiniteNumber(entry["size"]) &&
+  isFiniteNumber(entry["mtime_ms"]) &&
+  isFiniteNumber(entry["ctime_ms"]) &&
+  typeof entry["settled"] === "boolean";
+
+const isSnapshotCounts = (counts: unknown): boolean =>
+  isRecord(counts) &&
+  ["groups", "open", "answered", "blocked", "stale", "closed"].every((key) => isCount(counts[key]));
+
+const SNAPSHOT_GROUP_KINDS: ReadonlyArray<SnapshotGroupKind> = ["project", "old", "outside"];
+
+/**
+ * The snapshot on disk when it can serve as the previous one: it parses,
+ * its schema, store and device are this machine's, and every field has
+ * its shape; `null` otherwise. A snapshot of schema 1 (2.2.0 and the
+ * builds before the session blocks of design D11) is none: the next
+ * rebuild is a baseline and replaces it. Only a regular file of at most
+ * {@link PULSE_SNAPSHOT_MAX_BYTES} is read, with no link followed.
+ */
+export function readPulseSnapshot(store: StoreHandle): PulseSnapshot | null {
+  // Only a regular file under the cap, opened without following a link or
+  // waiting: a FIFO, a link or a flood at its place is no snapshot.
+  const text = readOwnRegularFile(pulseSnapshotPath(store), PULSE_SNAPSHOT_MAX_BYTES, {
+    whole: true,
+  });
+  if (text === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (
+    !isRecord(parsed) ||
+    parsed["schema"] !== PULSE_SNAPSHOT_SCHEMA ||
+    parsed["store_id"] !== store.storeId ||
+    parsed["device"] !== store.device ||
+    !isDate(parsed["built_at"]) ||
+    !isString(parsed["language"]) ||
+    !isNullableDate(parsed["last_change_at"]) ||
+    !isNullableDate(parsed["next_change_at"]) ||
+    !isRecord(parsed["source"]) ||
+    !Object.values(parsed["source"]).every(isSnapshotSource) ||
+    !isSnapshotCounts(parsed["counts"]) ||
+    !Array.isArray(parsed["groups"]) ||
+    !parsed["groups"].every(isSnapshotGroup) ||
+    typeof parsed["language_seeded"] !== "boolean" ||
+    typeof parsed["notice"] !== "boolean" ||
+    !isNullableString(parsed["generation"]) ||
+    !(parsed["project_order"] === undefined || isStringList(parsed["project_order"])) ||
+    !(parsed["settings_applied"] === undefined || isStringList(parsed["settings_applied"]))
+  ) {
+    return null;
+  }
+  return parsed as unknown as PulseSnapshot;
+}
+
+/**
+ * The index of spellings beside the snapshot: what the last successful
+ * rebuild wrote, for this store; the empty index when there is none (a
+ * build that wrote none, a file that does not parse or is another
+ * store's). Never throws: an empty index answers "no item" until the
+ * next rebuild replaces the file.
+ */
+export function readPulseIndex(store: StoreHandle): SpellingIndex {
+  const file = readIndexFile(store);
+  return file === null ? EMPTY_INDEX : { items: file.items, spellings: file.spellings };
+}
+
+/** The index file beside the snapshot when it parses and is this store's; `null` otherwise. */
+function readIndexFile(store: StoreHandle): PulseIndexFile | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(pulseIndexPath(store), "utf8"));
+  } catch {
+    return null;
+  }
+  return isIndexFile(parsed, store) ? parsed : null;
+}
+
+/**
+ * The index the prompt hook resolves the spellings of `snapshot` against
+ * (design D5.3): the index file beside it when the file is this store's
+ * and carries the snapshot's generation stamp, so the two were written by
+ * one rebuild; otherwise the index of the snapshot's own items, archived
+ * items aside ({@link snapshotSpellingIndex}). A snapshot paired with the
+ * index of another rebuild (a reader between the two replacements, a
+ * failed write between them, a snapshot folded in memory, a build before
+ * the stamp) therefore never names an item it does not hold as archived,
+ * nor misses one it holds. Never throws.
+ */
+export function pulseReplyIndex(store: StoreHandle, snapshot: PulseSnapshot): SpellingIndex {
+  return pulseSnapshotIndex(store, snapshot) ?? snapshotSpellingIndex(snapshot);
+}
+
+/**
+ * The index file beside `snapshot` when it is this store's and carries
+ * the snapshot's generation, so one rebuild wrote both; `null` otherwise.
+ * Never throws.
+ */
+export function pulseSnapshotIndex(
+  store: StoreHandle,
+  snapshot: PulseSnapshot,
+): SpellingIndex | null {
+  const file = snapshot.generation === null ? null : readIndexFile(store);
+  return file !== null && file.generation === snapshot.generation
+    ? { items: file.items, spellings: file.spellings }
+    : null;
+}
+
+/**
+ * An item's recent changes as the snapshot holds them (design D15): the
+ * record's sentence, or the fixed sentence of its op in the board
+ * language `language` where the record carries none (a 2.2.0 record, a
+ * renumber, a rename, an adoption), so every machine shows the same
+ * list. A raise or a change of an item with no sentence was made by a
+ * record of 2.2.0 (every such record of this release carries one), which
+ * an agent or the owner may have written: its sentence names neither.
+ */
+function diffOf(diff: ReadonlyArray<FoldedDiffEntry>, language: string): SnapshotDiffEntry[] {
+  const { changeSentence, earlierChangeSentence } = pulseLanguage(language).strings;
+  const earlier: Readonly<Partial<Record<PulseDiffOp, string>>> = earlierChangeSentence;
+  return diff.map((entry) => ({
+    id: entry.id,
+    at: isoOf(entry.at),
+    op: entry.op,
+    text: pulseOneLine(entry.text ?? earlier[entry.op] ?? changeSentence[entry.op]),
+  }));
+}
+
+/** `text` of a one-line field, `null` kept: a line break a record holds is collapsed (the board's one rule). */
+const oneLineOrNull = (text: string | null): string | null =>
+  text === null ? null : pulseOneLine(text);
+
+/** Work lines as the snapshot holds them: each one line (the board's one rule). */
+const oneLineLines = (lines: SnapshotLines): SnapshotLines => ({
+  now: oneLineOrNull(lines.now),
+  recent: lines.recent.map(pulseOneLine),
+  next: lines.next.map(pulseOneLine),
+});
+
+function snapshotItem(item: FoldedItem, language: string): SnapshotItem {
+  return {
+    id: item.id,
+    number: item.number,
+    diff: diffOf(item.diff, language),
+    former_numbers: item.formerNumbers,
+    displaced: item.displaced,
+    was: item.was,
+    was_until: item.wasUntil === null ? null : isoOf(item.wasUntil),
+    kind: item.fields.kind,
+    state: item.state,
+    round: item.round,
+    waiting: item.fields.waiting,
+    // One-line fields: a line break a record already holds is collapsed,
+    // so no text of an item stands on a line of its own wherever it is shown.
+    meanwhile: oneLineOrNull(item.fields.meanwhile),
+    deadline: item.fields.deadline,
+    summary: pulseOneLine(item.fields.summary),
+    details: item.fields.details,
+    agent: item.agent,
+    device: item.device,
+    raised_at: isoOf(item.raisedAt),
+    updated_at: isoOf(item.updatedAt),
+    updated_device: item.updatedDevice,
+    stale: item.stale,
+    answers: item.answers
+      .filter((a) => a.round === item.round)
+      .map((a) => ({ round: a.round, text: a.text, authority: a.authority, at: isoOf(a.at) })),
+    closed_at: item.close === null ? null : isoOf(item.close.at),
+    keep_until: item.close?.keepUntil ?? null,
+    checkpoint: item.close?.checkpoint ?? null,
+  };
+}
+
+/** The snapshot document of a fold. */
+function buildSnapshot(
+  fold: PulseFold,
+  meta: {
+    readonly storeId: string;
+    readonly device: string;
+    readonly generation: string | null;
+    readonly now: number;
+    readonly language: string;
+    readonly languageSeeded: boolean;
+    readonly lastChangeAt: string | null;
+    readonly source: Readonly<Record<string, SnapshotSource>>;
+    /** The owner's order of the projects, `null` when none is set (change pulse-project-order). */
+    readonly order: ReadonlyArray<string> | null;
+    /** The display names in force by project key (change pulse-project-names, D6). */
+    readonly names: ReadonlyMap<string, string>;
+    /** The shared settings the build applied (D6 "Upgrade"). */
+    readonly settingsApplied: ReadonlyArray<string>;
+  },
+): PulseSnapshot {
+  const groups: SnapshotGroup[] = [];
+  const counts = { groups: 0, open: 0, answered: 0, blocked: 0, stale: 0, closed: 0 };
+  for (const group of fold.groups.values()) {
+    if (group.sessions.length === 0 && group.items.length === 0) continue;
+    const items = group.items.map((item) => snapshotItem(item, meta.language));
+    for (const item of items) {
+      if (item.state === "open") counts.open += 1;
+      if (item.state === "answered") counts.answered += 1;
+      if ((item.state === "open" || item.state === "answered") && item.waiting === "blocked")
+        counts.blocked += 1;
+      if (item.stale) counts.stale += 1;
+      if (item.closed_at !== null) counts.closed += 1;
+    }
+    groups.push({
+      project: group.project,
+      id: group.id,
+      kind: group.kind,
+      name: oneLineOrNull(group.name),
+      // A project's display name by its key; an old group and outside projects have none.
+      display_name: group.kind === "project" ? (meta.names.get(group.project) ?? null) : null,
+      letters: group.letters,
+      sessions: group.sessions.slice(0, PULSE_SESSIONS_SHOWN).map((b) => ({
+        label: b.label,
+        tag: b.tag,
+        agent: b.agent,
+        session: b.session,
+        lines: oneLineLines(b.lines),
+        at: isoOf(b.at),
+        device: b.device,
+      })),
+      // The blocks not shown that are sessions: the one block of the lines
+      // 2.2.0 wrote names none, so it is never counted (design D11).
+      more_sessions: group.sessions.slice(PULSE_SESSIONS_SHOWN).filter((b) => b.session !== null)
+        .length,
+      open_by_agent: group.openByAgent,
+      items,
+    });
+  }
+  counts.groups = groups.length;
+  const order = meta.order === null ? [] : knownProjectOrder(fold, meta.order);
+  return {
+    schema: PULSE_SNAPSHOT_SCHEMA,
+    store_id: meta.storeId,
+    device: meta.device,
+    built_at: isoOf(meta.now),
+    generation: meta.generation,
+    language: meta.language,
+    language_seeded: meta.languageSeeded,
+    notice: fold.notice,
+    last_change_at: meta.lastChangeAt,
+    next_change_at: fold.nextChangeAt === null ? null : isoOf(fold.nextChangeAt),
+    source: meta.source,
+    counts,
+    ...(order.length > 0 ? { project_order: order } : {}),
+    settings_applied: meta.settingsApplied,
+    groups: orderPulseGroups(groups, order),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The diff (design D7)
+// ---------------------------------------------------------------------------
+
+const EDITABLE: ReadonlyArray<keyof SnapshotItem> = [
+  "kind",
+  "summary",
+  "details",
+  "waiting",
+  "meanwhile",
+  "deadline",
+];
+
+const answerKey = (a: { readonly at: string; readonly text: string }): string =>
+  `${a.at}\u0000${a.text}`;
+
+/** Whether the item's current round holds an owner answer `was` did not show. */
+function newOwnerAnswer(was: SnapshotItem, item: SnapshotItem): boolean {
+  const shown = new Set(was.answers.filter((a) => a.authority === "human").map(answerKey));
+  return item.answers.some((a) => a.authority === "human" && !shown.has(answerKey(a)));
+}
+
+/** The letters of a token as the page shows it; "" for a 2.2.0 number. */
+const lettersOf = (token: string): string => /^[a-z]+/.exec(token)?.[0] ?? "";
+
+/** The number of a token as the page shows it, its letters aside; the whole of a 2.2.0 number. */
+const numberOf = (token: string): string => token.slice(lettersOf(token).length);
+
+/** The newest entry of `op` in an item's recent changes, or `null` (design D15). */
+const newestDiffEntry = <E extends { readonly op: string }>(
+  diff: ReadonlyArray<E>,
+  op: string,
+): E | null => diff.findLast((entry) => entry.op === op) ?? null;
+
+/**
+ * The first op that holds for an item the previous snapshot held too, or
+ * `null` for no change. A token that changed is a rename of letters when
+ * its letters changed, else a renumber; an adoption is the item's newest
+ * `adopted` entry that the previous snapshot did not hold.
+ */
+function itemOp(was: SnapshotItem, item: SnapshotItem): PulseChangeOp | null {
+  if (item.round > was.round) return "reopened";
+  if ((item.state === "done" || item.state === "withdrawn") && item.state !== was.state)
+    return item.state === "done" ? "closed" : "withdrawn";
+  if (newOwnerAnswer(was, item)) return "answered";
+  if (item.number !== was.number)
+    return lettersOf(item.number) !== lettersOf(was.number) ? "renamed" : "renumbered";
+  const adopted = newestDiffEntry(item.diff, "adopted");
+  if (adopted !== null && !was.diff.some((entry) => entry.id === adopted.id)) return "adopted";
+  if (EDITABLE.some((field) => item[field] !== was[field])) return "edited";
+  if (item.stale && !was.stale) return "stale";
+  return null;
+}
+
+/** One change of an item: its op, its tokens, and the record that made it (design D15). */
+interface ItemChange {
+  readonly op: PulseChangeOp;
+  readonly token: string;
+  readonly previousToken: string | null;
+  /** The record's id, `null` for a change no record made (a stale mark). */
+  readonly id: string | null;
+  readonly at: string;
+  readonly text: string;
+}
+
+/**
+ * The changes of an item on the new board (design D7, D15), each with the
+ * id, time and text of one entry of the item's recent changes as the
+ * board's JSON holds it, so no change pairs a record with the time or the
+ * sentence of another:
+ *
+ *  - an item the previous snapshot did not hold (new to this machine, or
+ *    back after its retention) is one change, its newest entry with that
+ *    entry's op: `raised` only when the newest entry is the raise;
+ *  - an item it held is one change of the first op that holds, with the
+ *    newest entry of that op; when that entry left the ten, the newest
+ *    entry stands for the change with its own op;
+ *  - a token whose number and letters both changed is two changes,
+ *    `renumbered` then `renamed`, each with its own record and its own
+ *    pair of tokens, the chain unbroken;
+ *  - a `stale` change has no record: no id, the boundary instant `staleAt`
+ *    and the fixed sentence of the stale mark.
+ */
+function itemChanges(
+  was: SnapshotItem | undefined,
+  item: SnapshotItem,
+  language: string,
+  staleAt: string,
+): ItemChange[] {
+  const newest = item.diff.at(-1);
+  const whole = (entry: SnapshotDiffEntry, previousToken: string | null): ItemChange => ({
+    op: entry.op,
+    token: item.number,
+    previousToken,
+    id: entry.id,
+    at: entry.at,
+    text: entry.text,
+  });
+  // Every item holds its raise or ten newer entries: its list is never empty.
+  if (was === undefined) return newest === undefined ? [] : [whole(newest, null)];
+  const op = itemOp(was, item);
+  if (op === null) return [];
+  const previousToken = was.number === item.number ? null : was.number;
+  if (op === "stale") {
+    const text = pulseLanguage(language).strings.staleSentence;
+    return [{ op, token: item.number, previousToken, id: null, at: staleAt, text }];
+  }
+  if (op === "renamed" && numberOf(item.number) !== numberOf(was.number)) {
+    const renumber = newestDiffEntry(item.diff, "renumbered");
+    const rename = newestDiffEntry(item.diff, "renamed");
+    if (renumber !== null && rename !== null) {
+      // The token between the two: the former letters with the new number.
+      const between = `${lettersOf(was.number)}${numberOf(item.number)}`;
+      return [{ ...whole(renumber, was.number), token: between }, whole(rename, between)];
+    }
+  }
+  const entry = newestDiffEntry(item.diff, op) ?? newest;
+  return entry === undefined ? [] : [whole(entry, previousToken)];
+}
+
+const sameLines = (a: SnapshotLines, b: SnapshotLines): boolean =>
+  a.now === b.now &&
+  a.recent.length === b.recent.length &&
+  a.recent.every((line, i) => line === b.recent[i]) &&
+  a.next.length === b.next.length &&
+  a.next.every((line, i) => line === b.next[i]);
+
+/** A block of work lines of a group, by its session (none for the lines 2.2.0 wrote). */
+const blockKey = (project: string, session: string | null): string =>
+  `${project}\u0000${session ?? ""}`;
+
+/**
+ * The changes from `previous` to `next`, the snapshot of `fold`: per item
+ * those of {@link itemChanges} (design D7, D15), and one per group whose
+ * work lines differ. `at` is the clock of the record that made the
+ * change, or, for a change no record made (a passed retention, a stale
+ * mark), the instant it took effect, never later than `now`.
+ */
+function diffPulse(
+  previous: PulseSnapshot,
+  next: PulseSnapshot,
+  fold: PulseFold,
+  context: {
+    readonly device: string;
+    readonly now: number;
+    /** The display names in force in this rebuild, by project key (change pulse-project-names). */
+    readonly names: ReadonlyMap<string, string>;
+  },
+): PulseChanges {
+  // A project's display name; a 2.2.0 group and outside projects have none.
+  const nameOf = (project: string): string | null =>
+    fold.projects.has(project) ? (context.names.get(project) ?? null) : null;
+  const origin = (device: string | null): PulseChangeOrigin => {
+    if (device === null) return "time";
+    return device === context.device ? "local" : "sync";
+  };
+  const before = new Map<string, { readonly item: SnapshotItem; readonly project: string }>();
+  for (const group of previous.groups) {
+    for (const item of group.items) before.set(item.id, { item, project: group.project });
+  }
+  const changes: PulseItemChange[] = [];
+  const onBoard = new Set<string>();
+  for (const group of next.groups) {
+    for (const item of group.items) {
+      onBoard.add(item.id);
+      const was = before.get(item.id)?.item;
+      const folded = fold.items.get(item.id);
+      const staleAt = isoOf(Math.min(folded?.staleAt ?? context.now, context.now));
+      // The device of the record a change carries is its origin; a stale mark has no record.
+      const originOf = (id: string | null): PulseChangeOrigin =>
+        id === null
+          ? "time"
+          : origin(folded?.diff.find((entry) => entry.id === id)?.device ?? item.updated_device);
+      for (const change of itemChanges(was, item, next.language, staleAt)) {
+        changes.push({
+          op: change.op,
+          token: change.token,
+          previous_token: change.previousToken,
+          item: item.id,
+          kind: item.kind,
+          project: group.project,
+          project_name: nameOf(group.project),
+          summary: item.summary,
+          waiting: item.waiting,
+          state: item.state,
+          origin: originOf(change.id),
+          at: change.at,
+          id: change.id,
+          text: change.text,
+        });
+      }
+    }
+  }
+  const archivedSentence = pulseLanguage(next.language).strings.changeSentence.archived;
+  for (const [id, { item, project }] of before) {
+    if (onBoard.has(id)) continue;
+    const folded = fold.items.get(id);
+    // The archive record that took the item off, when one did (design
+    // D15): the change carries its id, its time, its device and its
+    // sentence together. A retention that passed or a checkpoint reached
+    // with no archive record yet made no record of the item: no id, the
+    // instant it took effect and the fixed sentence.
+    const record = folded?.archiveRecord ?? null;
+    let source: { readonly id: string | null; readonly at: string; readonly device: string | null };
+    let text = archivedSentence;
+    if (record !== null) {
+      source = { id: record.id, at: isoOf(record.at), device: record.device };
+      // The entry left the ten only when ten later changes followed: the fixed sentence then.
+      text = folded!.diff.find((entry) => entry.id === record.id)?.text ?? archivedSentence;
+    } else {
+      const device =
+        folded !== undefined && folded.archivedAt !== null ? folded.archivedDevice : null;
+      const ms = folded?.archivedAt ?? context.now;
+      source = { id: null, at: isoOf(device === null ? Math.min(ms, context.now) : ms), device };
+    }
+    changes.push({
+      op: "archived",
+      token: item.number,
+      previous_token: null,
+      item: id,
+      kind: item.kind,
+      project,
+      project_name: nameOf(project),
+      summary: item.summary,
+      waiting: item.waiting,
+      state: item.state,
+      origin: origin(source.device),
+      at: source.at,
+      id: source.id,
+      text,
+    });
+  }
+  // One change per block whose lines differ from the same block's before
+  // (design D11): a session's block by its session, the 2.2.0 one apart.
+  const linesBefore = new Map(
+    previous.groups.flatMap((g) =>
+      g.sessions.map((b) => [blockKey(g.project, b.session), b.lines]),
+    ),
+  );
+  const lineChanges: PulseLineChange[] = [];
+  for (const group of next.groups) {
+    for (const block of group.sessions) {
+      const was = linesBefore.get(blockKey(group.project, block.session)) ?? EMPTY_LINES;
+      if (sameLines(was, block.lines)) continue;
+      lineChanges.push({
+        project: group.project,
+        project_name: nameOf(group.project),
+        session: block.session,
+        now: block.lines.now,
+        recent: block.lines.recent,
+        next: block.lines.next,
+        origin: origin(block.device),
+        at: block.at,
+      });
+    }
+  }
+  return { changes, line_changes: lineChanges };
+}
+
+/** `last_change_at` of a rebuild with changes: the later of the previous value and theirs. */
+function latestChangeAt(previous: string | null, changes: PulseChanges): string | null {
+  let latest = previous === null ? null : Date.parse(previous);
+  for (const change of [...changes.changes, ...changes.line_changes]) {
+    const ms = Date.parse(change.at);
+    if (latest === null || ms > latest) latest = ms;
+  }
+  return latest === null ? null : isoOf(latest);
+}
+
+// ---------------------------------------------------------------------------
+// The refresh (design D5)
+// ---------------------------------------------------------------------------
+
+/** The stream of the shared settings: the board language and the view writer role. */
+const SETTINGS_STREAM = "settings";
+
+/**
+ * The shards the cheap check watches (design D10.3): the `pulse` shards
+ * of `shared`, and the `settings` shards beside them, which carry the
+ * board language and the view writer role; `null` when they cannot be
+ * listed.
+ */
+function boardShards(store: StoreHandle): ShardEntry[] | null {
+  try {
+    const shared = partitionDir(store.root, "shared");
+    return [
+      ...listShards(shared, { stream: PULSE_STREAM }),
+      ...listShards(shared, { stream: SETTINGS_STREAM }),
+    ];
+  } catch {
+    return null;
+  }
+}
+
+const sourceKey = (shard: ShardEntry): string => `shared/${shard.rel}`;
+
+/**
+ * The shared settings a build of this release applies (change
+ * pulse-project-names, design D6 "Upgrade"): a snapshot whose
+ * `settings_applied` lacks one was built by a release that did not apply
+ * it, and is rebuilt once whatever its stamps.
+ */
+export const PULSE_SETTINGS_APPLIED: ReadonlyArray<string> = Object.freeze([
+  SETTING_PULSE_LANGUAGE,
+  SETTING_PULSE_PROJECT_ORDER,
+  SETTING_PULSE_PROJECT_NAMES,
+]);
+
+/** Whether `disk` was built applying every setting this release applies. */
+const appliesAll = (disk: PulseSnapshot): boolean =>
+  PULSE_SETTINGS_APPLIED.every((key) => disk.settings_applied?.includes(key) === true);
+
+/** Step 1: whether the snapshot on disk still shows the board at `now`. */
+function unchanged(store: StoreHandle, disk: PulseSnapshot, now: number): boolean {
+  if (!appliesAll(disk)) return false;
+  if (disk.next_change_at !== null && Date.parse(disk.next_change_at) <= now) return false;
+  const shards = boardShards(store);
+  if (shards === null) return false;
+  if (shards.length !== Object.keys(disk.source).length) return false;
+  for (const shard of shards) {
+    const seen = disk.source[sourceKey(shard)];
+    if (seen === undefined || !seen.settled) return false;
+    try {
+      const stat = statSync(shard.path);
+      if (
+        stat.size !== seen.size ||
+        stat.mtimeMs !== seen.mtime_ms ||
+        stat.ctimeMs !== seen.ctime_ms
+      )
+        return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** `source` with every settings shard stamped as not settled: the next cheap check reads them again. */
+function unsettledSettings(
+  source: Readonly<Record<string, SnapshotSource>>,
+): Record<string, SnapshotSource> {
+  return Object.fromEntries(
+    Object.entries(source).map(([key, stamp]) => [
+      key,
+      key.startsWith(`shared/${SETTINGS_STREAM}/`) ? { ...stamp, settled: false } : stamp,
+    ]),
+  );
+}
+
+/** The stamps of the board and settings shards, taken before the read so no append slips between them. */
+function shardStamps(store: StoreHandle, now: number): Record<string, SnapshotSource> {
+  const source: Record<string, SnapshotSource> = {};
+  for (const shard of boardShards(store) ?? []) {
+    try {
+      const stat = statSync(shard.path);
+      source[sourceKey(shard)] = {
+        size: stat.size,
+        mtime_ms: stat.mtimeMs,
+        ctime_ms: stat.ctimeMs,
+        settled:
+          shard.device === store.device ||
+          (now - stat.mtimeMs >= PULSE_SETTLE_MS && now - stat.ctimeMs >= PULSE_SETTLE_MS),
+      };
+    } catch {
+      // A shard that cannot be stated is left out: the next check sees it as added.
+    }
+  }
+  return source;
+}
+
+/**
+ * The records of the `settings` stream of `shared`, in fold order, or
+ * `null` when a shard of it could not be read whole. No clock is
+ * observed: the refresh appends no record and needs no clock tick, so it
+ * never waits for the clock lock, whatever its budget (design D5). A
+ * stream that cannot be listed throws, as it stops a render pass.
+ */
+export function readSettingsRecords(store: StoreHandle): ReadonlyArray<StoreRecord> | null {
+  if (!store.partitions.has("shared")) return [];
+  listShards(partitionDir(store.root, "shared"), { stream: SETTINGS_STREAM });
+  const read = readStreamRecords(store.root, "shared", { stream: SETTINGS_STREAM });
+  if (read.unreadable.length > 0) return null;
+  return prepareRecords(read.records).records;
+}
+
+/**
+ * Whether this machine holds the view writer role and so writes the
+ * Markdown page (design D10.1): from the `settings` stream of `shared`
+ * read whole, as the refresh reads it; `null` when that stream cannot be
+ * read whole or listed. Never throws.
+ */
+export function pulseViewWriterRole(store: StoreHandle): boolean | null {
+  try {
+    const records = readSettingsRecords(store);
+    return records === null ? null : foldViewWriter(records).writer === store.device;
+  } catch {
+    return null;
+  }
+}
+
+interface BoardSettings {
+  readonly language: string | null;
+  /** Whether `pulse.language` in force was seeded from a write's `owner_language`. */
+  readonly seeded: boolean;
+  readonly viewWriter: boolean;
+  /** Whether the `settings` stream was read whole: the role is known, not a caller's guess. */
+  readonly whole: boolean;
+  /** The owner's order of the projects, `null` when none is set or the stream was not read whole. */
+  readonly order: ReadonlyArray<string> | null;
+  /** The display names by project key; empty when none is set or the stream was not read whole. */
+  readonly names: ReadonlyMap<string, string>;
+}
+
+/** The board language and the view writer role, from the `settings` stream of `shared`. */
+function readSettings(store: StoreHandle, options: RefreshOptions): BoardSettings {
+  const records = readSettingsRecords(store);
+  // A caller that knows its role keeps it when the settings cannot be read whole.
+  if (records === null)
+    return {
+      language: null,
+      seeded: false,
+      viewWriter: options.viewWriter ?? false,
+      whole: false,
+      order: null,
+      names: new Map(),
+    };
+  const { language, seeded } = boardLanguage(records);
+  return {
+    language,
+    seeded,
+    viewWriter: options.viewWriter ?? foldViewWriter(records).writer === store.device,
+    whole: true,
+    order: pulseProjectOrderOf(records),
+    names: pulseProjectNamesOf(records),
+  };
+}
+
+/**
+ * The board language and whether it was seeded (design D9): the setting
+ * `pulse.language` when a record sets it, else `null` for the default
+ * `en`, which stays unset so the first real seed still applies.
+ * `view.language` is no fallback.
+ */
+function boardLanguage(records: ReadonlyArray<StoreRecord>): {
+  readonly language: string | null;
+  readonly seeded: boolean;
+} {
+  const settings = foldSettings(records);
+  const value = settingValue(settings, SETTING_PULSE_LANGUAGE);
+  if (typeof value !== "string") return { language: null, seeded: false };
+  return { language: value, seeded: settingSeeded(settings, SETTING_PULSE_LANGUAGE) };
+}
+
+/**
+ * The board language now (design D9), for an answer that folds no board,
+ * a refusal: `pulse.language` from the `settings` stream read whole, else
+ * the default; when that stream cannot be read whole, the language of the
+ * snapshot on disk, else the default. Never throws.
+ */
+export function pulseBoardLanguage(store: StoreHandle): string {
+  try {
+    const records = readSettingsRecords(store);
+    if (records !== null) return boardLanguage(records).language ?? PULSE_DEFAULT_LANGUAGE;
+  } catch {
+    // a stream that cannot be listed: the snapshot on disk names the language
+  }
+  return readPulseSnapshot(store)?.language ?? PULSE_DEFAULT_LANGUAGE;
+}
+
+/** A snapshot that is answered but not written: a fold made in memory. */
+function inMemory(
+  store: StoreHandle,
+  fold: PulseFold,
+  now: number,
+  disk: PulseSnapshot | null,
+): PulseSnapshot {
+  return buildSnapshot(fold, {
+    storeId: store.storeId,
+    device: store.device,
+    // Never written, so no index file was written with it.
+    generation: null,
+    now,
+    language: disk?.language ?? PULSE_DEFAULT_LANGUAGE,
+    languageSeeded: disk?.language_seeded ?? false,
+    lastChangeAt: disk?.last_change_at ?? newestAt(fold),
+    source: {},
+    ...settingsInForce(store, disk),
+  });
+}
+
+/**
+ * The display names of the snapshot on disk by project key: what a build
+ * that cannot read the `settings` stream whole keeps (design D6).
+ */
+function namesOnDisk(disk: PulseSnapshot | null): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const group of disk?.groups ?? []) {
+    if (group.kind === "project" && typeof group.display_name === "string") {
+      names.set(group.project, group.display_name);
+    }
+  }
+  return names;
+}
+
+/**
+ * The owner's order of the projects and the display names for a snapshot
+ * made in memory: from the `settings` stream read whole, else those of the
+ * snapshot on disk. Never throws.
+ */
+function settingsInForce(
+  store: StoreHandle,
+  disk: PulseSnapshot | null,
+): {
+  readonly order: ReadonlyArray<string> | null;
+  readonly names: ReadonlyMap<string, string>;
+  readonly settingsApplied: ReadonlyArray<string>;
+} {
+  try {
+    const records = readSettingsRecords(store);
+    if (records !== null) {
+      return {
+        order: pulseProjectOrderOf(records),
+        names: pulseProjectNamesOf(records),
+        settingsApplied: PULSE_SETTINGS_APPLIED,
+      };
+    }
+  } catch {
+    // a stream that cannot be listed: the snapshot on disk names them
+  }
+  return {
+    order: disk?.project_order ?? null,
+    names: namesOnDisk(disk),
+    settingsApplied: disk?.settings_applied ?? [],
+  };
+}
+
+const newestAt = (fold: PulseFold): string | null =>
+  fold.newest === null ? null : isoOf(recordMs(fold.newest));
+
+/** Step 3's failure: a line in the device-local hook audit; never thrown. */
+function noteWriteFailure(store: StoreHandle, target: string, path: string, err: unknown): void {
+  try {
+    appendAuditRecord(join(store.deviceStateDir, DEVICE_HOOK_AUDIT_DIR), {
+      timestamp: new Date().toISOString(),
+      actor: "pulse-board",
+      action: "snapshot-write",
+      target,
+      ok: false,
+      details: { path, error: err instanceof Error ? err.message : String(err) },
+    });
+  } catch {
+    // best effort: the next entry point tries again
+  }
+}
+
+/**
+ * The change command's queue (design D7), after a written rebuild with
+ * changes; the rebuild's index and snapshot carry a queue of the previous
+ * build over.
+ */
+function queueChanges(
+  store: StoreHandle,
+  previous: PulseSnapshot,
+  changes: PulseChanges,
+  now: number,
+  options: RefreshOptions,
+  earlier: { readonly index: SpellingIndex; readonly snapshot: PulseSnapshot },
+): void {
+  queuePulseChanges(store, {
+    previousChangeAt: previous.last_change_at,
+    changes,
+    now,
+    earlier,
+    ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+  });
+}
+
+/** The device-local note of a page a refresh left for later (its page lock stayed busy past its deadline, or its write failed). */
+const PAGE_PENDING_FILE = "page-pending";
+
+const pagePendingPath = (store: StoreHandle): string =>
+  join(store.deviceStateDir, PULSE_STATE_DIR, PAGE_PENDING_FILE);
+
+/**
+ * The view writer's page (design D6), after a written rebuild with
+ * changes: rendered under the page lock from the snapshot on disk then,
+ * waiting for that lock only until `deadline`. The note goes only when
+ * the page was written, or when a whole read of the settings (`roleKnown`)
+ * says this machine does not write the view: a busy lock, a failed write
+ * or an unknown role leaves the page as it was, so the note stays (and
+ * is written), and the next refresh tries again.
+ */
+function renderPage(
+  store: StoreHandle,
+  viewWriter: boolean,
+  roleKnown: boolean,
+  options: RefreshOptions,
+  deadline: Deadline,
+): void {
+  const outcome = refreshPulsePage(store, {
+    viewWriter,
+    current: () => readPulseSnapshot(store),
+    ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+    ...(options.viewTarget !== undefined ? { viewTarget: options.viewTarget } : {}),
+    ...(deadline !== undefined ? { budgetMs: remaining(deadline) } : {}),
+  });
+  const settled = outcome === "page" || (outcome === "nothing" && roleKnown);
+  try {
+    if (settled) rmSync(pagePendingPath(store), { force: true });
+    else atomicWriteText(pagePendingPath(store), "");
+  } catch {
+    // best effort: the next render pass looks at the page anyway
+  }
+}
+
+/**
+ * The page an earlier refresh left, when it did not get written since
+ * (design D6). Skipped when nothing is left of the deadline.
+ */
+function writePendingPage(store: StoreHandle, options: RefreshOptions, deadline: Deadline): void {
+  if (!existsSync(pagePendingPath(store))) return;
+  if (remaining(deadline) === 0) return;
+  const settings = readSettings(store, options);
+  renderPage(store, settings.viewWriter, settings.whole, options, deadline);
+}
+
+/**
+ * The queue check (design D5 step 5, D7): starts a dispatcher for a queue
+ * nobody serves. The lock it may take waits until `deadline`.
+ */
+function checkQueue(
+  store: StoreHandle,
+  options: RefreshOptions,
+  locked: boolean,
+  deadline: Deadline,
+): void {
+  checkPulseQueue(store, {
+    now: options.now(),
+    locked,
+    ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+    ...(deadline !== undefined ? { budgetMs: remaining(deadline) } : {}),
+  });
+}
+
+/**
+ * The deadline of a refresh with a budget: the clock of its entry plus
+ * the budget (`undefined` without one). What is left of it is taken just
+ * before each lock wait, so the waits of one call share the budget.
+ */
+type Deadline = number | undefined;
+
+const remaining = (deadline: Deadline): number | undefined =>
+  deadline === undefined ? undefined : Math.max(0, deadline - Date.now());
+
+/**
+ * Refresh the board's snapshot when a shard changed or a time-driven
+ * change came (design D5). Appends no record; never fails the caller for
+ * a snapshot it cannot write.
+ */
+export function refreshPulse(store: StoreHandle, options: RefreshOptions): RefreshResult {
+  const deadline = options.budgetMs === undefined ? undefined : Date.now() + options.budgetMs;
+  const result = refreshBoard(store, options, deadline);
+  // A rebuild with changes wrote the page or noted it as left; on any
+  // other path a page an earlier refresh left is written now.
+  if (!result.rebuilt || result.changes.changes.length === 0)
+    writePendingPage(store, options, deadline);
+  return result;
+}
+
+/** The refresh itself, before the page an earlier one left. */
+function refreshBoard(
+  store: StoreHandle,
+  options: RefreshOptions,
+  deadline: Deadline,
+): RefreshResult {
+  const disk = readPulseSnapshot(store);
+  if (disk !== null && unchanged(store, disk, options.now())) {
+    checkQueue(store, options, false, deadline);
+    return { snapshot: disk, rebuilt: false, changes: NO_CHANGES, incomplete: [] };
+  }
+  try {
+    return withLocalLock(
+      join(store.deviceStateDir, PULSE_STATE_DIR, PULSE_REFRESH_LOCK),
+      () => rebuild(store, options, deadline),
+      remaining(deadline),
+    );
+  } catch (err) {
+    if (!(err instanceof LockBusyError)) throw err;
+    if (options.budgetMs !== undefined) {
+      // A caller with a budget (a hook) answers from the disk or not at
+      // all: a fold of the whole stream has no deadline it could keep.
+      const onDisk = readPulseSnapshot(store);
+      if (onDisk === null) throw new PulseBoardBusyError();
+      return { snapshot: onDisk, rebuilt: false, changes: NO_CHANGES, incomplete: [] };
+    }
+    const now = options.now();
+    const read = readPulseRecords(store);
+    const fold = foldPulse(read.records, { now });
+    return {
+      snapshot: inMemory(store, fold, now, readPulseSnapshot(store)),
+      rebuilt: false,
+      changes: NO_CHANGES,
+      incomplete: read.unreadable,
+      fold,
+    };
+  }
+}
+
+/** Steps 2 to 5, under the refresh lock. */
+function rebuild(store: StoreHandle, options: RefreshOptions, deadline: Deadline): RefreshResult {
+  const disk = readPulseSnapshot(store);
+  const now = options.now();
+  if (disk !== null && unchanged(store, disk, now)) {
+    checkQueue(store, options, true, deadline);
+    return { snapshot: disk, rebuilt: false, changes: NO_CHANGES, incomplete: [] };
+  }
+  const source = shardStamps(store, now);
+  const read = readPulseRecords(store);
+  const fold = foldPulse(read.records, { now });
+  if (read.unreadable.length > 0) {
+    return {
+      snapshot: inMemory(store, fold, now, disk),
+      rebuilt: false,
+      changes: NO_CHANGES,
+      incomplete: read.unreadable,
+      fold,
+    };
+  }
+  const settings = readSettings(store, options);
+  // The index of spellings and its stamp, the digest of its content: the
+  // snapshot carries the same stamp, so a reader pairs the two only when
+  // one rebuild wrote both.
+  const spellings = buildSpellingIndex(fold);
+  const generation = sha256Hex(JSON.stringify(spellings));
+  // Settings that cannot be read whole keep the language of the snapshot
+  // on disk, and their shards are stamped as not settled, so the next
+  // entry point reads them again instead of trusting this build.
+  const built = buildSnapshot(fold, {
+    storeId: store.storeId,
+    device: store.device,
+    generation,
+    now,
+    language: settings.whole
+      ? (settings.language ?? PULSE_DEFAULT_LANGUAGE)
+      : (disk?.language ?? PULSE_DEFAULT_LANGUAGE),
+    languageSeeded: settings.whole ? settings.seeded : (disk?.language_seeded ?? false),
+    lastChangeAt: disk === null ? newestAt(fold) : disk.last_change_at,
+    source: settings.whole ? source : unsettledSettings(source),
+    order: settings.whole ? settings.order : (disk?.project_order ?? null),
+    names: settings.whole ? settings.names : namesOnDisk(disk),
+    // A build that cannot read the settings whole applied only what the
+    // snapshot on disk did; its settings shards are not settled anyway.
+    settingsApplied: settings.whole ? PULSE_SETTINGS_APPLIED : (disk?.settings_applied ?? []),
+  });
+  const changes =
+    disk === null
+      ? NO_CHANGES
+      : diffPulse(disk, built, fold, {
+          device: store.device,
+          now,
+          names: settings.whole ? settings.names : namesOnDisk(disk),
+        });
+  const snapshot: PulseSnapshot =
+    disk !== null && (changes.changes.length > 0 || changes.line_changes.length > 0)
+      ? { ...built, last_change_at: latestChangeAt(disk.last_change_at, changes) }
+      : built;
+  // The index first and the snapshot after it: the snapshot's stamps are
+  // what the cheap check compares, so a failure of either write leaves a
+  // snapshot the next refresh rebuilds, writing both again. A failed index
+  // write writes no snapshot, so the pair on disk keeps one generation; a
+  // failed snapshot write leaves an index whose generation the snapshot on
+  // disk does not carry, which the hook then does not read.
+  const index: PulseIndexFile = {
+    schema: PULSE_INDEX_SCHEMA,
+    store_id: store.storeId,
+    generation,
+    ...spellings,
+  };
+  try {
+    atomicWriteText(pulseIndexPath(store), JSON.stringify(index));
+  } catch (err) {
+    noteWriteFailure(store, PULSE_INDEX_FILE, pulseIndexPath(store), err);
+    return { snapshot, rebuilt: true, changes: NO_CHANGES, incomplete: [], fold };
+  }
+  const path = pulseSnapshotPath(store);
+  try {
+    atomicWriteText(path, `${JSON.stringify(snapshot, null, 2)}\n`);
+  } catch (err) {
+    noteWriteFailure(store, PULSE_SNAPSHOT_FILE, path, err);
+    return { snapshot, rebuilt: true, changes: NO_CHANGES, incomplete: [], fold };
+  }
+  const changed = changes.changes.length > 0 || changes.line_changes.length > 0;
+  if (disk !== null && changed)
+    queueChanges(store, disk, changes, now, options, { index: spellings, snapshot });
+  // A change of the board, or of anything else the page shows (design
+  // D10): its language alone (a settings shard, design D9.2), the marks
+  // "was" (a renumber's mark ended, design D2), the notice of a 2.2.0
+  // writer (design D12.3), a block of work lines that ended or went silent
+  // and the count of the blocks not shown (design D11), an item moved
+  // under another heading (design D4.3). The page holds no time of the
+  // rebuild, so its text differs exactly when what it shows does.
+  if (disk !== null && (changed || renderPulsePage(disk) !== renderPulsePage(snapshot))) {
+    renderPage(store, settings.viewWriter, settings.whole, options, deadline);
+  }
+  // A baseline too: a queue an earlier version left waits for the first
+  // snapshot of this build, which is this one (design D15).
+  checkQueue(store, options, true, deadline);
+  return { snapshot, rebuilt: true, changes, incomplete: [], fold };
+}

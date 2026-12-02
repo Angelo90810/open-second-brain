@@ -48,6 +48,10 @@ the commands should exit; a Markdown viewer does not show it.
   the hooks check only what changed since and finish inside the host's
   time limit on a large store. Only the `active-inject` and `view-render`
   hooks use it: `o2b doctor` and every other command check every record.
+  It is kept across updates as long as the rules a record is checked by
+  stay the same (a new release that changes them checks every record
+  once more), and it is written as soon as a hook has read the log, so a
+  hook stopped at the host's time limit keeps what it verified.
   Deleting the file only costs the next hook one full read.
 - **The human view** is the only part meant for people. It is written by one
   machine, the view writer, and can live inside your vault or anywhere else.
@@ -67,6 +71,15 @@ closed (see [The store moves into the vault](#the-store-moves-into-the-vault)). 
 `%LOCALAPPDATA%\open-second-brain\config.yaml` on Windows; `XDG_CONFIG_HOME`
 moves it on every platform, and `OPEN_SECOND_BRAIN_CONFIG` names another file. It is a simple
 `key: value` file; edit it with any text editor.
+On Linux and macOS the machine config is private to its user: it is written
+with mode 0600, a file already narrower (0400, for one) keeps its narrower
+mode, and a config folder Open Second Brain creates gets mode 0700.
+`o2b doctor` reports a config that group or other users can access and fails
+until the mode is narrowed (`chmod 600 <path>`); `o2b update` narrows such a
+file itself and leaves a symbolic link, and the file it names, as they are.
+When the config path is a symbolic link, a setting written by `o2b` replaces
+the link with a regular file, while the Hermes plugin's setup writes the file
+the link names.
 
 ## Setup
 
@@ -400,6 +413,117 @@ batch and the note and folder lifecycle) refuse a path in it, as they refuse
 folder is the vault root, only the view's own pages, their conflict copies and
 `history/` are refused.
 
+### The vault board
+
+The task board (`o2b brain board`) keeps its records in the `board`
+stream of the `private` partition, in this device's own shards only: every
+card, move, claim, note and placement stays on the machine that created it,
+and a `board` shard another device wrote is never read. The view can show
+a board in the vault as well, but only of what the view already shows: the
+shared pledges, obligations and topic milestones, each in the column its own
+record gives. It never holds a card, a placement, a claim or a board note,
+so the vault board stays the same whatever happens on the task board.
+
+It is off by default. Turn it on once, on any machine, with
+`o2b brain settings set board.vault_board on`, and the view writer renders
+it at its next pass.
+
+The pages, in the view folder:
+
+| File | What it holds |
+| --- | --- |
+| `board.md` | The common board: every shared item of every project and of none |
+| `board-projects/<project>-<hash>.md` | One page per project with an item on the board |
+| `board-cards/o2b-<key>.md` | One note per item on the board |
+| `board.base` | An Obsidian Bases file that shows the notes as a kanban |
+
+Each page is a board of the Obsidian Kanban plugin in plain Markdown: YAML
+frontmatter first (`kanban-plugin: board`, then `o2b_about`, `o2b_view`,
+`o2b_store`, `o2b_project` on a project page, and `o2b_not_shown`), one `##`
+heading per column (Inbox, To do, Doing, Waiting, Done), and one line per
+item, `- [ ] <title> · <facts>` (ticked in Done). These pages are the one
+exception to the view's rule of pages without frontmatter: the plugin opens
+nothing else. Any Markdown viewer reads them as headings and task lists.
+The `o2b_about` line says that the page is a view, that cards are kept on
+the machine that created them and shown by `o2b brain board`. Inside a
+column the lines are ordered by project, then by topic, then in ready
+order, with the items without a project last; Done holds the items done in
+the last `board.done_window_days` days, newest first. A title is written as
+literal text: no character of it becomes a link (a web address included), a
+tag, a date, a field (a Dataview `key:: value` included), a comment or a
+heading. Its punctuation is written behind a backslash and its middle dot as
+`&#183;`, so a reader sees the title as typed while the file's source shows
+the escapes.
+
+A project page's name is the project key cut at forty characters, a dash
+and six characters of a hash of the whole key, so no two keys share a page
+and no name differs from another only by case.
+
+The board shows at most `board.vault_cap` items (300 by default, 50 to
+1000), one selection for every page: Doing, then Waiting, then To do in
+ready order, then Done and Inbox newest first. Each project (and the items
+without one) first gets up to ten places, fewer when there are many
+projects, so one busy project cannot push the others off the board. Each
+page's `o2b_not_shown` says how many of its items the cap left out.
+
+The pages are views. An edit of one, in any editor, a save by the Kanban
+plugin or a write by an agent, is never read as a change of the board:
+the next render keeps the edited bytes, which `o2b view recover <page>`
+lists, and writes the page again. Change a card by asking your agent or
+with `o2b brain board`. An edit holding a `<private>` region is kept in the
+`private` partition; on a machine without it the page is left as it is and
+the render report says why. A project page whose project left the board is
+removed by the next render, after any edit on it is kept.
+
+The names `board.md`, `board.base`, `board-cards/` and `board-projects/`
+belong to the view in the view folder, and the note tools refuse them. When
+one of them is already a file of yours on the first render (a `board.md` of
+your own at the vault root, say), your file stays as it is and the board
+uses `o2b-board.md`, `o2b-board.base`, `o2b-board-cards/` and
+`o2b-board-projects/` for good; `o2b view render --json` says so for each
+file. A name that differs from one of these only by case, by its Unicode
+form or by a trailing dot or space counts as that name on every system, so
+a `Board.md` of yours takes `board.md`. When those names are taken too,
+there is no vault board on that machine and `o2b brain doctor` reports
+`board-name-taken`. A file of yours under a name the board has not written
+yet (a `board.base` made before the notes were switched on, say) is never
+written over, even an empty one, and the render report says so.
+
+Each item on the board has a note, `board-cards/o2b-<key>.md`, named by a
+key of twelve letters and digits taken from a hash of the item's identity,
+never by its title, so a retitle renames nothing and no name holds a
+character a file system refuses. Each line of `board.md` ends with
+` · [note](board-cards/o2b-<key>.md)`, and of a project page with
+`../board-cards/o2b-<key>.md`. A note's frontmatter holds `o2b_about`,
+`o2b_view` (`board-card`), `o2b_store`, `board_id` (the item's identity),
+`title`, `status` (the column), `kind` (`pledge`, `obligation` or
+`milestone`), `project` and `topic` when the item has them, `due`,
+`waiting_for` when it waits, and `marks` (`overdue`, `looks-done`,
+`conflict`); every value is a quoted string or a bare date. Its body holds
+the title as a heading, the item's own evidence quotes and its own
+completions, as plain text. The notes hold the shared items only, never a
+card: a card's history, placement, claim and notes are private board
+records and stay on its machine.
+
+`board.base` selects the notes by their properties (`o2b_view` and
+`o2b_store`), wherever the view folder sits, and has an `All` kanban view
+grouped by `status` in column order, then one view per project on the
+board, named by its key. A Bases kanban cannot group cards inside a column,
+so `All` does not show the ordering by project and topic that `board.md`
+has; sort or filter by the `project` and `topic` properties instead. A
+drag in Bases changes a note's `status`, which the next render puts back,
+like any edit. To keep a base of your own, copy `board.base` under another
+name: the view never touches it, and its filters still select the notes.
+A note you make in `board-cards/` (with the plus button of a Bases column,
+say) is yours: it creates no card and the view leaves it in place. A note
+whose item left the board is removed by the next render, after any edit on
+it is kept. `o2b brain settings set board.vault_notes off` stops the notes
+and the base: the next render removes the notes and `board.base`, after any
+edit on them is kept, and drops the links.
+
+`o2b brain settings set board.vault_board off` stops the board: the next
+renders write nothing for it and leave its last files in place.
+
 ### The view writer
 
 Exactly one machine writes the view: the **view writer**. The machine that
@@ -568,6 +692,231 @@ doctor say its windows are unknown, and the staged flow is refused. A brain
 whose records still live in the legacy tree runs its single pass as
 before and is never shown as covered; its first live pass after the move
 to the store is the inventory that starts the replay.
+
+### The pulse board
+
+The agents of each project ask the owner for something on the pulse
+board (the tool `brain_pulse`, described in
+[mcp.md](mcp.md#the-pulse-board), and the owner's verb
+`o2b brain pulse`, in
+[cli-reference.md](cli-reference.md#the-pulse-board)). Its records go
+to the store's `pulse` stream, in the `shared` partition only: every
+group is on every machine, a server that holds only `shared` works the
+whole board, and nothing of the board is ever written to `private`. Each
+device appends to its own shards, as for every stream, and every machine
+folds the same board from them. The stream is not searched and dream does
+not read it; an older release leaves it alone.
+
+Each machine keeps the folded board as a snapshot in its device-local state
+directory, `pulse/board.json`, with its locks beside it
+(`pulse/write` for numbers and appends, `pulse/refresh` for the
+snapshot). A board call, a board write, `brain_context` and the session
+start compare the stream's shards, and the shards of the `settings` stream
+of `shared` (the board language and the view writer role), with the sizes
+and times the snapshot recorded, and fold the stream again only when a
+shard changed, appeared or went, or a retention end or a stale mark fell
+due; a shard from another device is trusted once it has not changed for
+two seconds. A change of the board language alone is such a change: the
+snapshot is rebuilt with the new language and the view writer's page is
+rewritten in it, with no board record written. The snapshot names the
+board language and whether it was seeded from an agent's `owner_language`;
+when the `settings` stream cannot be read whole, the rebuild keeps the
+language of the snapshot before it and the next board call reads the
+settings again. The snapshot also carries the owner's order of the
+projects (`project_order`), each group's display name (`display_name`,
+from the shared setting `pulse.project_names`; `null` for a project
+without one, a 2.2.0 group and "Outside projects"; kept from the snapshot
+before it when the settings cannot be read whole), and `settings_applied`,
+the shared settings the build applied (`pulse.language`,
+`pulse.project_order` and `pulse.project_names`): a snapshot whose list
+lacks one a release applies (one an older release wrote) is rebuilt once at
+the next entry point whatever its stamps, and the stamps decide again after
+that. A release before 2.3.1 reads such a snapshot as before, ignoring the
+fields it does not know. The snapshot is
+never synced and holds nothing the store does not: delete it and the next
+board call rebuilds it from the records.
+
+The board's watch service (`o2b brain pulse watch`,
+[cli-reference.md](cli-reference.md#the-watch-service-and-the-web-page),
+[pulse-web.md](pulse-web.md)) keeps its own files in the same device-local
+folder, none of them synced:
+
+1. `pulse/watch-state.json`: which service runs for the store on this
+   machine (its pid and process start identity), its interval, whether the
+   machine writes the Markdown page, the last successful check, whether
+   that check read the board whole, and the web page's state with the
+   address a browser on the machine opens (never the access token). A
+   start reads it, under the lock `pulse/watch`, and starts nothing while
+   the process it names is alive with the recorded start identity, however
+   old the file; where that identity cannot be read, only while the file is
+   also fresh (the service rewrites it at every check: written within three
+   intervals and at least five minutes). Any other file is taken over by the
+   start's claim, and no write of a service overwrites a claim not its own;
+   the service removes it when it stops.
+2. `pulse/watch.log`: the service's log, its last 200 lines: the start,
+   each machine config value it ignored, each change it wrote with the
+   record's time, the arrival time, the page rewrite time and the snapshot
+   time, a partial read, the renumbers it appended, a wake, a failed check,
+   a start by a session, the stop.
+3. `pulse/watch-run.log`: the error output of a service that `o2b brain
+   pulse open` or a session start started in the background, appended; at
+   each background start (not while the service runs) a log past 256 KiB
+   keeps only its last 128 KiB, from a line start.
+4. `pulse/wake`: the wake channel, a named pipe (a FIFO) of mode 0600 the
+   service makes at its start and removes when it stops. A board write on
+   this machine and the session-end hook write one byte to it and never
+   wait; with no service listening they write nothing. On Windows the
+   channel is a named pipe of the system's pipe namespace, named after this
+   folder, and leaves no file here.
+5. `pulse/web-secret`: 32 random bytes of mode 0600 (the folder is narrowed
+   to 0700), made at the first start that serves the page: the secret a
+   start uses to prove that a port's occupant is this product's service for
+   the same store and user. Delete it and the next start makes another.
+6. `pulse/web-port`: the port the page bound last, tried first at the next
+   start.
+7. `pulse/page`: the lock under which the Markdown page is written.
+
+The records of the board are the kinds of `src/core/store/FORMAT.md`
+("Pulse board"): the ten kinds this release writes (`pulse-project`,
+`pulse-adopt`, `pulse-rename`, `pulse-raise`, `pulse-transition`,
+`pulse-renumber`, `pulse-checkpoint-declared`, `pulse-archive-2`,
+`pulse-lines-session`, `pulse-session-end`), which release 2.2.0 skips
+unread, and the kinds 2.2.0 wrote, which this release still folds and
+never writes again. Each record that changes an item (`pulse-raise`,
+`pulse-transition`, `pulse-archive-2`) carries `text`, the one sentence
+the owner reads for that change: the agent's change text, written in the
+same call as the change, or the product's fixed sentence in the board
+language where no agent acts (the owner's command, an archive). Each item
+of the snapshot carries `diff`, its ten newest changes in record order,
+newest last, each `{ id, at, op, text }` with the id of the record that
+made it; a renumber, a rename of letters, an adoption of a 2.2.0 group
+and a record of 2.2.0 carry no sentence and add the fixed sentence of
+their op in the board language the snapshot is built in. The list is
+derived from the records, the same on every machine, and nothing else of
+it is kept: no feed, no cursor. No page shows it. When a shard of the stream cannot
+be read whole, no snapshot is written, a board write is refused
+`incomplete-read` with the shard named, and a read answers what could be
+read.
+
+#### The change command's payload
+
+A machine whose config names a `pulse_command` (the keys are in
+[cli-reference.md](cli-reference.md#the-change-command)) runs it after
+board changes with one JSON document on standard input:
+
+```json
+{
+  "schema": 2,
+  "event": "pulse-changed",
+  "store_id": "<store id>",
+  "device": "<this device>",
+  "language": "en",
+  "changes": [
+    {
+      "op": "raised",
+      "token": "al14",
+      "previous_token": null,
+      "item": "01JD3F5Q8Z0000000000000000",
+      "kind": "question",
+      "project": "alpha",
+      "project_name": null,
+      "summary": "Which database should the index use?",
+      "waiting": "blocked",
+      "state": "open",
+      "origin": "local",
+      "at": "2026-11-29T10:05:30.000Z",
+      "id": "01JD3F5Q8Z0000000000000001",
+      "text": "Need your choice of database before the index is built."
+    }
+  ],
+  "line_changes": [],
+  "previous_change_at": "2026-11-29T10:00:00.000Z",
+  "seconds_since_previous": 330,
+  "snapshot": "<absolute path of pulse/board.json>",
+  "counts": { "groups": 1, "open": 1, "answered": 0, "blocked": 1, "stale": 0 }
+}
+```
+
+Schema 2 replaced the fields `number` and `previous_number` of schema 1
+by `token` and `previous_token`, and added `item`, `id` and `text`: a
+command written for schema 1 needs adapting. Since 2.3.1 every change and
+every line change also carries `project_name`, the display name of
+`project` in force in the rebuild that built the document (`null` without
+one, for a 2.2.0 group and for "Outside projects"); every other field is
+as before, so a command that reads named fields needs no change. A queue
+2.3.0 left has no `project_name`: each of its changes gets it when the
+dispatcher delivers it, the display name the snapshot then shows for the
+project, `null` when it has none or is no longer on the board. A queue the previous build
+left (schema 1) waits, whole, for the first refresh of this release: a
+dispatcher that meets it before a snapshot of this release and its index
+of spellings exist leaves it and sends nothing, and that first refresh
+starts one. It is then delivered once in the shape of schema 2: `item` the
+one item its number names, `token` and `previous_token` the spellings the
+page shows today for its numbers (a displaced `1@dev-b` is delivered as
+`1`, so no device name reaches the document), `id`, `at` and `text` those
+of one entry of the item's recent changes (the n-th queued change of an
+item, op and time takes the n-th entry of that op at that time), and
+`session` `null` on its line changes; a `stale` change and an archive,
+which a 2.2.0 record never made, keep `id` `null` and the fixed sentence.
+A change whose fields do not allow that (its number names no single item,
+its former number names another item, no entry is left for it, a field is
+missing) is dropped, with one line in `pulse/trigger.log` that says how
+many.
+
+One rebuild of the snapshot gives one change per item, two for an item
+both renumbered and renamed, and one line change per session block; a
+batch holds the changes of every rebuild since its first change. An item
+the previous snapshot did not hold (new to this machine, or back on the
+board after its retention ended) is one change: its newest entry among
+the item's recent changes, with that entry's `op`, so it is `raised` only
+when its newest entry is the raise. For an item the previous snapshot
+held, `op` is the first of these that holds: `archived` (it left the
+board), `reopened` (a new round), `closed` or `withdrawn`, `answered` (an
+owner answer of the current round the previous snapshot did not show),
+`renumbered` (its number changed, `previous_token` holding the old token),
+`renamed` (the letters of its token changed, `previous_token` holding the
+old token), `adopted` (an item of a 2.2.0 group moved to its project; its
+2.2.0 number stays), `edited` (its kind, summary, details, waiting,
+meanwhile or deadline) and `stale`. An item renumbered and renamed between
+two rebuilds is two changes, `renumbered` then `renamed`, each with its
+own record and its own pair of tokens (`al1` to `al2`, then `al2` to
+`ax2`). An item that stops being stale, an older round's answer and a
+newer update time alone are no change. `token` is the item's token as the
+page shows it (`al14`, `q3`, or the number an item raised by 2.2.0 keeps)
+and `item` its immutable id. A line change carries the block's `project`
+and `session` (the session stamp, `null` for the lines 2.2.0 wrote),
+`now`, `recent` and `next`, with `origin` and `at`.
+
+`id`, `at` and `text` are those of one entry among the item's recent
+changes in the snapshot (for an item the previous snapshot held, the
+newest entry of the change's `op`; when that entry is no longer among the
+ten, the newest entry, whose `op` the change then takes): `id` is the
+identifier of the record that made the change, the same on every machine,
+and `text` the sentence that record carries for the owner (the agent's
+change text, or the product's fixed sentence). A handler that keeps no
+state of its own can show the owner `text` with its `at` from the
+document alone, and tells two changes apart by `id`; the product keeps no
+record of what a handler has seen. A change queued before the board
+language changed keeps the sentence of the language it was built in,
+whatever `language` the document names. A `stale` change has no record:
+its `id` is `null` and its `text` the fixed sentence of the stale mark.
+An archive that retention or a checkpoint made with no archive record yet
+has `id` `null` and the fixed sentence of an archive; once an archive
+record took the item off, the change carries that record's `id`, time
+and device.
+
+`at` is the clock of the record that made the change, or, for a change no
+record made, the instant it took effect: a retention end for an archive,
+the author's last board record in the project plus three days for a stale
+mark. `origin` is `local` when that record is this device's, `sync` when
+it is another device's and `time` for a change no record made.
+`previous_change_at` is the time of the latest change the machine had
+sent or seen before the batch, `null` when there is none, and
+`seconds_since_previous` counts whole
+seconds from it to the batch's earliest `at`, never below 0 (a record from
+a device whose clock runs behind), `null` with no previous change.
+`o2b brain pulse trigger test` sends the same document with `event`
+`pulse-test` and one sample change.
 
 ### Editing pages on a phone
 

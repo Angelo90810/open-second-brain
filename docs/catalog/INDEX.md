@@ -54,8 +54,11 @@ The area file named in each heading holds a feature's capabilities, limits, surf
 - `memory-analytics` — Event timelines, how a belief evolved, attention recipes over open loops, and concept clusters. | kw: memory analytics, timeline view, belief revision history, concept clustering, attention management
 - `proactive-triggers` — A deduplicated queue of grounded prompts to act, snooze or dismiss, and a projection of what comes due. | kw: proactive suggestions, nudges, notification queue, snooze, reminders
 - `commitments` — Recurring obligations with next-due dates, quoted pledges with due dates, agendas from events, counterparty briefs. | kw: recurring tasks, commitment tracking, promise tracking, calendar agenda, meeting prep
+- `task-board` — A private board of this machine's cards, with pledges, obligation occurrences and topic milestones beside them. | kw: task board, kanban, todo list, task tracking, agent tasks
 - `current-intentions` — Per-workstream current-intention documents with history, and an overwrite-only lane for the exact current state. | kw: working memory, current focus, goal tracking, state tracking, scratchpad
 - `knowledge-gaps` [optional] — Ranks recurring queries the vault answers poorly and can surface them as an agenda at session start. | kw: knowledge gaps, unanswered queries, content gap analysis, search analytics, query logs
+- `pulse-board` — A shared board where each project's agents ask the owner for something and the owner answers by token. | kw: human in the loop, approval queue, agent questions, owner inbox, action items
+- `pulse-web-page` — A background service that keeps the pulse board current with no session and serves it as a live web page. | kw: live dashboard, status page, background service, browser notifications, systemd unit
 
 ## search - Search and recall (search.json)
 

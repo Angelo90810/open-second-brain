@@ -172,6 +172,26 @@ if (process.env["OPEN_SECOND_BRAIN_DREAM_AUTO"] === undefined) {
   process.env["OPEN_SECOND_BRAIN_DREAM_AUTO"] = "false";
 }
 
+// The pulse board's watch service (change pulse-repair, design D10.2)
+// starts by itself at a session start on a machine on the brain store,
+// and the installer sets up an operating-system unit for it. A test suite
+// must never leave a background service behind or reach the real service
+// manager, so the machine switch is off here; the tests of the feature
+// turn it on while they run. The name is spelled out for the reason given
+// above (`PULSE_WATCH_AUTO_ENV` in `src/core/pulse/watch-unit.ts`).
+if (process.env["OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO"] === undefined) {
+  process.env["OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO"] = "false";
+}
+
+// "Show the board" (change task-board, WP18) starts the platform's opener
+// (a browser, Obsidian) or the configured `board_open_command` on a
+// desktop session. A test suite must never start one, whatever a developer
+// exports, so opening is off here for every test; the tests of the feature
+// set the variable to a fake launcher while they run. The name is spelled
+// out for the reason given above (`board_open_command`'s twin in
+// `src/core/board/machine-settings.ts`).
+process.env["OPEN_SECOND_BRAIN_BOARD_OPEN_COMMAND"] = "none";
+
 {
   const root = mkdtempSync(join(tmpdir(), "osb-test-default-"));
   realHomeGuard.attributeTo([root]);
@@ -190,6 +210,16 @@ if (process.env["OPEN_SECOND_BRAIN_DREAM_AUTO"] === undefined) {
   delete process.env["VAULT_DIR"];
   delete process.env["OPEN_SECOND_BRAIN_VAULT"];
 }
+
+// Claude Code's profile root and the operator's extra session roots
+// (`src/core/runtime/host-facts.ts` `claudeCodeRoots`) decide which real
+// transcript folders a session sweep walks. A developer shell that exports
+// either (`CLAUDE_CONFIG_DIR`, `OPEN_SECOND_BRAIN_CLAUDE_SESSION_ROOTS`)
+// would hand every test - and every child it spawns (a CLI run, a hook, the
+// MCP server, a live dream pass) - the operator's real session logs to
+// scan. A test that needs a root points the variable at its own directory.
+delete process.env["CLAUDE_CONFIG_DIR"];
+delete process.env["OPEN_SECOND_BRAIN_CLAUDE_SESSION_ROOTS"];
 
 // The brain store root defaults to a per-user data directory, and a store
 // found there moves the search index into the store's device-local state

@@ -1,0 +1,1212 @@
+/**
+ * The shared handler of the pulse board (design D8, D9, D12 server
+ * half, D15): `pulseRead` and `pulseWrite`, behind the tool
+ * `brain_pulse` and the verb `o2b brain pulse`, `pulseSessionEnd`,
+ * behind the session-end hook (design D11.2), and
+ * `pulseRenumberDisplaced`, the renumbers the watch service appends
+ * (design D2, D10.4).
+ *
+ * A write, in this order:
+ *
+ *  1. whole-call refusals: `child-session` (the process runs as a child
+ *     session), `not-on-store`, `no-group` (an agent with no group);
+ *  2. the board lock (`busy` past the store lock wait); inside it, read
+ *     `shared/pulse` whole (`incomplete-read` otherwise), raise the
+ *     device clock to the newest record read, and fold;
+ *  3. the adoption of the 2.2.0 group of the caller's folder when one is
+ *     due (design D4.3), then the session's work lines (design D11), then
+ *     every change in index order, each against the working copy that
+ *     holds the effects of the earlier accepted ones (`outcomes.ts`; a
+ *     rename by `rename.ts`); any refusal refuses the whole call;
+ *  4. one append of every record, to the store the board was read from
+ *     (never to one the configuration names by then; the seed and the
+ *     name of step 5 too): the adoption, the lines, each change's
+ *     records (a raise as `pulse-raise` with its token; a project's record
+ *     before the first record that names its id), then what the fold shows
+ *     as due: a `pulse-renumber` for each displaced item of the write's
+ *     projects (design D2), then the `pulse-archive-2` records. Every
+ *     record is of a kind beside 2.2.0, also on a 2.2.0 item (design
+ *     D12.1); every reference names a `ref` or an id minted here or a
+ *     record already in the store;
+ *  5. after them, still under the lock, the seed of the board language
+ *     (design D9) when the write names the owner's language and nothing
+ *     holds `pulse.language`: a settings record of its own, appended
+ *     apart, so the board records are the write and a seed that cannot be
+ *     appended is a warning of the answer (`seed_warning`), never a
+ *     refusal and never a write half done;
+ *  6. the lock is released, the snapshot refreshed, the watch service's
+ *     wake channel given one byte (design D13; nothing waits for it, and
+ *     with no service it writes nothing), and the answer built from it.
+ *
+ * Every answer, a refusal too, names the board language and carries the
+ * instruction to write owner-facing text in it (design D9.3).
+ *
+ * Nothing else of the store is read, and no record is ever written to
+ * `private`: a text that holds a private region is refused before any
+ * record is built.
+ */
+
+import { join } from "node:path";
+
+import { resolveAgentName, readDeviceId } from "../config.ts";
+import { buildRecord, type StoreRecord } from "../store/envelope.ts";
+import { observeClock } from "../store/clock-store.ts";
+import type { DualWriteRecord } from "../store/dual-write.ts";
+import { prepareRecords } from "../store/fold.ts";
+import { parseHlc } from "../store/hlc.ts";
+import { LockBusyError, withLocalLock, withLockWaitCap } from "../store/local-lock.ts";
+import { inspectStore, openStore, type StoreHandle } from "../store/store-open.ts";
+import { resolveConfiguredStoreRoot } from "../store/store-paths.ts";
+import { storeWrite } from "../store/store-write.ts";
+import { newUlid } from "../store/ulid.ts";
+import { SETTING_PULSE_LANGUAGE, SETTING_SET_KIND } from "../store/constants.ts";
+import { foldSettings, settingValue } from "../store/fold-settings.ts";
+import {
+  PULSE_ADOPT_KIND,
+  PULSE_ARCHIVE_2_KIND,
+  PULSE_CHILD_ROLE,
+  PULSE_HOOK_LOCK_BUDGET_MS,
+  PULSE_OUTSIDE_ID,
+  PULSE_PROJECT_KIND,
+  PULSE_RAISE_KIND,
+  PULSE_RENUMBER_KIND,
+  PULSE_SESSION_END_KIND,
+  PULSE_STATE_DIR,
+  PULSE_STREAM,
+  PULSE_WRITE_LOCK,
+  SESSION_ROLE_ENV,
+  type PulseAction,
+  type PulseAuthority,
+  type PulseOutcome,
+  type PulseRefusalReason,
+} from "./constants.ts";
+import { PulseFolder, foldPulse, readPulseRecords, type PulseFold } from "./fold.ts";
+import { pulseGroupKey, type PulseProject } from "./identity.ts";
+import {
+  planChange,
+  planLines,
+  type PulseChangeInput,
+  type ChangeRefusal,
+  type PlannedRecord,
+} from "./outcomes.ts";
+import {
+  compactBoard,
+  itemsBySpellings,
+  repliesOf,
+  type PulseReply,
+  type CompactBoard,
+  type CompactItem,
+  type FullItem,
+  type ItemsBySpellings,
+} from "./read.ts";
+import { planRename, type SessionTurnsRead } from "./rename.ts";
+import { planName } from "./name-change.ts";
+import { pulseNamesWriteLocked, type PulseNameContext } from "./project-names.ts";
+import { pulseProjectNamesOf } from "./project-name-read.ts";
+import { parseSpelling } from "./resolver.ts";
+import {
+  pulseBoardLanguage,
+  readPulseSnapshot,
+  readSettingsRecords,
+  refreshPulse,
+} from "./snapshot.ts";
+import { nextToken, projectIdOf, type ProjectTake } from "./tokens.ts";
+import { isLanguageTag } from "./text-shape.ts";
+import type { LinesInput } from "./text-shape.ts";
+import type { PulseSnapshot } from "./types.ts";
+import { pokePulseWake } from "./web-wake.ts";
+import {
+  childSessionMessage,
+  PULSE_DEFAULT_LANGUAGE,
+  pulseLanguageNote,
+  pulseLanguage,
+} from "./i18n.ts";
+
+/** Who calls, as the tool or the verb resolved it; never named by the caller. */
+export interface PulseCaller {
+  /**
+   * The caller's project, resolved from its working directory (design
+   * D4): a project, `outside` for outside projects, `null` when it knows
+   * no working directory.
+   */
+  readonly project: PulseProject | null;
+  /**
+   * The group key 2.2.0 gave the caller's working folder (design D4.3,
+   * `pulseFolderKeyOf`): an agent's first write after the update adopts
+   * the 2.2.0 group of that key into the caller's project. Absent: the
+   * project's key, and none for outside projects.
+   */
+  readonly folderKey?: string | null;
+  /** The agent its records carry; absent: the configured agent name. */
+  readonly agent?: string;
+  /** The session stamp its records carry, `null` for none. */
+  readonly session: string | null;
+  /** `agent` from the tool, `human` from the verb. */
+  readonly authority: PulseAuthority;
+  /**
+   * The calling session's log as the tool read it before the call
+   * (`readCallerTranscript`), where a relayed rename's quote is looked for
+   * (design D3); `null` when the host's log cannot be read, absent when it
+   * was not read. A relayed rename without it is refused.
+   */
+  readonly transcript?: SessionTurnsRead | null;
+}
+
+export interface PulseCall {
+  readonly caller: PulseCaller;
+  /** The machine config the store root, the device and the agent name are read from. */
+  readonly configPath?: string;
+  /**
+   * The vault of the caller (`null`: none), against which a relayed
+   * display name's privacy verdict is judged (change pulse-project-names,
+   * design D4.4); absent: none.
+   */
+  readonly vault?: string | null;
+}
+
+export interface PulseWriteInput {
+  readonly lines?: LinesInput;
+  readonly changes?: ReadonlyArray<PulseChangeInput>;
+  /**
+   * The language the owner writes to the agent in (design D9), to be
+   * left out when no owner is in the conversation. On a store with no
+   * `pulse.language`, the first write of an agent that carries it seeds
+   * the setting, marked seeded; the command line never seeds.
+   */
+  readonly owner_language?: string;
+}
+
+export interface PulseReadInput {
+  readonly scope?: "project" | "all";
+  /** Spellings of items: tokens, 2.2.0 numbers and every former spelling (design D5.3). */
+  readonly tokens?: ReadonlyArray<string>;
+}
+
+/** A refused call (design D8). */
+export interface PulseRefusal {
+  readonly status: "refused";
+  readonly reason: PulseRefusalReason;
+  readonly message: string;
+  readonly refusals: ReadonlyArray<ChangeRefusal>;
+  /** The board language: every answer names it, a refusal too (design D9.3). */
+  readonly language: string;
+  /** The instruction to write owner-facing text in the board language (design D9.3). */
+  readonly language_note: string;
+}
+
+/** A refusal before the board language is named: {@link inLanguage} names it. */
+type Refused = Omit<PulseRefusal, "language" | "language_note">;
+
+export interface PulseResult {
+  readonly index: number;
+  readonly action: string;
+  /** The item's token as the board shows it; `null` for a checkpoint and a rename. */
+  readonly token: string | null;
+  readonly outcome: PulseOutcome;
+  /** A rename's new letters (design D3); absent for every other change. */
+  readonly letters?: string;
+}
+
+/** A rename of the caller's project the fold did not apply: another rename held first (design D3). */
+export interface PulseRenameNotApplied {
+  readonly letters: string;
+  readonly was: string;
+}
+
+export type PulseWriteAnswer =
+  | PulseRefusal
+  | {
+      readonly status: "ok";
+      readonly language: string;
+      /** The instruction to write owner-facing text in the board language (design D9.3). */
+      readonly language_note: string;
+      readonly group: string | null;
+      /**
+       * The display name of `group` (change pulse-project-names, design
+       * D6); `null` when none is set, for outside projects and no group.
+       */
+      readonly project_name: string | null;
+      readonly lines: PulseOutcome | null;
+      readonly results: ReadonlyArray<PulseResult>;
+      readonly board: CompactBoard;
+      readonly replies: ReadonlyArray<PulseReply>;
+      readonly open_by_agent: Readonly<Record<string, number>>;
+      /**
+       * The renames of the caller's project the fold did not apply, so the
+       * owner learns that another rename held first (design D3); absent
+       * when there are none.
+       */
+      readonly renames_not_applied?: ReadonlyArray<PulseRenameNotApplied>;
+      /**
+       * Present when the write named the owner's language to seed an
+       * unset board language (design D9) and the seed could not be
+       * appended: the board records stand, the board language stays as it
+       * was, and a later write that names the language seeds it.
+       */
+      readonly seed_warning?: string;
+      /**
+       * Present when the records were appended but the board could not be
+       * folded again after them: the write stands (a retry writes nothing
+       * twice), the board, replies and counts are then empty.
+       */
+      readonly board_error?: string;
+      /**
+       * Present when a relayed `name` change passed but its settings record
+       * could not be appended after the board records (change
+       * pulse-project-names, design D8): the board records stand, the name
+       * is not set, and the next `name` change sets it.
+       */
+      readonly name_warning?: string;
+    };
+
+export interface PulseReadGroup extends CompactBoard {
+  readonly project: string;
+  /** The project's display name; `null` without one, for a 2.2.0 group and outside projects. */
+  readonly project_name: string | null;
+  readonly open_by_agent: Readonly<Record<string, number>>;
+}
+
+export type PulseReadAnswer =
+  | PulseRefusal
+  | {
+      readonly status: "ok";
+      readonly language: string;
+      readonly language_note: string;
+      readonly group: string | null;
+      readonly scope: "project" | "all";
+      readonly groups: ReadonlyArray<PulseReadGroup>;
+      readonly replies: ReadonlyArray<
+        PulseReply & { readonly project: string; readonly project_name: string | null }
+      >;
+      readonly incomplete?: ReadonlyArray<string>;
+    }
+  | {
+      readonly status: "ok";
+      readonly language: string;
+      readonly language_note: string;
+      readonly items: ReadonlyArray<FullItem>;
+      readonly unknown: ReadonlyArray<string>;
+      readonly several: ItemsBySpellings["several"];
+      readonly incomplete?: ReadonlyArray<string>;
+    };
+
+export type { CompactItem };
+
+const refused = (
+  reason: PulseRefusalReason,
+  message: string,
+  refusals: ReadonlyArray<ChangeRefusal> = [],
+): Refused => ({ status: "refused", reason, message, refusals });
+
+/** `refusal` naming the board language `language` and the instruction to write in it. */
+const inLanguage = (refusal: Refused, language: string): PulseRefusal => ({
+  ...refusal,
+  language,
+  language_note: pulseLanguageNote(language),
+});
+
+/** The board language of `store` now, the default off the store. */
+const languageOf = (store: StoreHandle | null): string =>
+  store === null ? PULSE_DEFAULT_LANGUAGE : pulseBoardLanguage(store);
+
+/** The store of this machine, or why the board is not here (design D15). */
+export function openPulseStore(
+  configPath?: string,
+): { readonly store: StoreHandle } | { readonly store: null; readonly cause: string } {
+  try {
+    const { root } = resolveConfiguredStoreRoot(configPath);
+    if (inspectStore(root) === null) {
+      return {
+        store: null,
+        cause: `there is no brain store at ${root}; run \`o2b store init\` on one machine`,
+      };
+    }
+    const device = readDeviceId(configPath ?? null);
+    if (device === null) {
+      return {
+        store: null,
+        cause:
+          "this machine has no device id; set device_id in the machine config or O2B_DEVICE_ID",
+      };
+    }
+    return { store: openStore({ root, device }) };
+  } catch (err) {
+    return { store: null, cause: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+const notOnStore = (cause: string): Refused =>
+  refused(
+    "not-on-store",
+    `the pulse board needs the brain store, and this machine is not on it: ${cause}`,
+  );
+
+const BUSY_MESSAGE =
+  "another process holds the pulse board's lock; retry in a moment, or allow a longer wait " +
+  "with OPEN_SECOND_BRAIN_LOCK_WAIT_MS=<milliseconds>";
+
+const NO_GROUP_MESSAGE =
+  "this session's working directory names no project, so it may read the pulse board but " +
+  "not write it";
+
+function incompleteMessage(shards: ReadonlyArray<string>): string {
+  return (
+    `the pulse board's stream cannot be read whole (${shards.join(", ")}); run ` +
+    "`o2b brain doctor` and retry once sync has delivered it"
+  );
+}
+
+/** Whether this process runs as a child session (design D12). */
+export function isChildSession(): boolean {
+  return process.env[SESSION_ROLE_ENV] === PULSE_CHILD_ROLE;
+}
+
+interface WriteDone {
+  readonly lines: PulseOutcome | null;
+  readonly results: ReadonlyArray<PulseResult>;
+  readonly notApplied: ReadonlyArray<PulseRenameNotApplied>;
+  /** Why the seed of the board language could not be appended; `null` when it was, or none was due. */
+  readonly seedWarning: string | null;
+  /** Why a relayed display name could not be set after the board records; `null` when it was, or none was due. */
+  readonly nameWarning: string | null;
+}
+
+/** Write to the board (design D8). Every answer names the board language, a refusal too. */
+export function pulseWrite(call: PulseCall, input: PulseWriteInput): PulseWriteAnswer {
+  const opened = openPulseStore(call.configPath);
+  const store = opened.store;
+  if (isChildSession()) {
+    const language = languageOf(store);
+    return inLanguage(refused("child-session", childSessionMessage(language)), language);
+  }
+  if (store === null) return inLanguage(notOnStore(opened.cause), PULSE_DEFAULT_LANGUAGE);
+  const answer = writeBoard(call, input, store);
+  return answer.status === "refused" ? inLanguage(answer, languageOf(store)) : answer;
+}
+
+type PulseWriteDone = Extract<PulseWriteAnswer, { readonly status: "ok" }>;
+
+/** A write on the store `store`, its refusals not yet in the board language. */
+function writeBoard(
+  call: PulseCall,
+  input: PulseWriteInput,
+  store: StoreHandle,
+): PulseWriteDone | Refused {
+  const { caller } = call;
+  const callerGroup = groupOf(caller);
+  if (caller.authority === "agent" && callerGroup === null)
+    return refused("no-group", NO_GROUP_MESSAGE);
+  if (input.owner_language !== undefined && !isLanguageTag(input.owner_language)) {
+    const message = `owner_language must be a language tag such as en or pt-BR, not ${JSON.stringify(input.owner_language)}`;
+    return refused("invalid", message, [
+      {
+        index: null,
+        action: null,
+        number: null,
+        reason: "invalid",
+        field: "owner_language",
+        message,
+      },
+    ]);
+  }
+  const agent = caller.agent ?? resolveAgentName(call.configPath);
+  let done: WriteDone | Refused;
+  try {
+    done = withLocalLock(join(store.deviceStateDir, PULSE_STATE_DIR, PULSE_WRITE_LOCK), () =>
+      writeLocked(store, call, agent, input),
+    );
+  } catch (err) {
+    if (err instanceof LockBusyError) return refused("busy", BUSY_MESSAGE);
+    throw err;
+  }
+  if ("status" in done) return done;
+  // The records are committed: whatever the refresh meets, the write
+  // answers `ok` with what it recorded, or an agent would retry it.
+  let snapshot: PulseSnapshot | null = null;
+  let boardError: string | null = null;
+  try {
+    snapshot = refreshPulse(store, {
+      now: Date.now,
+      ...(call.configPath !== undefined ? { configPath: call.configPath } : {}),
+    }).snapshot;
+  } catch (err) {
+    boardError =
+      "the write is recorded, but the board could not be rebuilt after it " +
+      `(${err instanceof Error ? err.message : String(err)}); run \`o2b brain doctor\``;
+  }
+  // The watch service, when one listens, checks at once (design D13).
+  pokePulseWake(store.deviceStateDir);
+  const group =
+    snapshot === null || callerGroup === null
+      ? undefined
+      : snapshot.groups.find((g) => g.project === callerGroup);
+  const language =
+    snapshot?.language ?? readPulseSnapshot(store)?.language ?? PULSE_DEFAULT_LANGUAGE;
+  return {
+    status: "ok",
+    language,
+    language_note: pulseLanguageNote(language),
+    group: callerGroup,
+    project_name:
+      caller.project === null || caller.project === "outside"
+        ? null
+        : (group?.display_name ?? namesInForce(store, snapshot).get(callerGroup!) ?? null),
+    lines: done.lines,
+    results: done.results,
+    board: compactBoard(group, caller.session),
+    replies: repliesOf(group),
+    open_by_agent: group?.open_by_agent ?? {},
+    ...(done.notApplied.length > 0 ? { renames_not_applied: done.notApplied } : {}),
+    ...(done.seedWarning !== null ? { seed_warning: done.seedWarning } : {}),
+    ...(boardError !== null ? { board_error: boardError } : {}),
+    ...(done.nameWarning !== null ? { name_warning: done.nameWarning } : {}),
+  };
+}
+
+/** Steps 2 to 5 of a write, under the board lock. */
+function writeLocked(
+  store: StoreHandle,
+  call: PulseCall,
+  agent: string,
+  input: PulseWriteInput,
+): WriteDone | Refused {
+  const read = readPulseRecords(store);
+  if (read.unreadable.length > 0)
+    return refused("incomplete-read", incompleteMessage(read.unreadable));
+  const prepared = prepareRecords(read.records);
+  const folder = new PulseFolder();
+  for (const record of prepared.records) folder.add(record);
+  for (const record of prepared.pending) folder.observe(record);
+  const now = Date.now();
+  let view = folder.finish(now);
+  if (view.newest !== null)
+    observeClock(store.deviceStateDir, store.device, parseHlc(view.newest.hlc)!);
+
+  // Working records order after every record read, in call order.
+  const newestHlc = view.newest === null ? null : parseHlc(view.newest.hlc)!;
+  const physical = Math.max(now, newestHlc === null ? 0 : newestHlc.physical + 1);
+  let counter = 0;
+  const authority = call.caller.authority;
+  const working = (planned: PlannedRecord): StoreRecord =>
+    buildRecord({
+      hlc: { physical, counter: counter++ },
+      device: store.device,
+      agent,
+      kind: planned.kind,
+      body: { ...planned.body, authority },
+    });
+  const mint = (): string => newUlid(now);
+  const apply = (records: ReadonlyArray<PlannedRecord>): void => {
+    for (const r of records) folder.add(working(r));
+    if (records.length > 0) view = folder.finish(now);
+  };
+
+  // What the caller's folder owes before any change is planned (design
+  // D4.3): the adoption of the 2.2.0 group of its folder's key, after its
+  // project's record when the project has none yet. Applied to the working
+  // copy first, so the changes of this call find the adopted items in the
+  // caller's group.
+  const owed = adoptionDue(view, call.caller, mint, pulseBoardLanguage(store));
+  if ("refusal" in owed) return owed.refusal;
+  const adoption = owed.records;
+  apply(adoption);
+
+  const refusals: ChangeRefusal[] = [];
+  const project = call.caller.project;
+  // The board language (design D9): the row of phrases a change text is
+  // checked against, and its fixed sentences (design D15).
+  const language = pulseBoardLanguage(store);
+  const ctx = () => ({
+    view,
+    group: groupOf(call.caller),
+    authority,
+    session: call.caller.session,
+    mint,
+    language,
+  });
+  // The session's block names its project by id: the project's record
+  // first when it has none yet (design D11.1).
+  const linesProject =
+    input.lines !== undefined && project !== null ? projectIdOf(view, project, mint) : null;
+  const linesRecords: PlannedRecord[] = linesProject === null ? [] : projectRecordOf(linesProject);
+  apply(linesRecords);
+  const lines = planLines(ctx(), input.lines, linesProject?.projectId ?? null);
+  if (lines.refusal !== null) refusals.push(lines.refusal);
+  else {
+    linesRecords.push(...lines.records);
+    apply(lines.records);
+  }
+  const results: PulseResult[] = [];
+  const changeRecords: PlannedRecord[] = [];
+  // The items and projects the changes name: their projects are the write's, with the caller's.
+  const touched = new Set<string>();
+  const renamed = new Set<string>();
+  // The display names the relayed `name` changes set after the board
+  // records (design D8 of change pulse-project-names): each planned against
+  // the name the earlier ones staged, all written in call order, so the
+  // last one holds.
+  const names = {
+    vault: call.vault ?? null,
+    ...(call.configPath !== undefined ? { configPath: call.configPath } : {}),
+    agent,
+  };
+  let nameKey: string | null = null;
+  // The names to write after the board records, each with its change's index.
+  const nameWrites: Array<{ readonly index: number; readonly name: string }> = [];
+  for (const [index, change] of (input.changes ?? []).entries()) {
+    if (change.action === "name") {
+      const staged = nameWrites.at(-1)?.name;
+      const plan = planName(
+        {
+          group: groupOf(call.caller),
+          authority,
+          transcript: call.caller.transcript ?? null,
+          store,
+          names,
+          ...(staged !== undefined ? { staged } : {}),
+        },
+        change,
+        index,
+      );
+      if (plan.refusal !== null) {
+        if (plan.incomplete !== undefined) {
+          return refused("incomplete-read", incompleteMessage(plan.incomplete));
+        }
+        refusals.push(plan.refusal);
+        continue;
+      }
+      if (plan.write !== null) {
+        nameKey = plan.write.key;
+        nameWrites.push({ index, name: plan.write.name });
+      }
+      results.push({ index, action: "name", token: null, outcome: plan.outcome });
+      continue;
+    }
+    if (change.action === "rename") {
+      // The owner's word only (design D3): the command's, or an agent's relay with its quote.
+      const rename = planRename(
+        { ...ctx(), transcript: call.caller.transcript ?? null },
+        change,
+        index,
+      );
+      if (rename.refusal !== null) {
+        refusals.push(rename.refusal);
+        continue;
+      }
+      renamed.add(rename.project);
+      changeRecords.push(...rename.records);
+      apply(rename.records);
+      results.push({
+        index,
+        action: "rename",
+        token: null,
+        outcome: rename.outcome,
+        letters: rename.letters,
+      });
+      continue;
+    }
+    const plan = planChange(ctx(), change, index);
+    if (plan.refusal !== null) {
+      refusals.push(plan.refusal);
+      continue;
+    }
+    if (plan.item !== undefined) touched.add(plan.item);
+    let records = plan.records;
+    let number = plan.number;
+    if (plan.raises === true && project !== null) {
+      // The token, decided from the working copy under the board lock: a
+      // second raise of the call sees the first, and the project's record.
+      const next = nextToken(view, project, mint);
+      number = next.token;
+      records = [
+        ...(next.project === null
+          ? []
+          : [{ kind: PULSE_PROJECT_KIND, body: { ...next.project } } satisfies PlannedRecord]),
+        ...records.map((r) =>
+          r.kind === PULSE_RAISE_KIND
+            ? {
+                kind: r.kind,
+                body: {
+                  item: mint(),
+                  project_id: next.projectId,
+                  claim: { n: next.n },
+                  ...r.body,
+                  // The language the owner writes to the agent in, when the write named it (design D1).
+                  ...(input.owner_language === undefined
+                    ? {}
+                    : { owner_language: input.owner_language }),
+                },
+              }
+            : r,
+        ),
+      ];
+    }
+    changeRecords.push(...records);
+    apply(records);
+    results.push({
+      index,
+      action: change.action as PulseAction,
+      token: number,
+      outcome: plan.outcome,
+    });
+  }
+  if (refusals.length > 0) {
+    const first = refusals[0]!;
+    return refused(first.reason, first.message, refusals);
+  }
+
+  // What the working copy shows as due once every change applied: the
+  // renumbers of the write's projects, then the archive records, so a
+  // checkpoint declared again finds nothing left to write.
+  const sentences = pulseLanguage(language).strings.changeSentence;
+  const tail: PlannedRecord[] = renumbersDue(
+    () => view,
+    writeProjects(view, project, touched, renamed),
+    apply,
+  );
+  // An archive is the kind beside 2.2.0, also for a 2.2.0 item (design D12.1).
+  tail.push(
+    ...view.dueArchives.map((due): PlannedRecord => ({
+      kind: PULSE_ARCHIVE_2_KIND,
+      body: {
+        item: due.item,
+        round: due.round,
+        reason: due.reason,
+        closes: due.closes,
+        text: sentences.archived,
+      },
+    })),
+  );
+  // The seed of the board language (design D9): an agent's write that names
+  // the owner's language, on a store where nothing holds `pulse.language`
+  // (no explicit value, no holding seed), sets it after the board records,
+  // marked seeded. A human write never seeds.
+  const seed: DualWriteRecord | null =
+    input.owner_language !== undefined && authority === "agent" && !languageIsSet(store)
+      ? {
+          stream: "settings",
+          kind: SETTING_SET_KIND,
+          agent,
+          scope: null,
+          topic: null,
+          body: {
+            authority: "agent",
+            key: SETTING_PULSE_LANGUAGE,
+            value: input.owner_language,
+            seeded: true,
+          },
+        }
+      : null;
+  const all = [...adoption, ...linesRecords, ...changeRecords, ...tail];
+  const callerGroup = groupOf(call.caller);
+  const notApplied =
+    callerGroup === null ? [] : (view.projects.get(callerGroup)?.renamesNotApplied ?? []);
+  const linesOutcome = lines.refusal === null ? lines.outcome : null;
+  if (all.length > 0) {
+    const records: DualWriteRecord[] = all.map((r) => ({
+      stream: PULSE_STREAM,
+      kind: r.kind,
+      agent,
+      scope: null,
+      topic: null,
+      body: { ...r.body, authority },
+    }));
+    // To the store the board was read from and the adoption checked
+    // against, never to one the configuration names by now.
+    storeWrite(() => records, storeOf(store, call.configPath));
+  }
+  // The board records are the write; the seed is appended after them, on
+  // its own, so it can neither fail them nor be half of them.
+  const seedWarning = seed === null ? null : appendLanguageSeed(store, seed, call.configPath);
+  // The relayed display names the same way, under the board's write lock held here.
+  const named =
+    nameKey === null
+      ? { warning: null, outcomes: [] }
+      : appendNames(
+          store,
+          nameKey,
+          nameWrites.map((w) => w.name),
+          names,
+        );
+  // A name another device set since the plan is answered as it is: already recorded.
+  const settled = results.map((result) => {
+    const at = nameWrites.findIndex((w) => w.index === result.index);
+    const outcome = at === -1 ? undefined : named.outcomes[at];
+    return outcome === undefined ? result : { ...result, outcome };
+  });
+  return {
+    lines: linesOutcome,
+    results: settled,
+    notApplied,
+    seedWarning,
+    nameWarning: named.warning,
+  };
+}
+
+/** The warning of a relayed display name that was not set after the board records. */
+const why = (cause: string): string =>
+  `the write is recorded, but the display name was not set (${cause}); a later name change sets it`;
+
+/**
+ * Append the relayed display names `written` of the project of `key`, in
+ * call order (design D8 of change pulse-project-names), after a write's
+ * board records, under the board's write lock the caller holds: the
+ * outcome of each name (`already_recorded` for one another device set
+ * since the plan), and `warning` `null` when they are set, else the
+ * warning the answer carries (no outcome then: nothing was written).
+ */
+function appendNames(
+  store: StoreHandle,
+  key: string,
+  written: ReadonlyArray<string>,
+  ctx: PulseNameContext,
+): { readonly warning: string | null; readonly outcomes: ReadonlyArray<PulseOutcome> } {
+  try {
+    const done = pulseNamesWriteLocked(store, key, written, ctx);
+    return done.kind === "saved" || done.kind === "unchanged"
+      ? { warning: null, outcomes: done.outcomes }
+      : { warning: why(done.kind), outcomes: [] };
+  } catch (err) {
+    return { warning: why(err instanceof Error ? err.message : String(err)), outcomes: [] };
+  }
+}
+
+/**
+ * The append context of a board write: the store `store` the board was
+ * read from and the write checked against, whatever the configuration
+ * names by the time of the append (change pulse-project-names, design D5).
+ */
+const storeOf = (
+  store: StoreHandle,
+  configPath: string | undefined,
+): { readonly store: StoreHandle; readonly configPath?: string } => ({
+  store,
+  ...(configPath !== undefined ? { configPath } : {}),
+});
+
+/**
+ * Append the seed of the board language (design D9) after a write's board
+ * records, to the store `store` the write read and checked: `null` when
+ * it is appended, else the warning the answer carries. The write stands
+ * either way; the board language stays unset, so a later write that names
+ * the owner's language seeds it.
+ */
+function appendLanguageSeed(
+  store: StoreHandle,
+  seed: DualWriteRecord,
+  configPath: string | undefined,
+): string | null {
+  try {
+    storeWrite(() => [seed], storeOf(store, configPath));
+    return null;
+  } catch (err) {
+    return (
+      "the write is recorded, but the board language could not be set from owner_language " +
+      `(${err instanceof Error ? err.message : String(err)}); a later write that names it sets it`
+    );
+  }
+}
+
+/**
+ * The adoption a write owes (design D4.3): an agent's write from a folder
+ * whose 2.2.0 key names a group of the board that no adoption binds yet
+ * binds it to what the folder resolves to now, a project (after the
+ * project's record when it has none) or outside projects. Nothing for the
+ * verb, which has no folder, and nothing once an adoption of the key holds.
+ *
+ * A binding into outside projects while an item raised under 2.2.0 with
+ * that key is open or answered, wherever the fold shows it now (its old
+ * group, or the project of the same key), is refused instead, the whole
+ * call before any record is planned (change pulse-project-names, design
+ * D9): the move is one-way, and the owner places the group with
+ * `o2b brain pulse adopt`.
+ */
+function adoptionDue(
+  view: PulseFold,
+  caller: PulseCaller,
+  mint: () => string,
+  language: string,
+): { readonly records: PlannedRecord[] } | { readonly refusal: Refused } {
+  const project = caller.project;
+  if (caller.authority !== "agent" || project === null) return { records: [] };
+  const key = folderKeyOf(caller);
+  if (key === null || !view.legacyKeys.has(key) || view.adoptions.has(key)) return { records: [] };
+  if (project === "outside") {
+    const live = [...view.items.values()].filter(
+      (item) =>
+        item.legacyKey === key &&
+        !item.archived &&
+        (item.state === "open" || item.state === "answered"),
+    );
+    if (live.length > 0) {
+      const answered = live.filter((item) => item.state === "answered").length;
+      const message = pulseLanguage(language).strings.adoptionRefused(
+        key,
+        live.length - answered,
+        answered,
+      );
+      return {
+        refusal: refused("invalid", message, [
+          {
+            index: null,
+            action: null,
+            number: null,
+            reason: "invalid",
+            field: "adoption",
+            message,
+          },
+        ]),
+      };
+    }
+    return { records: [{ kind: PULSE_ADOPT_KIND, body: { old_key: key, outside: true } }] };
+  }
+  const take = projectIdOf(view, project, mint);
+  return {
+    records: [
+      ...projectRecordOf(take),
+      { kind: PULSE_ADOPT_KIND, body: { old_key: key, project_id: take.projectId } },
+    ],
+  };
+}
+
+/** The project record a take mints, or none when the project has one already. */
+const projectRecordOf = (take: ProjectTake): PlannedRecord[] =>
+  take.project === null ? [] : [{ kind: PULSE_PROJECT_KIND, body: { ...take.project } }];
+
+/**
+ * The projects of a write (design D2): the caller's, the project of
+ * every item its changes name and every project it renames, by canonical
+ * id (`outside` for outside projects). A verb's write has no caller's
+ * project: its items and renames name it.
+ */
+function writeProjects(
+  view: PulseFold,
+  project: PulseProject | null,
+  touched: ReadonlySet<string>,
+  renamed: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const ids = new Set<string>(renamed);
+  if (project === "outside") ids.add(PULSE_OUTSIDE_ID);
+  else if (project !== null) {
+    const known = view.projects.get(project.key);
+    if (known !== undefined) ids.add(known.id);
+  }
+  for (const id of touched) {
+    const projectId = view.items.get(id)?.projectId ?? null;
+    if (projectId !== null) ids.add(projectId);
+  }
+  return ids;
+}
+
+/**
+ * The renumbers a write owes (design D2, the first machine that folds a
+ * collision): one `pulse-renumber` for each displaced item of `scope`
+ * (the write's projects, or `all` for the watch service), whichever
+ * machine raised it, in record order. Each claims the next number of its
+ * project from the working copy `current` gives, under the board lock
+ * like a raise, and is applied to it before the next is decided, so a
+ * second takes the number after the first. An item 2.2.0 numbered that
+ * lost its number (design D5) gets a token the same way: of its group's
+ * project when the group is adopted into one, else of outside projects
+ * (`q`), named by the record's `project_id`; its group is in scope when
+ * it is one of the write's projects or a 2.2.0 group no write adopted,
+ * which no project's write would ever settle; an archived one waits until
+ * it comes back. Never a 2.2.0 record kind:
+ * a 2.2.0 number is issued only under a slot claim. A renumber carries no
+ * sentence: its fixed one is rendered in the board language wherever it
+ * is shown (design D15).
+ */
+function renumbersDue(
+  current: () => PulseFold,
+  scope: ReadonlySet<string> | "all",
+  apply: (records: ReadonlyArray<PlannedRecord>) => void,
+): PlannedRecord[] {
+  const out: PlannedRecord[] = [];
+  // The items of the copy read once: each renumber applied below makes a new copy.
+  for (const item of current().items.values()) {
+    const legacy = item.form !== "token";
+    // An archived item of 2.2.0 is on no page: it gets a token if it comes back.
+    if (!item.displaced || (legacy && item.archived)) continue;
+    const group = item.projectId;
+    const inScope = scope === "all" || (group === null ? legacy : scope.has(group));
+    if (!inScope) continue;
+    const project = group ?? PULSE_OUTSIDE_ID;
+    const n = (current().tokenMax.get(project) ?? 0) + 1;
+    const record: PlannedRecord = {
+      kind: PULSE_RENUMBER_KIND,
+      body: { item: item.id, claim: { n }, ...(legacy ? { project_id: project } : {}) },
+    };
+    apply([record]);
+    out.push(record);
+  }
+  return out;
+}
+
+/**
+ * The watch service's renumbers (design D2, D10.4): under the board lock,
+ * read `shared/pulse` whole, fold, and append one `pulse-renumber` for
+ * each displaced item of the board, whichever machine raised it, by the
+ * counter rule of a raise. It appends no other kind. Returns how many it
+ * appended: none when nothing is displaced or a shard cannot be read
+ * whole (the next check tries again).
+ * Throws {@link LockBusyError} when the board lock stays busy past the
+ * store lock wait, and what a failed append throws.
+ */
+export function pulseRenumberDisplaced(store: StoreHandle, configPath?: string): number {
+  const agent = resolveAgentName(configPath);
+  return withLocalLock(join(store.deviceStateDir, PULSE_STATE_DIR, PULSE_WRITE_LOCK), () => {
+    const read = readPulseRecords(store);
+    if (read.unreadable.length > 0) return 0;
+    const prepared = prepareRecords(read.records);
+    const folder = new PulseFolder();
+    for (const record of prepared.records) folder.add(record);
+    for (const record of prepared.pending) folder.observe(record);
+    const now = Date.now();
+    let view = folder.finish(now);
+    // Every displaced item of the board, of a token or of a 2.2.0 number.
+    const displaced = [...view.items.values()].some((item) => item.displaced);
+    if (!displaced || view.newest === null) return 0;
+    const newest = parseHlc(view.newest.hlc)!;
+    observeClock(store.deviceStateDir, store.device, newest);
+    // Working records order after every record read, as a write's do.
+    const physical = Math.max(now, newest.physical + 1);
+    let counter = 0;
+    const apply = (records: ReadonlyArray<PlannedRecord>): void => {
+      for (const r of records) {
+        folder.add(
+          buildRecord({
+            hlc: { physical, counter: counter++ },
+            device: store.device,
+            agent,
+            kind: r.kind,
+            body: { ...r.body, authority: "agent" },
+          }),
+        );
+      }
+      if (records.length > 0) view = folder.finish(now);
+    };
+    const tail = renumbersDue(() => view, "all", apply);
+    if (tail.length === 0) return 0;
+    storeWrite(
+      () =>
+        tail.map((r) => ({
+          stream: PULSE_STREAM,
+          kind: r.kind,
+          agent,
+          scope: null,
+          topic: null,
+          body: { ...r.body, authority: "agent" },
+        })),
+      configPath !== undefined ? { configPath } : {},
+    );
+    return tail.length;
+  });
+}
+
+/** The caller's group on the folded board, or `null` for none. */
+function groupOf(caller: PulseCaller): string | null {
+  return caller.project === null ? null : pulseGroupKey(caller.project);
+}
+
+/**
+ * The key 2.2.0 gave the caller's folder (design D4.3): the one the tool
+ * resolved, else the project's key; none for outside projects or no folder.
+ */
+function folderKeyOf(caller: PulseCaller): string | null {
+  if (caller.folderKey !== undefined) return caller.folderKey;
+  return caller.project === null || caller.project === "outside" ? null : caller.project.key;
+}
+
+/**
+ * Whether `pulse.language` holds a value (design D9): an explicit value or
+ * a holding seed, as the settings fold resolves seeds. Then no write seeds
+ * it. A settings stream that cannot be read whole counts as set.
+ */
+function languageIsSet(store: StoreHandle): boolean {
+  const records = readSettingsRecords(store);
+  if (records === null) return true;
+  return typeof settingValue(foldSettings(records), SETTING_PULSE_LANGUAGE) === "string";
+}
+
+/** What the end of a session did (design D11.2): one end record appended, or nothing. */
+export type PulseSessionEndOutcome = "recorded" | "nothing";
+
+/**
+ * The end of a main session (design D11.2; the session-end hook): one
+ * `pulse-session-end` naming the session's project and session stamp, so
+ * its block of work lines leaves the board at the next fold. Nothing in a
+ * child session, for a caller with no session identity or no working
+ * directory, off the store, and for a session with no block of work lines
+ * on the board (it holds no block to end). The project's id is read from the snapshot,
+ * refreshed within the hooks' lock budget; outside projects has its fixed
+ * id. The record claims no number, so it is appended without the board's
+ * write lock, to the store the block was read from, after the device
+ * clock has seen the newest record the refresh read; a second end record
+ * of one session changes nothing. It is
+ * the one record a hook writes, and the only kind it writes. After it the
+ * watch service's wake channel gets one byte, as after a board write. A
+ * store that cannot be read or written throws, for the hook to note in its
+ * audit.
+ *
+ * Every store lock it takes waits at most the hooks' lock budget
+ * ({@link PULSE_HOOK_LOCK_BUDGET_MS}): a lock held longer makes it throw,
+ * so the end of a session is never delayed, and the block then leaves by
+ * the four-hour rule (design D11.2).
+ */
+export function pulseSessionEnd(call: PulseCall): PulseSessionEndOutcome {
+  return withLockWaitCap(() => sessionEnd(call), PULSE_HOOK_LOCK_BUDGET_MS);
+}
+
+/** {@link pulseSessionEnd} within its lock budget. */
+function sessionEnd(call: PulseCall): PulseSessionEndOutcome {
+  const { caller } = call;
+  if (isChildSession() || caller.session === null || caller.project === null) return "nothing";
+  const opened = openPulseStore(call.configPath);
+  if (opened.store === null) return "nothing";
+  const store = opened.store;
+  const options = {
+    now: Date.now,
+    budgetMs: PULSE_HOOK_LOCK_BUDGET_MS,
+    ...(call.configPath !== undefined ? { configPath: call.configPath } : {}),
+  };
+  const refreshed = refreshPulse(store, options);
+  const snapshot = refreshed.incomplete.length > 0 ? readPulseSnapshot(store) : refreshed.snapshot;
+  const group = pulseGroupKey(caller.project);
+  const shown = snapshot?.groups.find((g) => g.project === group);
+  const projectId = caller.project === "outside" ? PULSE_OUTSIDE_ID : (shown?.id ?? null);
+  if (projectId === null || shown === undefined) return "nothing";
+  // Only a session with a block of work lines on the board has one to end
+  // (design D11.2): one among the blocks the snapshot shows, else, when it
+  // counts more, among every live block of the fold.
+  const session = caller.session;
+  let block = shown.sessions.some((b) => b.session === session);
+  if (!block && shown.more_sessions > 0) {
+    const fold = refreshed.fold ?? foldPulse(readPulseRecords(store).records, { now: Date.now() });
+    block = (fold.groups.get(group)?.sessions ?? []).some((b) => b.session === session);
+  }
+  if (!block) return "nothing";
+  const newest = refreshed.fold?.newest ?? null;
+  if (newest !== null) observeClock(store.deviceStateDir, store.device, parseHlc(newest.hlc)!);
+  const agent = caller.agent ?? resolveAgentName(call.configPath);
+  storeWrite(
+    () => [
+      {
+        stream: PULSE_STREAM,
+        kind: PULSE_SESSION_END_KIND,
+        agent,
+        scope: null,
+        topic: null,
+        body: { project_id: projectId, session: caller.session, agent, authority: "agent" },
+      },
+    ],
+    // To the store the block was read from, never to one the configuration names by now.
+    storeOf(store, call.configPath),
+  );
+  try {
+    // The snapshot and the page follow the end at once; the next entry point would too.
+    refreshPulse(store, options);
+  } catch {
+    // the end record stands; the next refresh folds it
+  }
+  // The watch service, when one listens, checks at once (design D13).
+  pokePulseWake(store.deviceStateDir);
+  return "recorded";
+}
+
+/**
+ * The display names in force by project key (change pulse-project-names,
+ * design D6): from the `settings` stream read whole, else those the
+ * snapshot `shown` carries. Never throws.
+ */
+function namesInForce(
+  store: StoreHandle,
+  shown: PulseSnapshot | null,
+): ReadonlyMap<string, string> {
+  try {
+    const records = readSettingsRecords(store);
+    if (records !== null) return pulseProjectNamesOf(records);
+  } catch {
+    // a stream that cannot be listed: the snapshot names them
+  }
+  const names = new Map<string, string>();
+  for (const g of shown?.groups ?? []) {
+    if (g.kind === "project" && typeof g.display_name === "string")
+      names.set(g.project, g.display_name);
+  }
+  return names;
+}
+
+/** Read the board (design D8). Every answer names the board language, a refusal too. */
+export function pulseRead(call: PulseCall, input: PulseReadInput): PulseReadAnswer {
+  const opened = openPulseStore(call.configPath);
+  if (opened.store === null) return inLanguage(notOnStore(opened.cause), PULSE_DEFAULT_LANGUAGE);
+  const store = opened.store;
+  if (input.tokens !== undefined) {
+    const bad = input.tokens.findIndex((text) => parseSpelling(text) === null);
+    if (bad >= 0) {
+      const number = input.tokens[bad]!;
+      const message = `tokens[${bad}] (${number}) is not an item token such as osb4, or a number of an earlier version such as 12 or 2.1`;
+      return inLanguage(
+        refused("invalid", message, [
+          { index: bad, action: null, number, reason: "invalid", field: "tokens", message },
+        ]),
+        languageOf(store),
+      );
+    }
+  }
+  const refreshed = refreshPulse(store, {
+    now: Date.now,
+    ...(call.configPath !== undefined ? { configPath: call.configPath } : {}),
+  });
+  const language = refreshed.snapshot.language;
+  if (input.tokens !== undefined) {
+    // The refresh's own fold when it folded; else one read, whose
+    // unreadable shards join `incomplete` too.
+    let fold = refreshed.fold;
+    let unreadable = refreshed.incomplete;
+    if (fold === undefined) {
+      const read = readPulseRecords(store);
+      fold = foldPulse(read.records, { now: Date.now() });
+      unreadable = [...new Set([...unreadable, ...read.unreadable])];
+    }
+    const incomplete = unreadable.length > 0 ? { incomplete: unreadable } : {};
+    return {
+      status: "ok",
+      language,
+      language_note: pulseLanguageNote(language),
+      ...itemsBySpellings(
+        fold,
+        input.tokens,
+        refreshed.snapshot.project_order,
+        namesInForce(store, refreshed.snapshot),
+      ),
+      ...incomplete,
+    };
+  }
+  const incomplete = refreshed.incomplete.length > 0 ? { incomplete: refreshed.incomplete } : {};
+  const group = groupOf(call.caller);
+  const scope = input.scope === "all" || group === null ? "all" : "project";
+  // The 2.2.0 group of the caller's folder that no write adopted yet is its
+  // own too (design D4.3), as the reply hook and the session block read it.
+  const folderKey = folderKeyOf(call.caller);
+  const groups = refreshed.snapshot.groups.filter(
+    (g) => scope === "all" || g.project === group || (g.kind === "old" && g.project === folderKey),
+  );
+  return {
+    status: "ok",
+    language,
+    language_note: pulseLanguageNote(language),
+    group,
+    scope,
+    groups: groups.map((g) => ({
+      project: g.project,
+      project_name: g.display_name ?? null,
+      ...compactBoard(g, call.caller.session),
+      open_by_agent: g.open_by_agent,
+    })),
+    replies: groups.flatMap((g) =>
+      repliesOf(g).map((r) => ({ ...r, project: g.project, project_name: g.display_name ?? null })),
+    ),
+    ...incomplete,
+  };
+}

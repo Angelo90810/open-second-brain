@@ -16,6 +16,7 @@
  * `parse` / `resolveBrainVault`.
  */
 
+import { PULSE_TEXT_FILE_MAX_BYTES } from "../../core/pulse/constants.ts";
 import { BRAIN_MANIFEST_SIDECAR_SINCE_VERSION } from "../../core/brain/manifest.ts";
 import { HYGIENE_DETECTOR_IDS } from "../../core/brain/hygiene/types.ts";
 import {
@@ -153,7 +154,9 @@ Brain verbs (observing memory):
   procedural-memory   Reconcile/list procedural memory index and usage
   procedural-graph    Rebuild/show procedural graph and hint projections
   recurrence          Inspect and update recurrence/support diagnostics
-  attention-flows     Declarative attention recipes for open loops and learnings
+  attention-flows     Declarative attention recipes for open loops and learnings (not the pulse board: see pulse)
+  board               This machine's private task board: show, why, export, and manage its cards
+  pulse           The pulse board: what the agents need from the owner (not attention-flows)
   obligation          Recurring obligations with cadence-driven next-due dates
   agenda              Synthesize agenda conflicts/focus blocks from provided events
   today               Today dashboard: due obligations, open loops, recent activity, totals
@@ -1275,9 +1278,108 @@ export const VERB_HELP: Record<string, string> = {
   "attention-flows":
     "usage: o2b brain attention-flows <list|evaluate|render> [args]\n" +
     "Declarative attention-flow recipes and evaluation surfaces.\n" +
+    "Not the pulse board, where agents ask the owner: that is o2b brain pulse.\n" +
     "  list [--vault <path>] [--json]\n" +
     "  evaluate <flow-id> [--vault <path>] [--json]\n" +
     "  render <flow-id> [--vault <path>] [--json]\n",
+  board:
+    "usage: o2b brain board [<action>] [<id>] [flags]\n" +
+    "This machine's private task board, the CLI twin of the MCP tool brain_board (human authority).\n" +
+    "The current project comes from the working directory, resolved on every run.\n" +
+    "  show [--board common|project:<name>|no-project|topic:<id>] [--slice <slice>]\n" +
+    "       [--view board|project|portfolio] [--layout lists|table] [--json]   (the default)\n" +
+    "  open [--surface auto|vault|html|text] [--new] [--layout lists|table] [--json]\n" +
+    "  why <id> [--json]\n" +
+    "  export [--board ...] [--slice <slice>] --format text|json|csv [--out <path> [--force]] [--json]\n" +
+    "         (to stdout or to <path>; secret-shaped text is redacted, as in every export)\n" +
+    "  check --session <id> [--json]\n" +
+    "  capture --kind next-step|request|promise|waiting|discovered|finding --title <t> --quote <words>\n" +
+    "          [--due YYYY-MM-DD] [--waiting-for <t>] [--waiting-on user|agent|other] [--discovered-from <id>]\n" +
+    "          [--ref <identity>] [--project <name>] [--session <id>] [--json]   (one item: To do, Waiting or Inbox)\n" +
+    "  add <title> [--quote <words>] [--due YYYY-MM-DD] [--project <name>] [--session <id>] [--json]\n" +
+    "          (one To do card of your own)\n" +
+    "  accept|dismiss|reopen|claim|release|ack|undo <id> [--relay <words>] [--json]\n" +
+    "  move <id> --column todo|doing|waiting [--waiting-for <t>] [--waiting-on user|agent|other]\n" +
+    "  close <id> [--reason done|cancelled|dismissed|superseded|merged] [--into <id>] [--evidence <t>]\n" +
+    "  defer <id> [--until YYYY-MM-DD] [--condition <t>]\n" +
+    "  edit <id> [--title <t>] [--due YYYY-MM-DD] [--topic <id>] [--parent <id>] [--project <name>]\n" +
+    "  merge <id> --into <id>\n" +
+    "  note <id> [--progress <t>] [--remainder <t>]\n" +
+    "A refusal prints its line and exits 1.\n",
+  pulse:
+    "usage: o2b brain pulse [list|show|answer|done|withdraw|reopen|checkpoint|rename|name|order|adopt|trigger|watch|open] [args]\n" +
+    "The pulse board: what the agents of every project need from the owner. Every write\n" +
+    "here is the owner's (human authority); an agent writes the board with brain_pulse.\n" +
+    "Not the attention-flow recipes over open loops: that is o2b brain attention-flows.\n" +
+    "A token is a project's letters and a number (osb4; q3 outside projects), a number of an\n" +
+    "earlier version (12, 2.1), or a spelling the item had before a rename or a renumber.\n" +
+    "In an agent's session a prompt line =<token> <text> replies to the item, =<token> ? shows\n" +
+    "it, and =<token> ! <text> answers an item of another project from there.\n" +
+    "  [list] [--json]                        every project's work lines and items, in the page's order\n" +
+    "  show <token> [--json]                  one item in full, archived or displaced included\n" +
+    "  answer [--item <item>] <token> <text> | --text-file <path> [--json]\n" +
+    "                                         answer an open or answered item; --item names\n" +
+    "                                         the one meant when the token names several\n" +
+    "  done <token> [--note <text>] [--keep-until <YYYY-MM-DD>] [--checkpoint <label>] [--json]\n" +
+    "  withdraw <token> [--note <text>] [--keep-until <YYYY-MM-DD>] [--checkpoint <label>] [--json]\n" +
+    "                                         close it; kept seven days unless --keep-until or\n" +
+    "                                         --checkpoint says otherwise\n" +
+    "  reopen <token> --reason <text> [--json]\n" +
+    "  checkpoint <label> --project <letters|key> [--json]\n" +
+    "                                         declare a label reached for a project\n" +
+    "  rename <old> <new> [--json]            give the project of the letters or the key <old>\n" +
+    "                                         the letters <new>; the old ones stay reserved to it\n" +
+    "  name <project> <name> | <project> --clear [--json]\n" +
+    "                                         the name a project is shown by on every page, in\n" +
+    "                                         the listing and in the agents' lines; the project\n" +
+    "                                         by its letters, folder name or id, never by a name\n" +
+    "  order <project>... | --clear [--json]  the order of the projects on every page: each by\n" +
+    "                                         its letters, folder name or id, q for outside\n" +
+    "                                         projects; the projects not named follow; --clear\n" +
+    "                                         removes it\n" +
+    "  adopt <key> <project|q> [--json]       place the group an earlier version wrote under\n" +
+    "                                         <key> in a project (by letters, folder name or id),\n" +
+    "                                         or allow its move into outside projects with q;\n" +
+    "                                         an agent's first write from its folder is refused\n" +
+    "                                         while it holds open or answered items\n" +
+    "  trigger test [--json]                  run this machine's change command once with a\n" +
+    "                                         sample change; print its exit status and output\n" +
+    "  trigger run                            the change command's dispatcher (a board change\n" +
+    "                                         starts it in the background)\n" +
+    "  watch                                  the watch service in the foreground until stopped:\n" +
+    "                                         keeps the board current, rewrites the Markdown page\n" +
+    "                                         where this machine writes it, and serves the live\n" +
+    "                                         web page; a second watch reports the first\n" +
+    "  watch status [--json]                  whether it runs, whether the installer's unit is\n" +
+    "                                         on this machine, its interval, the writer role, the\n" +
+    "                                         last check, the web page's state and address\n" +
+    "  open                                   open the web page in the browser, starting the\n" +
+    "                                         service in the background when none runs\n" +
+    "The watch service checks every pulse_watch_interval_s seconds (5 to 3600, default 60),\n" +
+    "and at once after a board write on this machine. The web page is on unless pulse_web is\n" +
+    "off, on pulse_web_bind (default 127.0.0.1; any other address needs pulse_web_token),\n" +
+    "port 7857 or the next free one; pulse_web_hosts lists host names it also answers to.\n" +
+    "With pulse_web_token set, open adds the token; everything else prints the address without it.\n" +
+    "open uses board_open_command, else the platform's opener.\n" +
+    "o2b install --apply and o2b update keep a systemd user unit (Linux) or a launchd agent\n" +
+    "(macOS) that starts the service at login while this machine writes the Markdown page or\n" +
+    "serves the web page; elsewhere a session start starts it in the background, opening no\n" +
+    "tab. OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO=false keeps it from starting by itself.\n" +
+    "The change command is the machine config key pulse_command, with\n" +
+    "pulse_command_timeout_ms (100 to 600000, default 30000) and\n" +
+    "pulse_command_window_ms (0 to 60000, default 2000); none has an environment twin.\n" +
+    "Everything printed is in the board language (pulse.language, else en); the verb never\n" +
+    "sets it: an agent's write naming the owner's language seeds it.\n" +
+    "Each subcommand takes only the flags shown with it; any other is a usage error.\n" +
+    `--text-file holds at most ${PULSE_TEXT_FILE_MAX_BYTES} bytes; a file that cannot be read is a usage error.\n` +
+    "Exit 0 on success, 1 on a refusal (child-session, not-on-store, invalid, unknown-number,\n" +
+    "closed, not-closed, unknown-project; with --json printed as the refusal, show of an\n" +
+    "unknown number too)\n" +
+    "or a failed trigger test (its failure line on stderr), 2 on a usage error. watch,\n" +
+    "watch status and open exit 0 when they ran, also when the service already runs, its\n" +
+    "listener failed or the page is off; watch exits 78 when it cannot start on its\n" +
+    "configuration (off the store, a state file it cannot write), which its unit does not\n" +
+    "restart; watch status and open exit 1 off the store, open also when the service cannot start.\n",
   obligation:
     "usage: o2b brain obligation <add|done|list|show|remove> [args]\n" +
     "Recurring obligations as Brain pages with a deterministic cadence-driven next-due date.\n" +

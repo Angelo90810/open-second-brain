@@ -1,0 +1,1629 @@
+/**
+ * The change command's configuration, queue and payload (design D7; spec
+ * `pulse-trigger` "The change command is set only by the operator of
+ * the machine", "The operator sets the time limit and the batching
+ * window", "The command receives one JSON document per batch", "Change
+ * times are the times the changes took effect", "The first snapshot on a
+ * machine is a baseline", "Synced changes fire on every machine that has
+ * a command").
+ *
+ * No dispatcher process starts here: a test that queues writes the
+ * liveness file naming this process with a fresh beat first, which counts
+ * as a running dispatcher, and runs the dispatcher loop in this process
+ * when it needs a call. The detached starts are in
+ * `trigger-dispatch.test.ts`.
+ */
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+
+import { PULSE_STREAM } from "../../../src/core/pulse/constants.ts";
+import { adoptPulseGroup } from "../../../src/core/pulse/adopt.ts";
+import { recordMs } from "../../../src/core/pulse/fold.ts";
+import {
+  pulseWrite,
+  type PulseCaller,
+  type PulseWriteInput,
+} from "../../../src/core/pulse/handler.ts";
+import { pulseSnapshotPath, refreshPulse } from "../../../src/core/pulse/snapshot.ts";
+import { appendPulseTriggerLog, pulseTriggerFiles } from "../../../src/core/pulse/trigger.ts";
+import {
+  pulseCommandFailure,
+  runPulseDispatcher,
+  testPulseCommand,
+} from "../../../src/core/pulse/trigger-run.ts";
+import type { PulseItemChange, PulseSnapshot } from "../../../src/core/pulse/types.ts";
+import {
+  resolvePulseCommand,
+  resolvePulseCommandTimeoutMs,
+  resolvePulseCommandWindowMs,
+} from "../../../src/core/config.ts";
+import { appendRecord } from "../../../src/core/store/appender.ts";
+import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
+import { listShards } from "../../../src/core/store/shard-list.ts";
+import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
+import { readStreamRecords } from "../../../src/core/store/read/stream-read.ts";
+import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { processAlive } from "../../../src/core/store-migration/holder-liveness.ts";
+import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
+import { withDeviceId } from "../../helpers/device-id.ts";
+import { CHMOD_CANNOT_DENY } from "../../helpers/platform.ts";
+import { runCli } from "../../helpers/run-cli.ts";
+import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
+import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import { CHANGE_TEXT, withChangeText } from "./fixtures/change-text.ts";
+import {
+  claimAndItem,
+  closeRec,
+  editRec,
+  itemRec,
+  numberRec,
+  ref,
+  slotRec,
+} from "./fixtures/records.ts";
+import { putRecords } from "./fixtures/machines.ts";
+import { commandCalls, commandLine, writeMachineConfig } from "./fixtures/trigger.ts";
+import { repoProject } from "./fixtures/project.ts";
+
+setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
+
+const DEVICE = "dev-a";
+const stores: TestStore[] = [];
+let store: TestStore;
+let handle: StoreHandle;
+let parent: string;
+let config: string;
+let out: string;
+
+beforeEach(() => {
+  store = makeTestStore("osb-pulse-trigger-");
+  stores.push(store);
+  handle = openStore({ root: store.root, device: DEVICE });
+  parent = dirname(store.root);
+  config = join(parent, "config.yaml");
+  out = join(parent, "calls.jsonl");
+  writeMachineConfig(config, {});
+});
+afterEach(() => {
+  for (const s of stores.splice(0).toReversed()) s.cleanup();
+});
+
+const caller = {
+  project: repoProject("alpha"),
+  agent: "agent-1",
+  // A session of its own: its work lines are kept per session (design D11).
+  session: "trigger-session",
+  authority: "agent",
+} as const;
+
+function write(input: PulseWriteInput, by: PulseCaller = caller): void {
+  const answer = withDeviceId(DEVICE, () =>
+    pulseWrite({ caller: by, configPath: config }, withChangeText(input)),
+  );
+  if (answer.status !== "ok") throw new Error(`refused: ${JSON.stringify(answer)}`);
+}
+
+const raise = (summary: string): void =>
+  write({ changes: [{ action: "raise", kind: "question", summary, waiting: "blocked" }] });
+
+const files = () => pulseTriggerFiles(handle);
+
+/** The liveness file naming this process with a fresh beat: a dispatcher runs, none starts. */
+function holdDispatcher(): void {
+  mkdirSync(dirname(files().state), { recursive: true });
+  writeFileSync(
+    files().state,
+    JSON.stringify({ pid: process.pid, started: null, beat_at: new Date().toISOString() }),
+  );
+}
+
+interface Queue {
+  readonly schema: number;
+  readonly previous_change_at: string | null;
+  readonly first_queued_at: string;
+  readonly changes: ReadonlyArray<PulseItemChange>;
+  readonly line_changes: ReadonlyArray<Record<string, unknown>>;
+}
+
+const queue = (): Queue => JSON.parse(readFileSync(files().pending, "utf8")) as Queue;
+
+const onDisk = (): PulseSnapshot =>
+  JSON.parse(readFileSync(pulseSnapshotPath(handle), "utf8")) as PulseSnapshot;
+
+const log = (): string => (existsSync(files().log) ? readFileSync(files().log, "utf8") : "");
+
+const refresh = (now: number = Date.now()) =>
+  refreshPulse(handle, { now: () => now, configPath: config });
+
+const streamDir = (root: string): string => join(partitionDir(root, "shared"), PULSE_STREAM);
+
+/** Every record of the board this machine holds, in fold order. */
+const boardRecords = () =>
+  [...readStreamRecords(store.root, "shared", { stream: PULSE_STREAM }).records].sort((a, b) =>
+    a.hlc < b.hlc ? -1 : a.hlc > b.hlc ? 1 : 0,
+  );
+
+const dispatch = (): Promise<number> =>
+  runPulseDispatcher(handle, { configPath: config, now: Date.now });
+
+/** With a command that records to `out`, after one seeding write: the baseline. */
+function withCommand(extra: Readonly<Record<string, string>> = {}): void {
+  writeMachineConfig(config, {
+    pulse_command: commandLine(out),
+    pulse_command_window_ms: "0",
+    ...extra,
+  });
+  raise("seed");
+}
+
+describe("the machine config keys", () => {
+  const ENV_NAMES = [
+    "OPEN_SECOND_BRAIN_PULSE_COMMAND",
+    "OPEN_SECOND_BRAIN_PULSE_COMMAND_TIMEOUT_MS",
+    "OPEN_SECOND_BRAIN_PULSE_COMMAND_WINDOW_MS",
+  ];
+
+  test("are read from the config file and nothing from the environment", () => {
+    const saved = ENV_NAMES.map((name) => [name, process.env[name]] as const);
+    for (const name of ENV_NAMES) process.env[name] = "1000";
+    try {
+      expect(resolvePulseCommand(config)).toBeUndefined();
+      expect(resolvePulseCommandTimeoutMs(config)).toBe(30000);
+      expect(resolvePulseCommandWindowMs(config)).toBe(2000);
+      writeMachineConfig(config, {
+        pulse_command: "render-board --now",
+        pulse_command_timeout_ms: "100",
+        pulse_command_window_ms: "0",
+      });
+      expect(resolvePulseCommand(config)).toBe("render-board --now");
+      expect(resolvePulseCommandTimeoutMs(config)).toBe(100);
+      expect(resolvePulseCommandWindowMs(config)).toBe(0);
+      writeMachineConfig(config, { pulse_command: "  " });
+      expect(resolvePulseCommand(config)).toBeUndefined();
+    } finally {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
+  test.each([
+    ["pulse_command_timeout_ms", resolvePulseCommandTimeoutMs, 100, 600000, 30000],
+    ["pulse_command_window_ms", resolvePulseCommandWindowMs, 0, 60000, 2000],
+  ] as const)(
+    "%s takes its range edges and replaces anything else by its default",
+    (key, resolve, min, max, fallback) => {
+      for (const edge of [min, max]) {
+        writeMachineConfig(config, { [key]: String(edge) });
+        expect(resolve(config)).toBe(edge);
+      }
+      for (const bad of ["5", "700000", "-1", "x", "1.5"]) {
+        if (bad === "5" && min === 0) continue; // 5 is inside the window's range
+        writeMachineConfig(config, { [key]: bad });
+        const ignored: string[] = [];
+        expect(resolve(config, (raw) => ignored.push(raw))).toBe(fallback);
+        expect(ignored).toEqual([bad]);
+      }
+    },
+  );
+
+  test("o2b brain settings set refuses pulse_command and writes no settings record", async () => {
+    const settingShards = () =>
+      listShards(partitionDir(store.root, "shared"), { stream: "settings" }).length;
+    const before = settingShards();
+    const result = await runCli(["brain", "settings", "set", "pulse_command", "x"], {
+      env: {
+        [STORE_ROOT_ENV]: store.root,
+        O2B_DEVICE_ID: DEVICE,
+        HOME: join(parent, "home"),
+        XDG_STATE_HOME: join(parent, "state"),
+        LOCALAPPDATA: join(parent, "local"),
+        OPEN_SECOND_BRAIN_CONFIG: config,
+      },
+    });
+    expect(result.returncode).not.toBe(0);
+    expect(result.stderr).toContain("pulse_command");
+    expect(settingShards()).toBe(before);
+  });
+});
+
+describe("no command configured", () => {
+  test("a board change queues nothing and starts nothing", () => {
+    raise("seed");
+    raise("Which database?");
+    expect(existsSync(files().pending)).toBe(false);
+    expect(existsSync(files().state)).toBe(false);
+  });
+});
+
+describe("the queue", () => {
+  test("a batch starts with the replaced snapshot's last change and now; later changes append", () => {
+    withCommand();
+    holdDispatcher();
+    const previous = onDisk().last_change_at;
+    expect(previous).not.toBeNull();
+    const before = Date.now();
+    raise("first");
+    const after = Date.now();
+    const started = queue();
+    expect(started.schema).toBe(2);
+    expect(started.previous_change_at).toBe(previous);
+    const queuedAt = Date.parse(started.first_queued_at);
+    expect(queuedAt).toBeGreaterThanOrEqual(before);
+    expect(queuedAt).toBeLessThanOrEqual(after);
+    expect(started.changes.map((c) => [c.op, c.summary])).toEqual([["raised", "first"]]);
+
+    raise("second");
+    const appended = queue();
+    expect(appended.previous_change_at).toBe(previous);
+    expect(appended.first_queued_at).toBe(started.first_queued_at);
+    expect(appended.changes.map((c) => c.summary)).toEqual(["first", "second"]);
+  });
+
+  test("a queue file that does not parse is replaced and named in the log", () => {
+    withCommand();
+    holdDispatcher();
+    raise("first");
+    writeFileSync(files().pending, "{ not json");
+    const previous = onDisk().last_change_at;
+    raise("second");
+    expect(queue().changes.map((c) => c.summary)).toEqual(["second"]);
+    expect(queue().previous_change_at).toBe(previous);
+    expect(log()).toContain("trigger-pending.json");
+  });
+
+  // A file that cannot be read is not a corrupt one: its content may be
+  // the whole batch, so it is left in place by the refresh and by the
+  // dispatcher, the failure is named in the log, and nothing runs.
+  test.skipIf(CHMOD_CANNOT_DENY)(
+    "a queue file that cannot be read is left as it is, the failure is logged, and nothing runs",
+    async () => {
+      withCommand();
+      holdDispatcher();
+      raise("first");
+      const before = readFileSync(files().pending, "utf8");
+      chmodSync(files().pending, 0o000);
+      try {
+        // The refresh: the change is not queued over a file it cannot read.
+        raise("second");
+        expect(readFailureLines()).toHaveLength(1);
+        expect(readFailureLines()[0]).toContain("left it as it is");
+        // The dispatcher: it removes only its own liveness file and ends.
+        expect(await dispatch()).toBe(0);
+        expect(readFailureLines()).toHaveLength(2);
+        expect(readFailureLines()[1]).toContain("ran nothing");
+        expect(existsSync(files().state)).toBe(false);
+        expect(commandCalls(out)).toHaveLength(0);
+      } finally {
+        chmodSync(files().pending, 0o600);
+      }
+      // The queue is the one written before the failure, whole.
+      expect(readFileSync(files().pending, "utf8")).toBe(before);
+    },
+  );
+
+  test("work lines are listed apart from the item changes", () => {
+    withCommand();
+    holdDispatcher();
+    write({ lines: { now: "migrating the index", recent: ["wrote the plan"], next: ["review"] } });
+    expect(queue().changes).toEqual([]);
+    expect(queue().line_changes).toEqual([
+      expect.objectContaining({
+        project: "alpha",
+        now: "migrating the index",
+        recent: ["wrote the plan"],
+        next: ["review"],
+        origin: "local",
+      }),
+    ]);
+  });
+
+  test("a baseline queues nothing and starts no dispatcher", () => {
+    writeMachineConfig(config, { pulse_command: commandLine(out) });
+    raise("on a fresh store");
+    expect(existsSync(pulseSnapshotPath(handle))).toBe(true);
+    expect(existsSync(files().pending)).toBe(false);
+    expect(existsSync(files().state)).toBe(false);
+    rmSync(pulseSnapshotPath(handle));
+    expect(refresh().rebuilt).toBe(true);
+    expect(existsSync(files().pending)).toBe(false);
+    expect(existsSync(files().state)).toBe(false);
+  });
+
+  test("a rebuild whose snapshot write failed queues nothing; the next written one queues once", () => {
+    withCommand();
+    holdDispatcher();
+    const path = pulseSnapshotPath(handle);
+    const old = readFileSync(path, "utf8");
+    rmSync(path);
+    mkdirSync(path);
+    raise("during the failure");
+    expect(existsSync(files().pending)).toBe(false);
+
+    rmSync(path, { recursive: true });
+    writeFileSync(path, old);
+    expect(refresh().changes.changes).toHaveLength(1);
+    expect(queue().changes.map((c) => [c.op, c.summary])).toEqual([
+      ["raised", "during the failure"],
+    ]);
+    refresh();
+    expect(queue().changes).toHaveLength(1);
+  });
+
+  test("a synced shard queues its change once, with origin sync", () => {
+    withCommand();
+    holdDispatcher();
+    const other = makeTestStore("osb-pulse-trigger-b-");
+    stores.push(other);
+    process.env[STORE_ROOT_ENV] = other.root;
+    try {
+      const answer = withDeviceId("dev-b", () =>
+        pulseWrite(
+          { caller: { ...caller, agent: "agent-b" } },
+          withChangeText({ changes: [{ action: "raise", kind: "notice", summary: "from dev-b" }] }),
+        ),
+      );
+      expect(answer.status).toBe("ok");
+    } finally {
+      process.env[STORE_ROOT_ENV] = store.root;
+    }
+    cpSync(join(streamDir(other.root), "dev-b"), join(streamDir(store.root), "dev-b"), {
+      recursive: true,
+    });
+    const shard = listShards(partitionDir(store.root, "shared"), { stream: PULSE_STREAM }).find(
+      (s) => s.device === "dev-b",
+    )!;
+    const stamp = Math.max(statSync(shard.path).mtimeMs, statSync(shard.path).ctimeMs);
+
+    expect(refresh(stamp + 3000).changes.changes).toHaveLength(1);
+    expect(queue().changes).toEqual([
+      expect.objectContaining({ op: "raised", summary: "from dev-b", origin: "sync" }),
+    ]);
+    refresh(stamp + 4000);
+    refresh(stamp + 5000);
+    expect(queue().changes).toHaveLength(1);
+  });
+});
+
+const change = (at: string): PulseItemChange => ({
+  op: "raised",
+  token: "al14",
+  previous_token: null,
+  item: "01JD0000000000000000000000",
+  kind: "question",
+  project: "alpha",
+  project_name: null,
+  summary: "Which database?",
+  waiting: "blocked",
+  state: "open",
+  origin: "local",
+  at,
+  id: "01JD0000000000000000000001",
+  text: "Need your choice between the two schemas.",
+});
+
+/** The trigger log's lines that name a queue file that could not be read. */
+function readFailureLines(): string[] {
+  return log()
+    .split("\n")
+    .filter((line) => line.includes("could not read"));
+}
+
+/** A folder at the config path: the config is present and cannot be read. */
+function makeConfigUnreadable(): void {
+  rmSync(config, { force: true });
+  mkdirSync(config);
+}
+
+/** The trigger log's lines that name a config that could not be read. */
+function failureLines(): string[] {
+  return log()
+    .split("\n")
+    .filter((line) => line.includes("could not be read"));
+}
+
+describe("a machine config that cannot be read", () => {
+  test("a queued batch survives a dispatcher run and a refresh, the failure is logged once, and the batch is delivered once the config reads again", async () => {
+    withCommand();
+    holdDispatcher();
+    writeFileSync(
+      files().pending,
+      JSON.stringify({
+        schema: 2,
+        previous_change_at: null,
+        first_queued_at: new Date(0).toISOString(),
+        changes: [change("2026-11-02T09:01:00.000Z")],
+        line_changes: [],
+      }),
+    );
+    makeConfigUnreadable();
+    // The dispatcher ends without running or removing anything.
+    expect(await dispatch()).toBe(0);
+    expect(queue().changes).toHaveLength(1);
+    expect(existsSync(files().state)).toBe(false);
+    expect(failureLines()).toHaveLength(1);
+    expect(failureLines()[0]).toContain("left the queue");
+
+    // A synced change reaches the board while the config stays unreadable:
+    // the refresh queues it, starts no dispatcher and removes nothing.
+    const other = makeTestStore("osb-pulse-trigger-c-");
+    stores.push(other);
+    process.env[STORE_ROOT_ENV] = other.root;
+    try {
+      const answer = withDeviceId("dev-b", () =>
+        pulseWrite(
+          { caller: { ...caller, agent: "agent-b" } },
+          withChangeText({ changes: [{ action: "raise", kind: "notice", summary: "from dev-b" }] }),
+        ),
+      );
+      expect(answer.status).toBe("ok");
+    } finally {
+      process.env[STORE_ROOT_ENV] = store.root;
+    }
+    cpSync(join(streamDir(other.root), "dev-b"), join(streamDir(store.root), "dev-b"), {
+      recursive: true,
+    });
+    const shard = listShards(partitionDir(store.root, "shared"), { stream: PULSE_STREAM }).find(
+      (s) => s.device === "dev-b",
+    )!;
+    const stamp = Math.max(statSync(shard.path).mtimeMs, statSync(shard.path).ctimeMs);
+    expect(refresh(stamp + 3000).changes.changes).toHaveLength(1);
+    refresh(stamp + 4000);
+    expect(queue().changes.map((c) => c.summary)).toEqual(["Which database?", "from dev-b"]);
+    expect(existsSync(files().state)).toBe(false);
+    expect(commandCalls(out)).toHaveLength(0);
+    expect(failureLines()).toHaveLength(1);
+
+    // The config reads again: the next dispatcher serves the whole queue once.
+    rmSync(config, { recursive: true });
+    writeMachineConfig(config, {
+      pulse_command: commandLine(out),
+      pulse_command_window_ms: "0",
+    });
+    expect(await dispatch()).toBe(0);
+    expect(commandCalls(out)).toHaveLength(1);
+    expect(commandCalls(out)[0]!.changes.map((c) => c["summary"])).toEqual([
+      "Which database?",
+      "from dev-b",
+    ]);
+    expect(existsSync(files().pending)).toBe(false);
+    expect(failureLines()).toHaveLength(1);
+  });
+});
+
+/**
+ * The document the command receives for a queued batch with `previous` as
+ * its previous change and one change at each of `ats`: the queue file is
+ * written as a refresh writes it and drained by the dispatcher (after
+ * {@link withCommand}, so no board write starts a dispatcher of its own).
+ */
+async function payloadOf(previous: string | null, ats: ReadonlyArray<string>) {
+  holdDispatcher();
+  writeFileSync(
+    files().pending,
+    JSON.stringify({
+      schema: 2,
+      previous_change_at: previous,
+      first_queued_at: new Date(0).toISOString(),
+      changes: ats.map(change),
+      line_changes: [],
+    }),
+  );
+  expect(await dispatch()).toBe(0);
+  const calls = commandCalls(out);
+  rmSync(out, { force: true });
+  expect(calls).toHaveLength(1);
+  return calls[0]!;
+}
+
+describe("the payload", () => {
+  test("one raise: one document with schema 2 and one raised change of origin local, its record's id and text", async () => {
+    withCommand();
+    holdDispatcher();
+    raise("Which database?");
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    const [payload] = calls;
+    expect(payload).toMatchObject({
+      schema: 2,
+      event: "pulse-changed",
+      store_id: handle.storeId,
+      device: DEVICE,
+      language: "en",
+      line_changes: [],
+      snapshot: pulseSnapshotPath(handle),
+      counts: { groups: 1, open: 2, answered: 0, blocked: 2, stale: 0 },
+    });
+    expect(isAbsolute(payload!.snapshot!)).toBe(true);
+    const raised = boardRecords().find(
+      (r) => r.kind === "pulse-raise" && r.body["summary"] === "Which database?",
+    )!;
+    expect(payload!.changes).toEqual([
+      {
+        op: "raised",
+        token: "al2",
+        previous_token: null,
+        item: raised.body["item"],
+        kind: "question",
+        project: "alpha",
+        project_name: null,
+        summary: "Which database?",
+        waiting: "blocked",
+        state: "open",
+        origin: "local",
+        at: new Date(recordMs(raised)).toISOString(),
+        id: raised.id,
+        text: CHANGE_TEXT,
+      },
+    ]);
+    expect(payload!.previous_change_at).not.toBeNull();
+    expect(payload!.seconds_since_previous).toBeGreaterThanOrEqual(0);
+    // The dispatcher took the queue and left no state behind.
+    expect(existsSync(files().pending)).toBe(false);
+    expect(existsSync(files().state)).toBe(false);
+  });
+
+  test("a time limit out of range runs with the default limit and is named in the log", async () => {
+    withCommand({ pulse_command_timeout_ms: "5" });
+    holdDispatcher();
+    raise("with a bad limit");
+    expect(await dispatch()).toBe(0);
+    // A 5 ms limit would stop the command before it records anything.
+    expect(commandCalls(out)).toHaveLength(1);
+    expect(log()).toMatch(/pulse_command_timeout_ms.*"5"/);
+  });
+
+  test("seconds since the previous change count from the batch's earliest change", async () => {
+    withCommand();
+    expect(
+      await payloadOf("2026-11-29T10:00:00.000Z", [
+        "2026-11-29T10:06:00.000Z",
+        "2026-11-29T10:05:30.000Z",
+      ]),
+    ).toMatchObject({
+      previous_change_at: "2026-11-29T10:00:00.000Z",
+      seconds_since_previous: 330,
+    });
+    // A synced change stamped before the previous change: never negative.
+    expect(
+      (await payloadOf("2026-11-29T10:05:00.000Z", ["2026-11-29T09:50:00.000Z"]))
+        .seconds_since_previous,
+    ).toBe(0);
+    expect((await payloadOf(null, ["2026-11-29T10:05:30.000Z"])).seconds_since_previous).toBeNull();
+  });
+});
+
+describe("the changes of schema 2 (design D15)", () => {
+  test("two documents of two edits of one item carry different ids, each with its edit's text", async () => {
+    withCommand();
+    holdDispatcher();
+    raise("Which database?");
+    expect(await dispatch()).toBe(0);
+    const texts = [
+      "Deadline moved to Friday so the review fits.",
+      "Deadline moved back to Thursday for the release.",
+    ];
+    for (const [i, text] of texts.entries()) {
+      holdDispatcher();
+      write({
+        changes: [
+          { action: "edit", number: "al2", deadline: `2026-12-0${i + 4}`, change_text: text },
+        ],
+      });
+      // oxlint-disable-next-line no-await-in-loop -- one document per edit, in order
+      expect(await dispatch()).toBe(0);
+    }
+    const edits = commandCalls(out)
+      .slice(1)
+      .map((p) => p.changes[0]!);
+    const records = boardRecords().filter((r) => r.kind === "pulse-transition");
+    expect(edits).toEqual([
+      expect.objectContaining({ op: "edited", token: "al2", id: records[0]!.id, text: texts[0] }),
+      expect.objectContaining({ op: "edited", token: "al2", id: records[1]!.id, text: texts[1] }),
+    ]);
+    expect(edits[0]!["id"]).not.toBe(edits[1]!["id"]);
+  });
+
+  test("a stale change carries no id, the boundary as its time and the fixed sentence", () => {
+    withCommand();
+    holdDispatcher();
+    raise("Which database?");
+    const raisedAt = Date.parse(onDisk().last_change_at!);
+    refresh(raisedAt + 4 * 24 * 60 * 60 * 1000);
+    expect(queue().changes.filter((c) => c.op === "stale")).toEqual([
+      expect.objectContaining({
+        op: "stale",
+        origin: "time",
+        id: null,
+        text: "No news from the agent for three days.",
+      }),
+      expect.objectContaining({ op: "stale", id: null }),
+    ]);
+  });
+
+  test("a rename of letters is one renamed change per item, with the new and the former token", async () => {
+    withCommand();
+    holdDispatcher();
+    raise("Which database?");
+    expect(await dispatch()).toBe(0);
+    write(
+      { changes: [{ action: "rename", from: "al", letters: "ax" }] },
+      { project: null, session: null, authority: "human" },
+    );
+    const rename = boardRecords().find((r) => r.kind === "pulse-rename")!;
+    expect(queue().changes.map((c) => [c.op, c.token, c.previous_token, c.id, c.text])).toEqual([
+      ["renamed", "ax1", "al1", rename.id, "Given new letters for its project."],
+      ["renamed", "ax2", "al2", rename.id, "Given new letters for its project."],
+    ]);
+  });
+
+  test("an adoption is one adopted change per item of the old group, which keeps its number", async () => {
+    withCommand();
+    holdDispatcher();
+    // A group 2.2.0 named after the plain folder "notes".
+    putRecords(
+      { root: store.root, device: DEVICE },
+      claimAndItem({ at: Date.now() - 60_000, project: "notes", summary: "an old question" })
+        .records,
+    );
+    refresh();
+    expect(await dispatch()).toBe(0);
+    // Its item is open, so the owner allows its move into outside projects
+    // (change pulse-project-names, D9, D10), then the folder writes.
+    withDeviceId(DEVICE, () =>
+      adoptPulseGroup(openStore({ root: store.root, device: DEVICE }), "notes", "outside", {
+        agent: "owner",
+      }),
+    );
+    write(
+      { changes: [{ action: "raise", kind: "notice", summary: "from the folder" }] },
+      { ...caller, project: "outside", folderKey: "notes" },
+    );
+    const adopt = boardRecords().find((r) => r.kind === "pulse-adopt")!;
+    expect(queue().changes.map((c) => [c.op, c.token, c.previous_token, c.project])).toEqual([
+      ["adopted", "1", null, "outside projects"],
+      ["raised", "q1", null, "outside projects"],
+    ]);
+    expect(queue().changes[0]).toMatchObject({ id: adopt.id, text: "Moved to its project." });
+  });
+
+  // An adoption that is still automatic: the first write of an agent adopts
+  // with its own authority, and the adopted change names its record.
+  test("the first write from a repository adopts its 2.2.0 group, one adopted change with the adoption's record", async () => {
+    withCommand();
+    holdDispatcher();
+    // A group 2.2.0 named after the repository "my-app", with one open item.
+    putRecords(
+      { root: store.root, device: DEVICE },
+      claimAndItem({ at: Date.now() - 60_000, project: "my-app", summary: "an old question" })
+        .records,
+    );
+    refresh();
+    expect(await dispatch()).toBe(0);
+    holdDispatcher();
+    write(
+      { changes: [{ action: "raise", kind: "notice", summary: "from the repository" }] },
+      { ...caller, project: repoProject("my-app") },
+    );
+    const adopt = boardRecords().find((r) => r.kind === "pulse-adopt")!;
+    expect(adopt.body).toMatchObject({ old_key: "my-app", authority: "agent" });
+    expect(queue().changes.map((c) => [c.op, c.summary, c.project])).toEqual([
+      ["adopted", "an old question", "my-app"],
+      ["raised", "from the repository", "my-app"],
+    ]);
+    expect(queue().changes[0]).toMatchObject({ id: adopt.id, text: "Moved to its project." });
+  });
+
+  test("the first write from a folder whose 2.2.0 group holds closed items only moves it outside, one adopted change with the adoption's record", async () => {
+    withCommand();
+    holdDispatcher();
+    const at = Date.now() - 60_000;
+    const old = claimAndItem({ at, project: "notes", summary: "a closed question" });
+    putRecords({ root: store.root, device: DEVICE }, [
+      ...old.records,
+      closeRec({ item: old.item, ref: ref(at + 1000), at: at + 1000 }),
+    ]);
+    refresh();
+    expect(await dispatch()).toBe(0);
+    holdDispatcher();
+    write(
+      { changes: [{ action: "raise", kind: "notice", summary: "from the folder" }] },
+      { ...caller, project: "outside", folderKey: "notes" },
+    );
+    const adopt = boardRecords().find((r) => r.kind === "pulse-adopt")!;
+    expect(adopt.body).toMatchObject({ old_key: "notes", outside: true, authority: "agent" });
+    // The closed item follows the open one, as the page orders them.
+    expect(queue().changes.map((c) => [c.op, c.summary, c.project])).toEqual([
+      ["raised", "from the folder", "outside projects"],
+      ["adopted", "a closed question", "outside projects"],
+    ]);
+    expect(queue().changes[1]).toMatchObject({
+      state: "done",
+      id: adopt.id,
+      text: "Moved to its project.",
+    });
+  });
+
+  test("a work line change names its session", () => {
+    withCommand();
+    holdDispatcher();
+    write({ lines: { now: "migrating the index" } });
+    expect(queue().line_changes).toEqual([
+      expect.objectContaining({ project: "alpha", session: "trigger-session" }),
+    ]);
+  });
+});
+
+/** Wait until `check` holds, polling, at most `ms` milliseconds. */
+async function waitUntil(check: () => boolean, ms: number): Promise<void> {
+  const until = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > until) throw new Error(`timed out after ${ms} ms`);
+    // oxlint-disable-next-line no-await-in-loop -- a poll waits between its checks
+    await Bun.sleep(20);
+  }
+}
+
+/** The 2.2.0 item of {@link legacyQueue}: its id and its raise time. */
+interface LegacyItem {
+  readonly item: string;
+  readonly at: number;
+}
+
+type LegacyChanges = ReadonlyArray<Record<string, unknown>>;
+
+const MINUTE = 60_000;
+const isoAt = (ms: number): string => new Date(ms).toISOString();
+
+/** A change of the previous build's queue for an item of group `notes`, with `fields` over its defaults. */
+const legacyChange = (fields: Record<string, unknown>): Record<string, unknown> => ({
+  op: "edited",
+  number: "1",
+  previous_number: null,
+  kind: "question",
+  project: "notes",
+  summary: "Old question",
+  waiting: "blocked",
+  state: "open",
+  origin: "sync",
+  ...fields,
+});
+
+/**
+ * A 2.2.0 item numbered 1 in group `notes`, raised on another machine an
+ * hour ago, the records `more` adds, and a queue of the previous build
+ * naming its raise, a line change and `extra` item changes. The queued
+ * raise carries `raiseAt` (`at`, the raise's time), as 2.2.0 wrote it.
+ */
+function legacyQueue(
+  extra: LegacyChanges | ((old: LegacyItem) => LegacyChanges) = [],
+  more: (old: LegacyItem) => ReadonlyArray<StoreRecord> = () => [],
+  raiseAt: (old: LegacyItem) => number = ({ at }) => at,
+) {
+  const at = Date.now() - 60 * 60 * 1000;
+  const old = claimAndItem({
+    at,
+    device: "dev-b",
+    project: "notes",
+    kind: "question",
+    summary: "Old question",
+  });
+  const legacy: LegacyItem = { item: old.item, at };
+  putRecords({ root: store.root, device: DEVICE }, [...old.records, ...more(legacy)]);
+  refresh();
+  const raisedAt = isoAt(raiseAt(legacy));
+  const extras = typeof extra === "function" ? extra(legacy) : extra;
+  mkdirSync(dirname(files().pending), { recursive: true });
+  writeFileSync(
+    files().pending,
+    `${JSON.stringify({
+      schema: 1,
+      previous_change_at: null,
+      first_queued_at: raisedAt,
+      changes: [
+        {
+          op: "raised",
+          number: "1",
+          previous_number: null,
+          kind: "question",
+          project: "notes",
+          summary: "Old question",
+          waiting: "blocked",
+          state: "open",
+          origin: "sync",
+          at: raisedAt,
+        },
+        ...extras,
+      ],
+      line_changes: [
+        {
+          project: "notes",
+          now: "Old work line",
+          recent: [],
+          next: [],
+          origin: "sync",
+          at: raisedAt,
+        },
+      ],
+    })}\n`,
+  );
+  return { item: old.item, raise: old.records[1]!, raisedAt };
+}
+
+/**
+ * What an update from 2.2.0 leaves on this machine before any refresh of
+ * the new build: the 2.2.0 item of {@link legacyQueue}, the snapshot of
+ * schema 1 and the queue of schema 1 naming its raise and a line change,
+ * with the command configured and no snapshot of schema 2 or index yet.
+ */
+function updateLeft() {
+  writeMachineConfig(config, { pulse_command: commandLine(out), pulse_command_window_ms: "0" });
+  const at = Date.now() - 60 * 60 * 1000;
+  const old = claimAndItem({
+    at,
+    device: "dev-b",
+    project: "notes",
+    kind: "question",
+    summary: "Old question",
+  });
+  putRecords({ root: store.root, device: DEVICE }, old.records);
+  mkdirSync(dirname(files().pending), { recursive: true });
+  writeFileSync(
+    pulseSnapshotPath(handle),
+    `${JSON.stringify({ schema: 1, store_id: handle.storeId, device: DEVICE, groups: [] })}\n`,
+  );
+  const raisedAt = isoAt(at);
+  const queued = `${JSON.stringify({
+    schema: 1,
+    previous_change_at: null,
+    first_queued_at: raisedAt,
+    changes: [legacyChange({ op: "raised", at: raisedAt })],
+    line_changes: [
+      {
+        project: "notes",
+        now: "Old work line",
+        recent: [],
+        next: [],
+        origin: "sync",
+        at: raisedAt,
+      },
+    ],
+  })}\n`;
+  writeFileSync(files().pending, queued);
+  return { item: old.item, raise: old.records[1]!, raisedAt, queued };
+}
+
+describe("a queue and a snapshot 2.2.0 left, met in either order", () => {
+  test("a dispatcher before the first refresh leaves the queue untouched and delivers nothing; the dispatcher after it delivers every change", async () => {
+    const left = updateLeft();
+    holdDispatcher();
+    expect(await dispatch()).toBe(0);
+    expect(commandCalls(out)).toEqual([]);
+    expect(readFileSync(files().pending, "utf8")).toBe(left.queued);
+    // The first refresh replaces the snapshot of schema 1 and writes the index.
+    holdDispatcher();
+    refresh();
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.changes).toEqual([
+      expect.objectContaining({
+        op: "raised",
+        token: "1",
+        item: left.item,
+        at: left.raisedAt,
+        id: left.raise.id,
+      }),
+    ]);
+    expect(calls[0]!.line_changes).toEqual([
+      expect.objectContaining({ project: "notes", now: "Old work line" }),
+    ]);
+    expect(log()).not.toContain("dropped");
+    expect(existsSync(files().pending)).toBe(false);
+  });
+});
+
+describe("a queue the previous build left (schema 1)", () => {
+  test("its changes are delivered once in the shape of schema 2", async () => {
+    withCommand();
+    holdDispatcher();
+    const { item, raise: raised, raisedAt } = legacyQueue();
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.schema).toBe(2);
+    expect(calls[0]!.changes).toEqual([
+      {
+        op: "raised",
+        token: "1",
+        previous_token: null,
+        item,
+        kind: "question",
+        project: "notes",
+        project_name: null,
+        summary: "Old question",
+        waiting: "blocked",
+        state: "open",
+        origin: "sync",
+        at: raisedAt,
+        id: raised.id,
+        text: "Raised by an earlier version.",
+      },
+    ]);
+    expect(calls[0]!.line_changes).toEqual([
+      {
+        project: "notes",
+        project_name: null,
+        session: null,
+        now: "Old work line",
+        recent: [],
+        next: [],
+        origin: "sync",
+        at: raisedAt,
+      },
+    ]);
+    expect(log()).not.toContain("did not parse");
+    // Delivered once: the queue is gone and a second dispatcher calls nothing.
+    expect(existsSync(files().pending)).toBe(false);
+    expect(await dispatch()).toBe(0);
+    expect(commandCalls(out)).toHaveLength(1);
+  });
+
+  test("a board change queued over it keeps its changes, carried over once", async () => {
+    withCommand();
+    holdDispatcher();
+    legacyQueue();
+    raise("first");
+    expect(queue().schema).toBe(2);
+    expect(queue().changes.map((c) => [c.op, c.token, c.summary])).toEqual([
+      ["raised", "1", "Old question"],
+      ["raised", "al2", "first"],
+    ]);
+    expect(log()).not.toContain("did not parse");
+    expect(await dispatch()).toBe(0);
+    expect(commandCalls(out).flatMap((p) => p.changes.map((c) => c["summary"]))).toEqual([
+      "Old question",
+      "first",
+    ]);
+  });
+
+  test("a change whose fields do not allow the new shape is dropped with one log line", async () => {
+    withCommand();
+    holdDispatcher();
+    legacyQueue([
+      // A number that names no item of the board.
+      {
+        op: "closed",
+        number: "9",
+        previous_number: null,
+        kind: "notice",
+        project: "notes",
+        summary: "Gone",
+        waiting: null,
+        state: "done",
+        origin: "sync",
+        at: new Date().toISOString(),
+      },
+      // A change without its number.
+      { op: "edited", kind: "notice", project: "notes", summary: "No number" },
+    ]);
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.changes.map((c) => c["summary"])).toEqual(["Old question"]);
+    const dropped = log()
+      .split("\n")
+      .filter((line) => line.includes("earlier version"));
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toContain("dropped 2");
+  });
+
+  test("two queued edits of one item at one time carry the two edits' ids in order; one more is dropped with its log line", async () => {
+    withCommand();
+    holdDispatcher();
+    let edits: StoreRecord[] = [];
+    legacyQueue(
+      ({ at }) => [0, 1, 2].map(() => legacyChange({ at: isoAt(at + MINUTE) })),
+      ({ item, at }) => {
+        // Two edits stamped in one millisecond: one ISO time, two records.
+        edits = [0, 1].map((counter) =>
+          editRec({
+            item,
+            at: at + MINUTE,
+            counter,
+            device: "dev-b",
+            fields: { deadline: `2026-12-0${counter + 4}` },
+          }),
+        );
+        return edits;
+      },
+    );
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    const delivered = calls[0]!.changes.filter((c) => c["op"] === "edited");
+    expect(delivered.map((c) => [c["id"], c["at"], c["text"]])).toEqual([
+      [edits[0]!.id, isoAt(recordMs(edits[0]!)), "Edited by an earlier version."],
+      [edits[1]!.id, isoAt(recordMs(edits[1]!)), "Edited by an earlier version."],
+    ]);
+    const dropped = log()
+      .split("\n")
+      .filter((line) => line.includes("earlier version"));
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toContain("dropped 1");
+  });
+
+  // 2.2.0 queued `at` as the item's `updated_at`, the time of its newest
+  // record of any kind, not of the record that made the change.
+  test("a 2.2.0 raise queued at the item's later edit time takes the raise entry's id, time and text; a renumbered with no entry is dropped with its log line", async () => {
+    withCommand();
+    holdDispatcher();
+    let edit: StoreRecord | undefined;
+    const {
+      item,
+      raise: raised,
+      raisedAt,
+    } = legacyQueue(
+      // A letters rename of 2.2.0: the item has no `renumbered` entry.
+      () => [legacyChange({ op: "renumbered", previous_number: null })],
+      ({ item: editedItem, at }) => {
+        edit = editRec({
+          item: editedItem,
+          at: at + MINUTE,
+          device: "dev-b",
+          fields: { deadline: "2026-12-04" },
+        });
+        return [edit];
+      },
+      // Raised at T.0, edited at T.1 before one rebuild: 2.2.0 queued the
+      // raise with the edit's time.
+      ({ at }) => at + MINUTE,
+    );
+    expect(raisedAt).toBe(isoAt(recordMs(edit!)));
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.changes).toEqual([
+      {
+        op: "raised",
+        token: "1",
+        previous_token: null,
+        item,
+        kind: "question",
+        project: "notes",
+        project_name: null,
+        summary: "Old question",
+        waiting: "blocked",
+        state: "open",
+        origin: "sync",
+        at: isoAt(recordMs(raised)),
+        id: raised.id,
+        text: "Raised by an earlier version.",
+      },
+    ]);
+    const dropped = log()
+      .split("\n")
+      .filter((line) => line.includes("earlier version"));
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toContain("dropped 1");
+  });
+
+  test("a carried summary and carried work lines have their line breaks collapsed as the board collapses them", async () => {
+    withCommand();
+    holdDispatcher();
+    legacyQueue(
+      [],
+      () => [],
+      ({ at }) => at,
+    );
+    const pending = JSON.parse(readFileSync(files().pending, "utf8")) as Queue;
+    writeFileSync(
+      files().pending,
+      `${JSON.stringify({
+        ...pending,
+        changes: [{ ...pending.changes[0], summary: "Old\u2028question" }],
+        line_changes: [
+          {
+            project: "notes",
+            now: "One\u2029two",
+            recent: ["Three\u0085four"],
+            next: ["Five\u2028six"],
+            origin: "sync",
+            at: pending.first_queued_at,
+          },
+        ],
+      })}\n`,
+    );
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.changes.map((c) => c["summary"])).toEqual(["Old question"]);
+    expect(calls[0]!.line_changes).toEqual([
+      {
+        project: "notes",
+        project_name: null,
+        session: null,
+        now: "One two",
+        recent: ["Three four"],
+        next: ["Five six"],
+        origin: "sync",
+        at: pending.first_queued_at,
+      },
+    ]);
+    expect(JSON.stringify(calls[0])).not.toContain("\u2028");
+    expect(log()).not.toContain("earlier version");
+  });
+
+  test("a displaced 2.2.0 spelling is delivered by the token the page shows, and the plain number by its holder", async () => {
+    withCommand();
+    holdDispatcher();
+    let displaced = "";
+    let raised: StoreRecord | undefined;
+    legacyQueue(
+      ({ at }) => [
+        legacyChange({
+          op: "raised",
+          number: "1@dev-c",
+          summary: "Displaced question",
+          at: isoAt(at + 2 * MINUTE),
+        }),
+      ],
+      ({ at }) => {
+        // Another machine raised under 2.2.0 with the same number: its item lost it.
+        const lost = ref(at + MINUTE);
+        displaced = ref(at + 2 * MINUTE);
+        raised = itemRec({
+          ref: displaced,
+          claim: lost,
+          n: 1,
+          at: at + 2 * MINUTE,
+          device: "dev-c",
+          project: "notes",
+          summary: "Displaced question",
+        });
+        return [slotRec({ ref: lost, at: at + MINUTE, device: "dev-c" }), raised];
+      },
+    );
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    // The queue's own raise of number 1 names its holder alone while the
+    // other has no number yet (design D2, D5).
+    expect(calls[0]!.changes).toEqual([
+      expect.objectContaining({ op: "raised", token: "1", summary: "Old question" }),
+      expect.objectContaining({
+        op: "raised",
+        token: "1",
+        previous_token: null,
+        item: displaced,
+        id: raised!.id,
+        text: "Raised by an earlier version.",
+      }),
+    ]);
+    expect(JSON.stringify(calls[0]!.changes)).not.toContain("dev-c");
+    expect(log()).not.toContain("dropped");
+  });
+
+  test("a 2.2.0 renumber names its former displaced spelling as the page showed it", async () => {
+    withCommand();
+    holdDispatcher();
+    let displaced = "";
+    let numbered: StoreRecord | undefined;
+    legacyQueue(
+      ({ at }) => [
+        legacyChange({
+          op: "renumbered",
+          number: "2.1",
+          previous_number: "1@dev-c",
+          summary: "Displaced question",
+          at: isoAt(at + 11 * MINUTE),
+        }),
+      ],
+      ({ at }) => {
+        const lost = ref(at + MINUTE);
+        const claim = ref(at + 10 * MINUTE);
+        displaced = ref(at + 2 * MINUTE);
+        numbered = numberRec({
+          item: displaced,
+          claim,
+          n: 1,
+          at: at + 11 * MINUTE,
+          device: "dev-c",
+        });
+        return [
+          slotRec({ ref: lost, at: at + MINUTE, device: "dev-c" }),
+          itemRec({
+            ref: displaced,
+            claim: lost,
+            n: 1,
+            at: at + 2 * MINUTE,
+            device: "dev-c",
+            project: "notes",
+            summary: "Displaced question",
+          }),
+          slotRec({ ref: claim, slot: 2, replaces: lost, at: at + 10 * MINUTE, device: "dev-c" }),
+          numbered,
+        ];
+      },
+    );
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.changes).toEqual([
+      // The queue's raise of 1 names its holder, as 2.2.0 meant it.
+      expect.objectContaining({ op: "raised", token: "1", summary: "Old question" }),
+      expect.objectContaining({
+        op: "renumbered",
+        token: "2.1",
+        previous_token: "1",
+        item: displaced,
+        id: numbered!.id,
+      }),
+    ]);
+    expect(JSON.stringify(calls[0]!.changes)).not.toContain("dev-c");
+  });
+
+  test("a queued plain 2.2.0 number names its holder, also within the seven days the board's resolver names two items by it", async () => {
+    withCommand();
+    holdDispatcher();
+    // Another machine's item lost the number 1 and was numbered 2.1 under
+    // 2.2.0 a minute ago: for seven days the board names both items by 1.
+    const { item, raise: raised } = legacyQueue([], ({ at }) => {
+      const lost = ref(at + MINUTE);
+      const claim = ref(at + 10 * MINUTE);
+      const displaced = ref(at + 2 * MINUTE);
+      return [
+        slotRec({ ref: lost, at: at + MINUTE, device: "dev-c" }),
+        itemRec({
+          ref: displaced,
+          claim: lost,
+          n: 1,
+          at: at + 2 * MINUTE,
+          device: "dev-c",
+          project: "notes",
+          summary: "Displaced question",
+        }),
+        slotRec({ ref: claim, slot: 2, replaces: lost, at: at + 10 * MINUTE, device: "dev-c" }),
+        numberRec({ item: displaced, claim, n: 1, at: Date.now() - MINUTE, device: "dev-c" }),
+      ];
+    });
+    expect(await dispatch()).toBe(0);
+    const calls = commandCalls(out);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.changes).toEqual([
+      expect.objectContaining({ op: "raised", token: "1", item, id: raised.id }),
+    ]);
+    expect(log()).not.toContain("dropped");
+  });
+});
+
+describe("the time limit", () => {
+  // At the limit the command and everything it started are stopped: on
+  // POSIX its process group gets the kill signal (on Windows the tree is
+  // ended with taskkill), so neither a child it left running nor a shell
+  // that ignores the termination signal outlives the limit.
+  //
+  // Each run is bounded by the limit (300 ms) plus the settle grace
+  // (1 s) after the stop, and every test here holds its run to under
+  // five seconds: three times that bound, room for a loaded machine. The
+  // regression is a stop that reached nothing the run waited for, which
+  // left it open until the command's own 30 s ended.
+  const posix = process.platform !== "win32";
+
+  test.skipIf(!posix)(
+    "a command that starts a background child is gone, child included, shortly after the limit",
+    async () => {
+      const pidFile = join(parent, "child.pid");
+      writeMachineConfig(config, {
+        pulse_command: `sleep 30 & echo $! > "${pidFile}"; sleep 30`,
+        pulse_command_timeout_ms: "300",
+      });
+      const started = Date.now();
+      const tested = await testPulseCommand(handle, config);
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(tested).toMatchObject({ kind: "ran", run: { timedOut: true }, timeoutMs: 300 });
+      const child = Number(readFileSync(pidFile, "utf8").trim());
+      expect(child).toBeGreaterThan(0);
+      await waitUntil(() => !processAlive(child), 2000);
+    },
+  );
+
+  test.skipIf(!posix || Bun.which("setsid") === null)(
+    "a process that left the command's group holding its output ends the run shortly after the limit",
+    async () => {
+      // The group kill cannot reach a process in a session of its own, and
+      // "close" waits for every output pipe: the run settles a short grace
+      // after the stop all the same.
+      const pidFile = join(parent, "escaped.pid");
+      writeMachineConfig(config, {
+        pulse_command: `setsid sleep 30 & echo $! > "${pidFile}"; sleep 30`,
+        pulse_command_timeout_ms: "300",
+      });
+      const started = Date.now();
+      try {
+        const tested = await testPulseCommand(handle, config);
+        expect(Date.now() - started).toBeLessThan(5000);
+        expect(tested).toMatchObject({
+          kind: "ran",
+          run: { timedOut: true, status: null, error: null },
+        });
+      } finally {
+        // A command that failed before writing the file leaves none: its own
+        // failure, not a missing file, is what the run reports.
+        if (existsSync(pidFile)) {
+          const escaped = Number(readFileSync(pidFile, "utf8").trim());
+          if (escaped > 0 && processAlive(escaped)) process.kill(escaped, "SIGKILL");
+        }
+      }
+    },
+  );
+
+  test.skipIf(!posix)("a command that traps TERM ends at the limit", async () => {
+    writeMachineConfig(config, {
+      pulse_command: "trap '' TERM; sleep 30",
+      pulse_command_timeout_ms: "300",
+    });
+    const started = Date.now();
+    const tested = await testPulseCommand(handle, config);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(tested).toMatchObject({ kind: "ran", run: { timedOut: true, status: null } });
+  });
+});
+
+describe("captured output past its bound", () => {
+  const posix = process.platform !== "win32";
+
+  test.skipIf(!posix)("is reported as cut, never as a failure to start", async () => {
+    writeMachineConfig(config, { pulse_command: "head -c 1100000 /dev/zero" });
+    const tested = await testPulseCommand(handle, config);
+    expect(tested).toMatchObject({
+      kind: "ran",
+      run: { status: 0, timedOut: false, error: null, truncated: true },
+    });
+    if (tested.kind === "ran") expect(pulseCommandFailure(tested.run, 1000)).toBeNull();
+
+    // A run a signal ended after its output was cut is named by the signal.
+    writeMachineConfig(config, { pulse_command: "head -c 1100000 /dev/zero; kill -KILL $$" });
+    const killed = await testPulseCommand(handle, config);
+    expect(killed).toMatchObject({ kind: "ran", run: { status: null, truncated: true } });
+    if (killed.kind === "ran") {
+      expect(pulseCommandFailure(killed.run, 1000)).toBe("pulse command stopped by signal SIGKILL");
+    }
+  });
+});
+
+describe("the trigger log", () => {
+  test("keeps its last 200 lines", () => {
+    for (let i = 0; i < 205; i++) appendPulseTriggerLog(handle, `line ${i}`);
+    const lines = log().trimEnd().split("\n");
+    expect(lines).toHaveLength(200);
+    expect(lines[0]).toEndWith("line 5");
+    expect(lines[199]).toEndWith("line 204");
+  });
+});
+
+describe("the display name in the payload (change pulse-project-names, pulse-trigger)", () => {
+  const inMyApp: PulseCaller = {
+    ...caller,
+    project: repoProject("my-app"),
+    session: "my-app-session",
+  };
+  const CHANGE_KEYS = [
+    "at",
+    "id",
+    "item",
+    "kind",
+    "op",
+    "origin",
+    "previous_token",
+    "project",
+    "project_name",
+    "state",
+    "summary",
+    "text",
+    "token",
+    "waiting",
+  ];
+
+  function nameProject(key: string, name: string): void {
+    appendRecord(handle, {
+      partition: "shared",
+      stream: "settings",
+      kind: "setting-entry",
+      agent: "owner",
+      body: {
+        key: "pulse.project_names",
+        entry: `${key} ${name}`,
+        present: true,
+        authority: "human",
+      },
+    });
+  }
+
+  test("a raise in a project with no name carries project_name null and every other field as before", () => {
+    withCommand();
+    holdDispatcher();
+    raise("Which database?");
+    const [change] = queue().changes.filter((c) => c.op === "raised");
+    expect(change).toMatchObject({ project: "alpha", project_name: null });
+    expect(Object.keys(change!).toSorted()).toEqual(CHANGE_KEYS);
+  });
+
+  test("an answered change and a line change of a named project carry its display name", async () => {
+    withCommand();
+    holdDispatcher();
+    write(
+      {
+        changes: [
+          { action: "raise", kind: "question", summary: "Which host?", waiting: "blocked" },
+        ],
+      },
+      inMyApp,
+    );
+    nameProject("my-app", "My App");
+    expect(await dispatch()).toBe(0);
+    holdDispatcher();
+    write(
+      { changes: [{ action: "answer", number: "ma1", text: "The first one" }] },
+      { project: null, session: null, authority: "human" },
+    );
+    write({ lines: { now: "Setting up the host" } }, inMyApp);
+    expect(queue().changes.filter((c) => c.op === "answered")).toEqual([
+      expect.objectContaining({ project: "my-app", project_name: "My App" }),
+    ]);
+    expect(queue().line_changes).toEqual([
+      expect.objectContaining({
+        project: "my-app",
+        project_name: "My App",
+        session: "my-app-session",
+      }),
+    ]);
+  });
+
+  test("outside projects carries null; an archive with no record keeps id null and gains only the name", () => {
+    withCommand();
+    holdDispatcher();
+    write(
+      { changes: [{ action: "raise", kind: "notice", summary: "A one-off" }] },
+      { ...caller, project: "outside" },
+    );
+    write({ changes: [{ action: "raise", kind: "notice", summary: "Closed soon" }] }, inMyApp);
+    nameProject("my-app", "My App");
+    expect(queue().changes.filter((c) => c.summary === "A one-off")).toEqual([
+      expect.objectContaining({ project: "outside projects", project_name: null }),
+    ]);
+    write({ changes: [{ action: "close", number: "ma1" }] }, inMyApp);
+    holdDispatcher();
+    const closedAt = Date.parse(onDisk().last_change_at!);
+    refresh(closedAt + 8 * 24 * 60 * 60 * 1000);
+    const archived = queue().changes.filter(
+      (c) => c.op === "archived" && c.summary === "Closed soon",
+    );
+    expect(archived).toEqual([
+      expect.objectContaining({
+        id: null,
+        project: "my-app",
+        project_name: "My App",
+        text: "Archived after its retention ended.",
+      }),
+    ]);
+    expect(Object.keys(archived[0]!).toSorted()).toEqual(CHANGE_KEYS);
+  });
+
+  /**
+   * The queue as release 2.3.0 wrote it (schema 2, no `project_name`): a
+   * raise of the item `item` of `my-app` and one of alpha's seed, the work
+   * lines of a `my-app` session and of a project the board no longer holds.
+   */
+  function queueOf230(item: string, seed: string): void {
+    const at = new Date(Date.now() - 60_000).toISOString();
+    const raised = (id: string, project: string, summary: string, token: string) => ({
+      op: "raised",
+      token,
+      previous_token: null,
+      item: id,
+      kind: "question",
+      project,
+      summary,
+      waiting: "blocked",
+      state: "open",
+      origin: "local",
+      at,
+      id: null,
+      text: CHANGE_TEXT,
+    });
+    const line = (project: string) => ({
+      project,
+      session: "my-app-session",
+      now: "Setting up the host",
+      recent: [],
+      next: [],
+      origin: "local",
+      at,
+    });
+    mkdirSync(dirname(files().pending), { recursive: true });
+    writeFileSync(
+      files().pending,
+      `${JSON.stringify({
+        schema: 2,
+        previous_change_at: null,
+        first_queued_at: at,
+        changes: [
+          raised(item, "my-app", "Which host?", "ma1"),
+          raised(seed, "alpha", "seed", "al1"),
+        ],
+        line_changes: [line("my-app"), line("gone")],
+      })}\n`,
+    );
+  }
+
+  const idOf = (summary: string): string =>
+    boardRecords().find((r) => r.kind === "pulse-raise" && r.body["summary"] === summary)!.body[
+      "item"
+    ] as string;
+
+  test("a queue 2.3.0 left gets project_name when it is dispatched: the name in force, else null", async () => {
+    withCommand();
+    holdDispatcher();
+    write(
+      {
+        changes: [
+          { action: "raise", kind: "question", summary: "Which host?", waiting: "blocked" },
+        ],
+      },
+      inMyApp,
+    );
+    nameProject("my-app", "My App");
+    refresh();
+    queueOf230(idOf("Which host?"), idOf("seed"));
+    holdDispatcher();
+    expect(await dispatch()).toBe(0);
+    const [payload] = commandCalls(out).slice(-1);
+    expect(payload!.changes.map((c) => [c.project, c["project_name"]])).toEqual([
+      ["my-app", "My App"],
+      ["alpha", null],
+    ]);
+    expect(payload!.line_changes.map((c) => [c["project"], c["project_name"]])).toEqual([
+      ["my-app", "My App"],
+      ["gone", null],
+    ]);
+  });
+
+  test("a rebuild that queues behind a queue 2.3.0 left delivers every change with project_name", async () => {
+    withCommand();
+    holdDispatcher();
+    write(
+      {
+        changes: [
+          { action: "raise", kind: "question", summary: "Which host?", waiting: "blocked" },
+        ],
+      },
+      inMyApp,
+    );
+    nameProject("my-app", "My App");
+    refresh();
+    queueOf230(idOf("Which host?"), idOf("seed"));
+    holdDispatcher();
+    write({ changes: [{ action: "edit", number: "ma1", deadline: "2026-12-24" }] }, inMyApp);
+    expect(queue().changes.map((c) => c.op)).toEqual(["raised", "raised", "edited"]);
+    expect(await dispatch()).toBe(0);
+    const [payload] = commandCalls(out).slice(-1);
+    expect(payload!.changes.map((c) => [c.op, c.project, c["project_name"]])).toEqual([
+      ["raised", "my-app", "My App"],
+      ["raised", "alpha", null],
+      ["edited", "my-app", "My App"],
+    ]);
+    expect(payload!.line_changes.every((c) => Object.hasOwn(c, "project_name"))).toBe(true);
+  });
+});

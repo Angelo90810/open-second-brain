@@ -1,0 +1,785 @@
+/**
+ * The pulse board's change command, on the side of the refresh
+ * (design D7): the queue of changes, the rule that says whether a
+ * dispatcher serves it, and the dispatcher's start.
+ *
+ * `refreshPulse` calls {@link queuePulseChanges} under its
+ * refresh lock, only after it wrote a snapshot with a non-empty diff, and
+ * {@link checkPulseQueue} on every path but an incomplete read and a
+ * baseline. Nothing here runs the operator's command: the dispatcher
+ * (`o2b brain pulse trigger run`, `trigger-run.ts`) does, in a
+ * detached process of its own, so a board write never waits for it.
+ * Every failure is a line in the device-local trigger log and never
+ * reaches the caller.
+ *
+ * Files, in the board's folder of the store's device-local state:
+ *
+ *  - `trigger-pending.json`: the queue, rewritten atomically under the
+ *    refresh lock (never an append-mode file);
+ *  - `trigger-state.json`: which dispatcher runs (`pid`, its process
+ *    start identity `started`, its last beat `beat_at`), and, while it
+ *    runs the command, that command (`command`: its `pid` and `started`),
+ *    so the dispatcher that takes the file over from one that was killed
+ *    stops it before its own first call;
+ *  - `trigger.log`: one line per failure, kept to its last 200 lines;
+ *  - `trigger-run.log`: the dispatcher's own error output, emptied at
+ *    each start.
+ */
+
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  PULSE_COMMAND_TIMEOUT_MS,
+  PULSE_COMMAND_WINDOW_MS,
+  resolvePulseCommand,
+  resolvePulseCommandTimeoutMs,
+  resolvePulseCommandWindowMs,
+} from "../config.ts";
+import { atomicWriteText } from "../fs-atomic.ts";
+import { o2bCommand, spawnSelfDetached } from "../maintenance/o2b-command.ts";
+import { withLocalLock } from "../store/local-lock.ts";
+import type { StoreHandle } from "../store/store-open.ts";
+import { holderLiveness, processAlive } from "../store-migration/holder-liveness.ts";
+import {
+  PULSE_ITEM_KINDS,
+  PULSE_REFRESH_LOCK,
+  PULSE_STATE_DIR,
+  PULSE_STATES,
+  PULSE_TRIGGER_ERRORS_FILE,
+  PULSE_TRIGGER_GRACE_MS,
+  PULSE_TRIGGER_LOG_FILE,
+  PULSE_TRIGGER_LOG_LINES,
+  PULSE_TRIGGER_PENDING_FILE,
+  PULSE_TRIGGER_SCHEMA,
+  PULSE_TRIGGER_STATE_FILE,
+  PULSE_WAITING,
+  pulseOneLine,
+} from "./constants.ts";
+import { PULSE_DEFAULT_LANGUAGE, pulseLanguage } from "./i18n.ts";
+import { parseSpelling, resolveSpelling } from "./resolver.ts";
+import {
+  PULSE_CHANGE_OPS,
+  type PulseChangeOrigin,
+  type PulseChanges,
+  type PulseItemChange,
+  type PulseLineChange,
+  type PulseSnapshot,
+  type PulseTriggerCommand,
+  type PulseTriggerHolder,
+  type PulseTriggerQueue,
+  type PulseTriggerState,
+  type SpellingIndex,
+} from "./types.ts";
+
+/** The change command's files and the refresh lock beside them. */
+export interface PulseTriggerFiles {
+  readonly dir: string;
+  readonly pending: string;
+  readonly state: string;
+  readonly log: string;
+  readonly errors: string;
+  /** The refresh lock's target (design D5), which also guards the queue and the state. */
+  readonly lock: string;
+}
+
+/** The change command's files of this machine's board. */
+export function pulseTriggerFiles(store: StoreHandle): PulseTriggerFiles {
+  const dir = join(store.deviceStateDir, PULSE_STATE_DIR);
+  return {
+    dir,
+    pending: join(dir, PULSE_TRIGGER_PENDING_FILE),
+    state: join(dir, PULSE_TRIGGER_STATE_FILE),
+    log: join(dir, PULSE_TRIGGER_LOG_FILE),
+    errors: join(dir, PULSE_TRIGGER_ERRORS_FILE),
+    lock: join(dir, PULSE_REFRESH_LOCK),
+  };
+}
+
+const isoOf = (ms: number): string => new Date(ms).toISOString();
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Append one line to the trigger log, keeping its last 200 lines by
+ * rewriting it atomically. The caller holds the refresh lock when another
+ * process may write the log too. Never throws.
+ */
+export function appendPulseTriggerLog(
+  store: StoreHandle,
+  message: string,
+  now: number = Date.now(),
+): void {
+  const files = pulseTriggerFiles(store);
+  try {
+    let lines: string[] = [];
+    try {
+      lines = readFileSync(files.log, "utf8")
+        .split("\n")
+        .filter((line) => line !== "");
+    } catch {
+      // no log yet
+    }
+    lines.push(`${isoOf(now)} ${message.replace(/[\r\n]+/g, " ")}`);
+    mkdirSync(files.dir, { recursive: true });
+    atomicWriteText(files.log, `${lines.slice(-PULSE_TRIGGER_LOG_LINES).join("\n")}\n`);
+  } catch {
+    // the log is best effort
+  }
+}
+
+/** A queue file that is there and cannot be read, with the read failure. */
+export interface UnreadableTriggerQueue {
+  readonly unreadable: string;
+}
+
+/** The schema of the queue the previous build wrote (release 2.2.0). */
+const PULSE_TRIGGER_SCHEMA_1 = 1;
+
+/**
+ * What carries a queue of the previous build over (design D15): the
+ * board's index of spellings, through which the one resolver names the
+ * item a change of it numbers and the token the page shows it by, and the
+ * snapshot on disk, whose items' recent changes give the record, the time
+ * and the sentence of the change, and whose language gives the fixed
+ * sentence of a change no record made. Read only when such a queue is
+ * found.
+ */
+export interface EarlierQueueContext {
+  readonly index: SpellingIndex;
+  readonly snapshot: PulseSnapshot | null;
+}
+
+/**
+ * A queue of the previous build, in the shape of schema 2: the changes
+ * whose fields allow it, and how many did not and were dropped.
+ */
+export interface CarriedTriggerQueue {
+  readonly carried: PulseTriggerQueue;
+  readonly dropped: number;
+}
+
+/**
+ * A queue the previous build wrote, met before this build wrote a
+ * snapshot and its index: it is left as it is, for the first refresh.
+ */
+export interface WaitingTriggerQueue {
+  readonly waiting: true;
+}
+
+/**
+ * The queue: `null` when there is none, `"corrupt"` when content that was
+ * read does not parse (only that is removed as corrupt),
+ * {@link UnreadableTriggerQueue} when the file is there and cannot be
+ * read (its content may be a whole batch, so it is left in place), and
+ * {@link CarriedTriggerQueue} for a queue the previous build wrote
+ * (schema 1), which `earlier` carries over to schema 2;
+ * {@link WaitingTriggerQueue} for such a queue while `earlier` has no
+ * snapshot of this build and its index to carry it with (`null`): no
+ * change of it is dropped for want of them.
+ */
+export function readTriggerQueue(
+  path: string,
+  earlier: () => EarlierQueueContext | null,
+):
+  | PulseTriggerQueue
+  | null
+  | "corrupt"
+  | UnreadableTriggerQueue
+  | CarriedTriggerQueue
+  | WaitingTriggerQueue {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    const failure = err as NodeJS.ErrnoException;
+    if (failure.code === "ENOENT") return null;
+    return { unreadable: messageOf(err) };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return "corrupt";
+  }
+  if (
+    !isRecord(parsed) ||
+    (parsed["schema"] !== PULSE_TRIGGER_SCHEMA && parsed["schema"] !== PULSE_TRIGGER_SCHEMA_1) ||
+    typeof parsed["first_queued_at"] !== "string" ||
+    (parsed["previous_change_at"] !== null && typeof parsed["previous_change_at"] !== "string") ||
+    !Array.isArray(parsed["changes"]) ||
+    !Array.isArray(parsed["line_changes"])
+  ) {
+    return "corrupt";
+  }
+  if (parsed["schema"] === PULSE_TRIGGER_SCHEMA_1) {
+    const context = earlier();
+    return context === null ? { waiting: true } : carryOver(parsed, context);
+  }
+  return parsed as unknown as PulseTriggerQueue;
+}
+
+/** The line a carried queue leaves in the log when some of its changes were dropped, else `null`. */
+export function carriedQueueLine(queue: CarriedTriggerQueue): string | null {
+  if (queue.dropped === 0) return null;
+  return (
+    `dropped ${queue.dropped} of the changes an earlier version queued in ` +
+    `${PULSE_TRIGGER_PENDING_FILE}: their fields name no single item of the board, match no ` +
+    "recent change of the item one to one, or do not fit the shape of schema 2; the others are " +
+    "delivered"
+  );
+}
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const isStringOrNull = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(isString);
+const isOneOf = <T extends string>(list: ReadonlyArray<T>, value: unknown): value is T =>
+  typeof value === "string" && (list as ReadonlyArray<string>).includes(value);
+const CHANGE_ORIGINS: ReadonlyArray<PulseChangeOrigin> = ["local", "sync", "time"];
+
+/** A change of the previous build's queue whose fields have their shape, its item resolved. */
+interface ResolvedChange {
+  readonly change: PulseItemChange;
+  /** Whether a record made it, one of the item's recent changes: every op but `stale` and `archived`. */
+  readonly recorded: boolean;
+}
+
+/**
+ * The spelling the page showed for a former spelling of `item`, through
+ * the one resolver (design D5.3): a token as it is, a 2.2.0 number
+ * without the `@device` part of a displaced form; `null` when the
+ * spelling does not name `item` among the items it names.
+ */
+function formerPageSpelling(spelling: string, item: string, index: SpellingIndex): string | null {
+  const parsed = parseSpelling(spelling);
+  if (parsed === null) return null;
+  if (!resolveSpelling(spelling, index).items.some((e) => e.item === item)) return null;
+  return parsed.form === "token" ? parsed.text : parsed.number;
+}
+
+/**
+ * One change of the previous build's queue with its fields checked and
+ * its spellings resolved, or `null` when they do not allow it: a field is
+ * missing or of another type, its number names no item of the index or
+ * more than one holder, or its former number does not name that item. Its token and
+ * former token are the spellings the page shows today, so no device
+ * reaches a payload of schema 2. Its record is matched apart
+ * ({@link carryOver}); a `stale` change and an `archived` one have none
+ * (a 2.2.0 archive is a retention end or a checkpoint, never its record).
+ */
+function resolvedChange(change: unknown, context: EarlierQueueContext): ResolvedChange | null {
+  if (!isRecord(change)) return null;
+  const { op, number, at } = change;
+  const previous = change["previous_number"];
+  if (
+    !isOneOf(PULSE_CHANGE_OPS, op) ||
+    !isString(number) ||
+    !isStringOrNull(previous) ||
+    !isOneOf(PULSE_ITEM_KINDS, change["kind"]) ||
+    !isString(change["project"]) ||
+    !isString(change["summary"]) ||
+    !(change["waiting"] === null || isOneOf(PULSE_WAITING, change["waiting"])) ||
+    !isOneOf(PULSE_STATES, change["state"]) ||
+    !isOneOf(CHANGE_ORIGINS, change["origin"]) ||
+    !isString(at)
+  ) {
+    return null;
+  }
+  // The one resolver names the item and the token the page shows it by
+  // today: a plain number as 2.2.0 meant it, its holder (also while the
+  // board names two items by it), and `n@device` the item that lost it,
+  // never the device.
+  const named = resolveSpelling(number, context.index, { holder: true });
+  if (named.kind !== "one") return null;
+  const { item, number: token } = named.items[0]!;
+  const previousToken =
+    previous === null ? null : formerPageSpelling(previous, item, context.index);
+  if (previous !== null && previousToken === null) return null;
+  const strings = pulseLanguage(context.snapshot?.language ?? PULSE_DEFAULT_LANGUAGE).strings;
+  const recorded = op !== "stale" && op !== "archived";
+  return {
+    recorded,
+    change: {
+      op,
+      token,
+      previous_token: previousToken,
+      item,
+      kind: change["kind"],
+      project: change["project"],
+      project_name: displayNameIn(context.snapshot, change["project"]),
+      summary: pulseOneLine(change["summary"]),
+      waiting: change["waiting"],
+      state: change["state"],
+      origin: change["origin"],
+      at,
+      // A change with a record takes its record's id and text in carryOver;
+      // a stale change and an archive keep these.
+      id: null,
+      text: op === "stale" ? strings.staleSentence : strings.changeSentence.archived,
+    },
+  };
+}
+
+/**
+ * The display name the snapshot `snapshot` shows for the project of key
+ * `project` (change pulse-project-names); `null` for none, a 2.2.0 group
+ * and outside projects.
+ */
+function displayNameIn(snapshot: PulseSnapshot | null | undefined, project: string): string | null {
+  const group = snapshot?.groups.find((g) => g.project === project && g.kind === "project");
+  return group?.display_name ?? null;
+}
+
+/**
+ * The changes of `queue` as the dispatcher delivers them (change
+ * pulse-project-names): each change and line change with `project_name`.
+ * A queue release 2.3.0 wrote is of schema 2 too and holds none, also
+ * when a rebuild of this release queued behind it: such a change gets the
+ * display name `snapshot`, the snapshot read for the delivery, shows for
+ * its project, `null` when the project has none or names no project of
+ * the snapshot. A change that carries the field keeps it.
+ */
+export function namedQueueChanges(
+  queue: PulseTriggerQueue,
+  snapshot: PulseSnapshot | null,
+): PulseChanges {
+  const named = <T extends { readonly project: string }>(change: T): T =>
+    Object.hasOwn(change, "project_name")
+      ? change
+      : { ...change, project_name: displayNameIn(snapshot, change.project) };
+  return { changes: queue.changes.map(named), line_changes: queue.line_changes.map(named) };
+}
+
+/** One work line change of the previous build's queue in the shape of schema 2 (the lines of 2.2.0 name no session), or `null`. */
+function carriedLineChange(change: unknown): PulseLineChange | null {
+  if (
+    !isRecord(change) ||
+    !isString(change["project"]) ||
+    !isStringOrNull(change["now"]) ||
+    !isStringList(change["recent"]) ||
+    !isStringList(change["next"]) ||
+    !isOneOf(CHANGE_ORIGINS, change["origin"]) ||
+    !isString(change["at"])
+  ) {
+    return null;
+  }
+  // 2.2.0 refused only CR and LF: the board's one line-break rule is
+  // applied here, so no other break reaches a schema 2 payload.
+  return {
+    project: change["project"],
+    // A change 2.2.0 queued names a group key; its display name, if any, is not known here.
+    project_name: null,
+    session: null,
+    now: change["now"] === null ? null : pulseOneLine(change["now"]),
+    recent: change["recent"].map(pulseOneLine),
+    next: change["next"].map(pulseOneLine),
+    origin: change["origin"],
+    at: change["at"],
+  };
+}
+
+/**
+ * A queue of schema 1, its batch kept, its changes in the shape of schema
+ * 2 where their fields allow it. A change with a record takes its id, its
+ * time and its sentence from one entry of the item's recent changes in
+ * the snapshot (design D15): the n-th queued change of an item and op is
+ * the n-th entry of that op, entries ordered by their own time, so two
+ * deliveries never share an id. The queued change's own `at` is no
+ * condition: a 2.2.0 queue carries the item's `updated_at`, the time of
+ * its newest record of any kind, not of the record that made the change,
+ * so a raise queued under a later edit's time still takes its raise
+ * entry. A queued change with no such entry (more queued than the list
+ * holds at that time, an item no longer on the board, or a change no
+ * record made, as a 2.2.0 `renumbered` of a letters rename) is dropped.
+ */
+function carryOver(
+  parsed: Record<string, unknown>,
+  context: EarlierQueueContext,
+): CarriedTriggerQueue {
+  const items = new Map(
+    (context.snapshot?.groups ?? []).flatMap((g) => g.items.map((i) => [i.id, i] as const)),
+  );
+  const taken = new Map<string, number>();
+  const changes = (parsed["changes"] as unknown[]).map((raw): PulseItemChange | null => {
+    const resolved = resolvedChange(raw, context);
+    if (resolved === null || !resolved.recorded) return resolved?.change ?? null;
+    const { change } = resolved;
+    const key = `${change.item}\u0000${change.op}`;
+    const n = taken.get(key) ?? 0;
+    taken.set(key, n + 1);
+    const entry = (items.get(change.item)?.diff ?? [])
+      .filter((e) => e.op === change.op)
+      .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))[n];
+    return entry === undefined ? null : { ...change, at: entry.at, id: entry.id, text: entry.text };
+  });
+  const lines = (parsed["line_changes"] as unknown[]).map(carriedLineChange);
+  const kept = changes.filter((c): c is PulseItemChange => c !== null);
+  const keptLines = lines.filter((c): c is PulseLineChange => c !== null);
+  return {
+    carried: {
+      schema: PULSE_TRIGGER_SCHEMA,
+      previous_change_at: parsed["previous_change_at"] as string | null,
+      first_queued_at: parsed["first_queued_at"] as string,
+      changes: kept,
+      line_changes: keptLines,
+    },
+    dropped: changes.length - kept.length + lines.length - keptLines.length,
+  };
+}
+
+/** Whether `value` names a dispatcher: a positive pid, a start identity or `null`, a beat. */
+function isHolder(value: unknown): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value["pid"]) &&
+    (value["pid"] as number) > 0 &&
+    (value["started"] === null || typeof value["started"] === "string") &&
+    typeof value["beat_at"] === "string"
+  );
+}
+
+/** Whether `value` names a command a dispatcher runs: a positive pid and a start identity or `null`. */
+function isCommand(value: unknown): value is PulseTriggerCommand {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value["pid"]) &&
+    (value["pid"] as number) > 0 &&
+    (value["started"] === null || typeof value["started"] === "string")
+  );
+}
+
+/** The liveness file, or `null` when there is none or it does not parse. */
+export function readTriggerState(path: string): PulseTriggerState | null {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!isHolder(parsed) || (parsed["replaces"] !== undefined && !isHolder(parsed["replaces"]))) {
+      return null;
+    }
+    if (parsed["command"] !== undefined && !isCommand(parsed["command"])) return null;
+    return parsed as unknown as PulseTriggerState;
+  } catch {
+    return null;
+  }
+}
+
+/** Write the liveness file atomically. */
+export function writeTriggerState(path: string, state: PulseTriggerState): void {
+  atomicWriteText(path, `${JSON.stringify(state)}\n`);
+}
+
+/** How long a beat stays fresh: the window plus the time limit plus a grace. */
+function freshBeatMs(configPath: string | undefined): number {
+  try {
+    return (
+      resolvePulseCommandWindowMs(configPath) +
+      resolvePulseCommandTimeoutMs(configPath) +
+      PULSE_TRIGGER_GRACE_MS
+    );
+  } catch {
+    return (
+      PULSE_COMMAND_WINDOW_MS.fallback + PULSE_COMMAND_TIMEOUT_MS.fallback + PULSE_TRIGGER_GRACE_MS
+    );
+  }
+}
+
+/** How old `holder`'s beat is, in milliseconds (`Infinity` when it does not parse). */
+function beatAge(holder: PulseTriggerHolder, now: number): number {
+  const beat = Date.parse(holder.beat_at);
+  return Number.isFinite(beat) ? now - beat : Number.POSITIVE_INFINITY;
+}
+
+/** Whether `holder`'s beat is at most the window plus the time limit plus the grace old. */
+function freshBeat(holder: PulseTriggerHolder, now: number, configPath?: string): boolean {
+  return beatAge(holder, now) <= freshBeatMs(configPath);
+}
+
+/**
+ * Whether the dispatcher `state` names runs, by the cheap judge the
+ * refresh paths use (design D7): its pid is alive by the signal probe and
+ * its beat is fresh. No identity query and no process start. A healthy
+ * dispatcher beats before every run and a run lasts at most the time
+ * limit, so a stale beat means it does not serve the queue: a dispatcher
+ * that died before it beat again and whose pid another process took, or
+ * one that stopped. A new dispatcher may then start; its own start makes
+ * the exact check ({@link dispatcherTrulyRuns}).
+ */
+export function dispatcherRuns(
+  state: PulseTriggerState | null,
+  now: number,
+  configPath?: string,
+): boolean {
+  if (state === null || !processAlive(state.pid)) return false;
+  return freshBeat(state, now, configPath);
+}
+
+/**
+ * The exact judge, paid only by a dispatcher's own start, in the
+ * background: `holder` runs when its pid is alive and either its beat is
+ * fresh or its process start identity is the recorded one and its beat is
+ * under the hand-back ceiling, twice the fresh-beat bound. A holder with
+ * no recorded identity, or one that cannot be read, and a stale beat does
+ * not count as running; nor does one whose beat is past the ceiling: a
+ * healthy dispatcher beats at least once per bound (a run settles by the
+ * limit plus a second), so it is stuck (stopped, or held by a run that
+ * never settled), and a new start that handed it the file back would
+ * leave the queue unserved while every write started another dispatcher.
+ */
+export function dispatcherTrulyRuns(
+  holder: PulseTriggerHolder,
+  now: number,
+  configPath?: string,
+): boolean {
+  if (!processAlive(holder.pid)) return false;
+  const bound = freshBeatMs(configPath);
+  const age = beatAge(holder, now);
+  if (age <= bound) return true;
+  if (age > 2 * bound) return false;
+  return holderLiveness(holder.pid, holder.started) === "alive";
+}
+
+/** What {@link configuredPulseCommand} answers. */
+export type ConfiguredCommand =
+  | { readonly kind: "command"; readonly command: string }
+  | { readonly kind: "none" }
+  | { readonly kind: "unreadable"; readonly reason: string };
+
+/**
+ * The change command the machine config sets: a `command`; `none` for a
+ * config that was read and sets none (or a blank one); `unreadable` for a
+ * config that cannot be read at this moment, with the read failure. The
+ * three are never confused: `none` alone removes a queue, and `unreadable`
+ * leaves everything for the next entry point, as the operator's command
+ * may well be set behind the failure.
+ */
+export function configuredPulseCommand(configPath: string | undefined): ConfiguredCommand {
+  try {
+    const command = resolvePulseCommand(configPath);
+    return command === undefined ? { kind: "none" } : { kind: "command", command };
+  } catch (err) {
+    return { kind: "unreadable", reason: messageOf(err) };
+  }
+}
+
+/**
+ * Start the dispatcher, detached, and record its pid with no start
+ * identity and a fresh beat, so no second refresh starts another. The
+ * caller holds the refresh lock. A failure to start is logged and leaves
+ * the queue for the next entry point.
+ */
+function startDispatcher(
+  store: StoreHandle,
+  now: number,
+  configPath: string | undefined,
+  previous: PulseTriggerState | null,
+): void {
+  const files = pulseTriggerFiles(store);
+  // The dispatcher this one starts over, when its pid is still alive (its
+  // beat is stale, or the cheap judge would have kept it), or the one that
+  // dispatcher itself was started over: the new start checks it exactly.
+  let replaces: PulseTriggerHolder | undefined;
+  if (previous !== null) {
+    replaces = processAlive(previous.pid)
+      ? { pid: previous.pid, started: previous.started, beat_at: previous.beat_at }
+      : previous.replaces;
+  }
+  try {
+    const { pid } = spawnSelfDetached([...o2bCommand(), "brain", "pulse", "trigger", "run"], {
+      stderrLog: files.errors,
+      // The dispatcher reads the machine config this refresh read.
+      ...(configPath !== undefined
+        ? { env: { ...process.env, OPEN_SECOND_BRAIN_CONFIG: configPath } }
+        : {}),
+    });
+    writeTriggerState(files.state, {
+      pid,
+      started: null,
+      beat_at: isoOf(now),
+      ...(replaces !== undefined ? { replaces } : {}),
+      // The command the dispatcher replaced ran when it died or stopped: the
+      // new one stops it before its first run, when it is still alive.
+      ...(previous?.command !== undefined ? { command: previous.command } : {}),
+    });
+  } catch (err) {
+    appendPulseTriggerLog(
+      store,
+      `could not start the change command dispatcher: ${messageOf(err)}`,
+      now,
+    );
+  }
+}
+
+/** What {@link queuePulseChanges} takes. */
+export interface QueueChangesInput {
+  /** The `last_change_at` of the snapshot this rebuild replaced. */
+  readonly previousChangeAt: string | null;
+  readonly changes: PulseChanges;
+  readonly now: number;
+  readonly configPath?: string;
+  /** What carries a queue of the previous build over: the rebuild's index and snapshot. */
+  readonly earlier: EarlierQueueContext;
+}
+
+/**
+ * Queue a written rebuild's changes for the change command and make sure
+ * a dispatcher serves them (design D7). Runs under the refresh lock, only
+ * after the snapshot was written and only with a non-empty diff; with no
+ * command configured it does nothing, and with a machine config that
+ * cannot be read it queues the changes but starts no dispatcher (design
+ * D7). A queue that is absent or empty
+ * starts a batch (`previous_change_at` and `first_queued_at` set now);
+ * otherwise the changes are appended. A queue the previous build wrote is
+ * carried over to schema 2 first, the changes its fields do not allow
+ * dropped with one line in the log. A queue file whose read content does
+ * not parse is replaced and named in the log; one that cannot be read is
+ * left as it is, the failure is logged and no dispatcher is started for
+ * it (it could not read the queue either). Never throws.
+ */
+export function queuePulseChanges(store: StoreHandle, input: QueueChangesInput): void {
+  const configured = configuredPulseCommand(input.configPath);
+  if (configured.kind === "none") return;
+  const files = pulseTriggerFiles(store);
+  try {
+    let read = readTriggerQueue(files.pending, () => input.earlier);
+    // The rebuild that queues wrote the snapshot and its index: never waiting here.
+    if (read !== null && typeof read === "object" && "waiting" in read) return;
+    if (read !== null && typeof read === "object" && "carried" in read) {
+      const line = carriedQueueLine(read);
+      if (line !== null) appendPulseTriggerLog(store, line, input.now);
+      read = read.carried;
+    }
+    if (read !== null && typeof read === "object" && "unreadable" in read) {
+      appendPulseTriggerLog(
+        store,
+        `could not read ${PULSE_TRIGGER_PENDING_FILE} (${read.unreadable}): left it as it is`,
+        input.now,
+      );
+      return;
+    }
+    if (read === "corrupt") {
+      appendPulseTriggerLog(
+        store,
+        `replaced ${PULSE_TRIGGER_PENDING_FILE}, which did not parse`,
+        input.now,
+      );
+    }
+    const open =
+      read === null ||
+      read === "corrupt" ||
+      (read.changes.length === 0 && read.line_changes.length === 0)
+        ? null
+        : read;
+    const queue: PulseTriggerQueue =
+      open === null
+        ? {
+            schema: PULSE_TRIGGER_SCHEMA,
+            previous_change_at: input.previousChangeAt,
+            first_queued_at: isoOf(input.now),
+            changes: input.changes.changes,
+            line_changes: input.changes.line_changes,
+          }
+        : {
+            ...open,
+            changes: [...open.changes, ...input.changes.changes],
+            line_changes: [...open.line_changes, ...input.changes.line_changes],
+          };
+    mkdirSync(files.dir, { recursive: true });
+    atomicWriteText(files.pending, `${JSON.stringify(queue)}\n`);
+  } catch (err) {
+    appendPulseTriggerLog(store, `could not queue a board change: ${messageOf(err)}`, input.now);
+    return;
+  }
+  if (configured.kind === "unreadable") return;
+  const state = readTriggerState(files.state);
+  if (!dispatcherRuns(state, input.now, input.configPath)) {
+    startDispatcher(store, input.now, input.configPath, state);
+  }
+}
+
+/** What {@link checkPulseQueue} takes. */
+export interface CheckQueueInput {
+  readonly now: number;
+  readonly configPath?: string;
+  /** How long to wait for the refresh lock; absent: the store lock wait. */
+  readonly budgetMs?: number;
+  /** The caller already holds the refresh lock. */
+  readonly locked: boolean;
+}
+
+/**
+ * The queue check (design D5 step 5, D7): when a queue exists and no
+ * dispatcher runs, start one, under the refresh lock and after checking
+ * again under it. A dispatcher killed mid-run leaves no queue (it removed
+ * the file before it spawned its command) but its liveness file naming
+ * the command, whose time limit died with it: a liveness file that names
+ * no running dispatcher and a command starts a dispatcher too, which
+ * stops that command. A liveness file that names no running dispatcher,
+ * no command and belongs with no queue serves nothing: it is removed
+ * under the lock, after a check under it, so the idle entry points stop
+ * reading it. A lock busy past the caller's wait leaves it to the next
+ * entry point, and so does a machine config that cannot be read: no
+ * dispatcher is started for it and nothing is removed. When nothing is
+ * queued and no liveness file exists, two `statSync` calls are the whole
+ * cost. Never throws.
+ */
+export function checkPulseQueue(store: StoreHandle, input: CheckQueueInput): void {
+  const files = pulseTriggerFiles(store);
+  const queued = (): boolean => {
+    try {
+      statSync(files.pending);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** A liveness file naming no running dispatcher and a command it left running. */
+  const leftCommand = (): boolean => {
+    const state = readTriggerState(files.state);
+    return (
+      state !== null &&
+      state.command !== undefined &&
+      !dispatcherRuns(state, input.now, input.configPath)
+    );
+  };
+  try {
+    if (!queued()) {
+      statSync(files.state);
+      const state = readTriggerState(files.state);
+      if (state === null || dispatcherRuns(state, input.now, input.configPath)) return;
+      if (state.command === undefined) {
+        // A dispatcher that died with nothing queued and no command left
+        // running: the file names nothing to serve or to stop.
+        const removeIfIdle = (): void => {
+          const again = readTriggerState(files.state);
+          if (
+            again !== null &&
+            again.command === undefined &&
+            !dispatcherRuns(again, input.now, input.configPath)
+          )
+            rmSync(files.state, { force: true });
+        };
+        if (input.locked) removeIfIdle();
+        else withLocalLock(files.lock, removeIfIdle, input.budgetMs);
+        return;
+      }
+    }
+    if (dispatcherRuns(readTriggerState(files.state), input.now, input.configPath)) return;
+    const startUnlessServed = (): void => {
+      if (!queued() && !leftCommand()) return;
+      const state = readTriggerState(files.state);
+      if (dispatcherRuns(state, input.now, input.configPath)) return;
+      // Read here, where a process would start: a dispatcher started for a
+      // config that cannot be read would only log the failure and leave.
+      if (configuredPulseCommand(input.configPath).kind === "unreadable") return;
+      startDispatcher(store, input.now, input.configPath, state);
+    };
+    if (input.locked) startUnlessServed();
+    else withLocalLock(files.lock, startUnlessServed, input.budgetMs);
+  } catch {
+    // a busy lock or an unreadable state: the next entry point checks again
+  }
+}

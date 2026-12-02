@@ -11,7 +11,8 @@
  *  - `setting-unset` `{ authority, key }`: a tombstone; the key falls back
  *    to its default.
  *  - `setting-entry` `{ authority, key, entry, present }`: adds or removes
- *    one entry of a schema field list `brain.schema.<field>` (task 3.12);
+ *    one entry of a schema field list `brain.schema.<field>` (task 3.12)
+ *    or one display name of `pulse.project_names`;
  *    a key that holds one folds per entry (`./fold-setting-lists.ts`). An
  *    entry record for any other key is rejected, and so is a `setting-set`
  *    of a list key whose value is no list: it would hide the stored list
@@ -22,9 +23,35 @@
  * an invalid value is rejected and does not take effect. Unknown keys
  * (written by a newer release) fold as plain JSON values, so an older
  * machine keeps them instead of losing them.
+ *
+ * A `setting-set` that carries `seeded: true` is a seed (design D9 of
+ * change pulse-repair: the pulse board's language, from the owner's
+ * language an agent named), not a value set by someone: the register is
+ * resolved over the explicit records alone (every set without the mark,
+ * every unset), and a seed takes the key only while that register holds
+ * no value. Then the first seed in record order that comes after the
+ * register's winning unset (any seed, when the key has no explicit
+ * record) holds: a later seed never replaces an earlier one, an explicit
+ * set always wins, and after an explicit unset the next seed holds again.
  */
 
+import { isPulseGroupKey, PULSE_NAMES_MAX, pulseNamesValueProblem } from "../pulse/name-rule.ts";
 import {
+  PULSE_OWNER_SETTINGS,
+  SETTING_PULSE_LANGUAGE,
+  SETTING_PULSE_PROJECT_NAMES,
+  SETTING_PULSE_PROJECT_ORDER,
+  SETTING_BOARD_CAPTURE,
+  SETTING_BOARD_DONE_WINDOW_DAYS,
+  SETTING_BOARD_DUE_SOON_DAYS,
+  SETTING_BOARD_INBOX_EXPIRY_DAYS,
+  SETTING_BOARD_OBLIGATION_LEAD_DAYS,
+  SETTING_BOARD_QUIET_DAYS,
+  SETTING_BOARD_SESSION_CARDS,
+  SETTING_BOARD_TRIGGER_DAILY_CAP,
+  SETTING_BOARD_VAULT_BOARD,
+  SETTING_BOARD_VAULT_CAP,
+  SETTING_BOARD_VAULT_NOTES,
   SETTING_ENTRY_KIND,
   SETTING_SET_KIND,
   SETTING_SILENT_DEVICE_DAYS,
@@ -49,6 +76,7 @@ import {
   recordAuthority,
   RegisterSet,
   TOMBSTONE,
+  type RegisterEntry,
   type RegisterState,
   type RejectedRecord,
 } from "./fold.ts";
@@ -74,6 +102,57 @@ const silenceDays = (value: unknown): boolean =>
   Number.isSafeInteger(value) &&
   value >= 0 &&
   value <= SILENT_DEVICE_DAYS_MAX;
+
+/** An integer from `min` to `max`, both included. */
+function intRange(min: number, max: number): (value: unknown) => boolean {
+  return (value) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+/** A board switch (design D14): `on` or `off`, with its default. */
+function boardSwitch(fallback: "on" | "off"): SettingRule {
+  return { valid: (value) => value === "on" || value === "off", expected: "on or off", fallback };
+}
+
+/** A board day or count setting with no upper bound named by design D14: a positive integer. */
+function boardPositive(fallback: number): SettingRule {
+  return { valid: positiveInt, expected: "a positive integer", fallback };
+}
+
+/** The most projects the pulse board's order names (change pulse-project-order, design D1). */
+export const PULSE_PROJECT_ORDER_MAX = 64;
+
+/** A project id of the pulse board's order, `outside` among them: letters, digits, `-` and `_`. */
+const PULSE_PROJECT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The prefix of the order id of a group 2.2.0 wrote and nobody adopted. */
+const PULSE_OLD_ID_PREFIX = "old:";
+
+/**
+ * Whether `id` is one id of the pulse board's order: a project id,
+ * `outside` for "Outside projects", or `old:<key>` for a group 2.2.0
+ * wrote and nobody adopted, its key checked by the board's own group-key
+ * rule, so a key in any script is one (closure review of change
+ * pulse-project-order, finding 3). A project id has no colon, so the two
+ * never collide.
+ */
+export function isPulseOrderId(id: unknown): id is string {
+  if (typeof id !== "string") return false;
+  return id.startsWith(PULSE_OLD_ID_PREFIX)
+    ? isPulseGroupKey(id.slice(PULSE_OLD_ID_PREFIX.length))
+    : PULSE_PROJECT_ID_RE.test(id);
+}
+
+/** The pulse board's order: 1 to {@link PULSE_PROJECT_ORDER_MAX} distinct ids of the id shape. */
+function projectOrder(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= PULSE_PROJECT_ORDER_MAX &&
+    value.every(isPulseOrderId) &&
+    new Set(value).size === value.length
+  );
+}
 
 /** Language tags such as `en`, `ru` or `pt-BR`. */
 const LANGUAGE_RE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/;
@@ -103,6 +182,43 @@ export const SETTING_RULES: Readonly<Record<SettingKey, SettingRule>> = Object.f
     expected: "true or false",
     fallback: true,
   },
+  [SETTING_BOARD_CAPTURE]: boardSwitch("on"),
+  [SETTING_BOARD_SESSION_CARDS]: {
+    valid: intRange(0, 3),
+    expected: "an integer from 0 to 3",
+    fallback: 3,
+  },
+  [SETTING_BOARD_VAULT_BOARD]: boardSwitch("off"),
+  [SETTING_BOARD_VAULT_NOTES]: boardSwitch("on"),
+  [SETTING_BOARD_VAULT_CAP]: {
+    valid: intRange(50, 1000),
+    expected: "an integer from 50 to 1000",
+    fallback: 300,
+  },
+  [SETTING_BOARD_OBLIGATION_LEAD_DAYS]: boardPositive(7),
+  [SETTING_BOARD_DUE_SOON_DAYS]: boardPositive(3),
+  [SETTING_BOARD_INBOX_EXPIRY_DAYS]: boardPositive(30),
+  [SETTING_BOARD_QUIET_DAYS]: boardPositive(30),
+  [SETTING_BOARD_DONE_WINDOW_DAYS]: boardPositive(14),
+  [SETTING_BOARD_TRIGGER_DAILY_CAP]: boardPositive(3),
+  [SETTING_PULSE_LANGUAGE]: {
+    valid: (value) => typeof value === "string" && LANGUAGE_RE.test(value),
+    expected: "a language tag such as en or pt-BR",
+    fallback: null,
+  },
+  [SETTING_PULSE_PROJECT_ORDER]: {
+    valid: projectOrder,
+    expected: `a list of 1 to ${PULSE_PROJECT_ORDER_MAX} distinct project ids (letters, digits, - and _), outside for Outside projects, old:<key> for a group 2.2.0 wrote (the key as the board keys a folder)`,
+    fallback: null,
+  },
+  // The display names of the projects (change pulse-project-names, D1): a
+  // list key, so the fold checks it with `listValueRejection` and each
+  // entry with `settingEntryRejection`; this rule serves the settings table.
+  [SETTING_PULSE_PROJECT_NAMES]: {
+    valid: (value) => pulseNamesValueProblem(value) === null,
+    expected: `a list of 1 to ${PULSE_NAMES_MAX} entries <key> <name>, each key once`,
+    fallback: null,
+  },
 });
 
 function ruleOf(key: string): SettingRule | undefined {
@@ -121,6 +237,13 @@ function rejection(record: StoreRecord): string | null {
   if (recordAuthority(record) === null) return "missing or invalid authority";
   const key = record.body["key"];
   if (typeof key !== "string" || !SETTING_KEY_RE.test(key)) return "missing or invalid key";
+  // The pulse board's settings only the owner writes (change
+  // pulse-project-names, design D4.1: the order and the display names): a
+  // set, a seed, an unset or an entry of any other authority is ignored,
+  // whatever machine wrote it.
+  if (PULSE_OWNER_SETTINGS.has(key) && recordAuthority(record) !== "human") {
+    return `${key} is the owner's: a record of another authority is ignored`;
+  }
   if (record.kind === SETTING_UNSET_KIND) return null;
   if (record.kind === SETTING_ENTRY_KIND) return settingEntryRejection(record);
   if (!("value" in record.body) || record.body["value"] === null) return "value is required";
@@ -132,9 +255,33 @@ function rejection(record: StoreRecord): string | null {
   return null;
 }
 
+/** Whether `record` is a seed: a `setting-set` its writer marked `seeded: true`. */
+const isSeed = (record: StoreRecord): boolean =>
+  record.kind === SETTING_SET_KIND && record.body["seeded"] === true;
+
+/**
+ * The state of a key that holds seeds: the explicit register's when it
+ * holds a value; else the first seed in record order after the
+ * register's winning unset (every seed counts when there is none); else
+ * the register's removal. `place` is a record's place in record order.
+ */
+function seededState(
+  explicit: RegisterState<unknown> | undefined,
+  seeds: ReadonlyArray<RegisterEntry<unknown>>,
+  place: (entry: RegisterEntry<unknown>) => number,
+): RegisterState<unknown> {
+  const history = [...(explicit?.history ?? []), ...seeds].toSorted((a, b) => place(a) - place(b));
+  if (explicit !== undefined && !explicit.removed) return { ...explicit, history };
+  const after = explicit === undefined ? -1 : place(explicit.winner);
+  const holding = seeds.find((entry) => place(entry) > after);
+  if (holding === undefined) return { ...explicit!, history };
+  return { value: holding.value, removed: false, winner: holding, history };
+}
+
 /** Fold setting records (any order, duplicates allowed). */
 export function foldSettings(input: Iterable<StoreRecord>): SettingsFold {
   const { records } = prepareRecords(input);
+  const places = new Map(records.map((record, i) => [record.id, i]));
   const valid: StoreRecord[] = [];
   const listKeys = new Set<string>();
   const rejected: RejectedRecord[] = [];
@@ -155,6 +302,7 @@ export function foldSettings(input: Iterable<StoreRecord>): SettingsFold {
   }
   const registers = new RegisterSet<unknown>();
   const byListKey = new Map<string, StoreRecord[]>();
+  const seeds = new Map<string, RegisterEntry<unknown>[]>();
   for (const record of valid) {
     const key = record.body["key"] as string;
     if (listKeys.has(key)) {
@@ -164,10 +312,19 @@ export function foldSettings(input: Iterable<StoreRecord>): SettingsFold {
       continue;
     }
     const value = record.kind === SETTING_UNSET_KIND ? TOMBSTONE : record.body["value"];
-    registers.offer(key, { record, authority: recordAuthority(record)!, value });
+    const entry = { record, authority: recordAuthority(record)!, value };
+    if (isSeed(record)) {
+      const list = seeds.get(key) ?? [];
+      list.push(entry);
+      seeds.set(key, list);
+      continue;
+    }
+    registers.offer(key, entry);
   }
   const resolved = new Map<string, RegisterState<unknown>>();
   for (const key of registers.keys()) resolved.set(key, registers.get(key)!);
+  const place = (entry: RegisterEntry<unknown>): number => places.get(entry.record.id)!;
+  for (const [key, list] of seeds) resolved.set(key, seededState(resolved.get(key), list, place));
   const lists = new Map<string, ReadonlyMap<string, RegisterState<string>>>();
   for (const [key, list] of byListKey) {
     const folded = foldListSetting(key, list);
@@ -188,6 +345,17 @@ export function settingValue(fold: SettingsFold, key: string): unknown {
   const state = fold.settings.get(key);
   if (state !== undefined && !state.removed) return state.value;
   return ruleOf(key)?.fallback ?? null;
+}
+
+/**
+ * Whether the value of `key` in force was seeded (design D9): its
+ * winning record carries `seeded: true`, as the pulse board's write
+ * does for `pulse.language` from the owner's language. A record written
+ * by the settings command carries no mark, so an explicit set clears it.
+ */
+export function settingSeeded(fold: SettingsFold, key: string): boolean {
+  const state = fold.settings.get(key);
+  return state !== undefined && !state.removed && state.winner.record.body["seeded"] === true;
 }
 
 /** The resolved settings as plain JSON, for the state digest. */

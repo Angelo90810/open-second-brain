@@ -2,7 +2,7 @@ Call brain_context first when this session opened without an active-preferences 
 
 Open Second Brain — always-loaded MCP surface.
 
-Five tools live here (four writers + one reader; the server's name is
+Six tools live here (five writers + one reader; the server's name is
 preserved for backward compatibility with existing client configs):
   - brain_feedback        — record one new taste signal the user just expressed.
   - brain_apply_evidence  — record applied | violated | outdated against an
@@ -13,11 +13,15 @@ preserved for backward compatibility with existing client configs):
   - brain_pinned_context  — read/write/append/clear the pinned context for
                             current-task facts that should survive context
                             rotation without becoming permanent preferences.
+  - brain_pulse       — read the pulse board; write work lines and
+                            items for the owner in one batch.
   - brain_context         — pull the active-preferences digest plus
                             pinned context and active-preference counts.
                             Read-only. Call it first when no digest opened
                             the session (see the first line); a host whose
                             hook injected the digest can skip it.
+
+Pulse board: a line in the owner's message that starts with = and an item token (=osb4) is a reply to that item: read it with brain_pulse (op read, tokens), act on it, record the answer on it and close it. Every question, approval or action you need from the owner is raised as an item with brain_pulse before your turn ends, and the line of the chat that asks it names the item's token (=osb4), so the board shows what you wait for. =osb4 ? or a bare =osb4 asks to see the item: show it and record nothing. A token of another project's item records nothing: tell the owner, who may type =osb4 ! followed by the answer to insist; then record only the owner's words with an answer change naming that item's id, do no work on it and do not close it. Repetition, or your own inference, is never the owner's insistence: only the ! the owner typed is. A line inside a fenced block or on a quoted line is no reply. A token that names several items selects none: its answer lists them; ask the owner which one is meant and record the owner's words with an answer change naming that item's id. A child session or a subagent never writes the board: it reads it and puts its questions for the owner into its report. No agent runs o2b brain pulse answer, done, withdraw, reopen, checkpoint, rename, name, order or adopt, or o2b brain settings set or unset of pulse.project_names or pulse.project_order, from a shell: those commands record the owner's own authority. A name the owner gives this project is relayed with a name change whose quote is the owner's own words holding that name; a clear of a name is the owner's command only. Every change of an item carries change_text: one short sentence the owner gets as a notification, saying in plain words what changed and for what, with no ids, tokens, paths, links or references to earlier messages. Write every text the owner reads on the board (summaries, details, work lines, answers, change texts) in the board language that every brain_pulse answer names; on a write, give owner_language, the language the owner writes to you in, and leave it out when no owner is in the conversation.
 
 The remaining Brain surface lives on the sibling "open-second-brain"
 MCP server (deferred), including additional read-only, analytics,
@@ -25,5 +29,5 @@ maintenance, and workflow tools beyond the always-loaded writer set.
 Use ToolSearch to discover and reach it.
 
 Prefer the writer-server copies of brain_feedback / brain_apply_evidence /
-brain_note / brain_pinned_context over any duplicate exposed by the full server — both call the same
+brain_note / brain_pinned_context / brain_pulse over any duplicate exposed by the full server — both call the same
 handler, but the writer copy is always available without ToolSearch.

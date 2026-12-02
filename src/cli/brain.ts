@@ -176,6 +176,8 @@ import {
   cmdBrainWeekly,
   cmdBrainPermissions,
 } from "./brain/verbs/index.ts";
+import { cmdBrainPulse } from "./brain/verbs/pulse.ts";
+import { cmdBrainBoard } from "./brain/verbs/board.ts";
 
 /**
  * Brain verbs whose whole purpose is replaying records authored
@@ -522,8 +524,12 @@ export async function handleBrainSubcommand(argv: ReadonlyArray<string>): Promis
         return await cmdBrainRecurrence(rest);
       case "attention-flows":
         return await cmdBrainAttentionFlows(rest);
+      case "board":
+        return await cmdBrainBoard(rest);
       case "obligation":
         return await cmdBrainObligation(rest);
+      case "pulse":
+        return await cmdBrainPulse(rest);
       case "agenda":
         return await cmdBrainAgenda(rest);
       case "today":

@@ -234,17 +234,48 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
   },
   {
     id: "cli_symlinks",
-    label: "CLI symlinks",
+    label: "CLI entries and the launcher",
     location: WINDOWS
-      ? "%USERPROFILE%\\.local\\bin\\o2b.cmd, vault-log.cmd, o2b-hook.cmd (.cmd launchers, not symlinks)"
-      : "~/.local/bin/o2b, ~/.local/bin/vault-log, ~/.local/bin/o2b-hook",
+      ? "%USERPROFILE%\\.local\\bin\\o2b.cmd, vault-log.cmd, o2b-hook.cmd (.cmd launchers, not symlinks), leading to the launcher %LOCALAPPDATA%\\open-second-brain\\launcher (o2b.cmd, o2b-hook.cmd, vault-log.cmd and its pointer file) when the install is a Claude Code plugin cache"
+      : "~/.local/bin/o2b, ~/.local/bin/vault-log, ~/.local/bin/o2b-hook, leading to the launcher ${XDG_DATA_HOME:-~/.local/share}/open-second-brain/launcher (o2b, o2b-hook, vault-log and its pointer file) when the install is a Claude Code plugin cache",
     carries_memory: false,
-    created_by: "`o2b install-cli`",
-    removed_by: "`o2b uninstall --remove-cli`",
+    created_by:
+      "`o2b install-cli`; the SessionStart hook keeps the launcher's pointer and entries of a plugin-cache install",
+    removed_by: "`o2b uninstall --remove-cli` (the entries first, then the launcher folder)",
     note:
-      "Re-pointed automatically at SessionStart when a plugin update rotates the checkout they " +
-      "name, so they follow the installation rather than rotting with it.",
-    sources: ["src/cli/install-cli.ts", "src/cli/install-cli-windows.ts", "hooks/active-inject.ts"],
+      "The launcher holds one pointer naming the version folder to run; the entries follow that pointer, " +
+      "which only the installed version moves (a session of an earlier version leaves it), so a plugin " +
+      "update never leaves them dangling. A checkout or registry install links the entries to its own " +
+      "scripts and uses no launcher.",
+    sources: [
+      "src/cli/install-cli.ts",
+      "src/cli/install-cli-windows.ts",
+      "src/cli/launcher.ts",
+      "src/cli/launcher-entries.ts",
+      "src/cli/launcher-layout.ts",
+      "src/core/install/launcher-check.ts",
+      "hooks/active-inject.ts",
+    ],
+  },
+  {
+    id: "pulse_watch_unit",
+    label: "pulse board watch service unit",
+    location: WINDOWS
+      ? "none on Windows: a scheduled task you create yourself (docs/cli-reference.md)"
+      : "${XDG_CONFIG_HOME:-~/.config}/systemd/user/open-second-brain-pulse-watch.service on " +
+        "Linux, ~/Library/LaunchAgents/open-second-brain.pulse-watch.plist on macOS",
+    carries_memory: false,
+    created_by:
+      "`o2b install --target <t> --apply` and `o2b update`, on a machine on the brain store that " +
+      "serves the pulse board's web page or writes its Markdown page",
+    removed_by:
+      "`o2b uninstall --apply-local`, or the next `o2b install --apply` or `o2b update` once the " +
+      "machine needs the service no more (or OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO=false is set)",
+    note:
+      "The operating-system service that starts `o2b brain pulse watch` at login and restarts it " +
+      "on failure. It holds the installed command, the machine config's path and a PATH, never " +
+      "vault text.",
+    sources: ["src/core/pulse/watch-unit.ts", "src/cli/install/pulse-watch-unit.ts"],
   },
   {
     id: "codex_instruction_fence",
@@ -419,14 +450,17 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
     carries_memory: true,
     created_by:
       "a render pass on the view writer device (o2b view render, the end of a dream pass, or the " +
-      "session-start hook at most once an hour), only when a view folder is configured",
+      "session-start hook at most once an hour), only when a view folder is configured; " +
+      "pulse.md also after a change of the pulse board on that device",
     removed_by:
       "deleting the pages yourself; the next render on the view writer writes them again from " +
       "the store, and edits already rendered are kept as store records",
     note:
       "Readable Markdown pages (about-me.md, decisions.md, history/) rendered from the brain " +
       "store by the one view writer device. The folder may be inside the vault or anywhere else; " +
-      "a folder inside the store is refused. Edits made to a page become human records in the store.",
+      "a folder inside the store is refused. Edits made to a page become human records in the " +
+      "store, except pulse.md, the pulse board's read-only page, whose edits are " +
+      "overwritten and never read.",
     sources: ["src/core/view/target.ts"],
   },
   {
@@ -438,7 +472,8 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
     carries_memory: true,
     created_by:
       "the first write to a brain store from this machine, the first search index build while a " +
-      "brain store is in use, the first failed or skipped dual write (dual-write.json), or the " +
+      "brain store is in use, the first failed or skipped dual write (dual-write.json), the " +
+      "first pulse board call or session start that reads the board (pulse/), or the " +
       "first automatic store migration attempt for a vault (auto-migration/<vault key>/)",
     removed_by:
       "deleting that directory yourself while nothing writes to the store; locks and the clock " +
@@ -453,9 +488,28 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
       "a copy of every indexed chunk), in one directory per store id, plus dual-write.json, the " +
       "counter of failed or skipped dual writes the doctor reports, and the human view writer's " +
       "state (render intents, page stats, the hourly hook stamp) with the hook audit of fail-open " +
-      "paths, and, per vault, the automatic store migration's worker lock, the record of its last " +
-      "failed or waiting attempt and its one-time success notice (auto-migration/<vault key>/). " +
-      "It is never synced and never " +
+      "paths, the pulse board's snapshot (pulse/board.json, the folded board, rebuilt " +
+      "from the store when it is missing) and the index of its item spellings beside it " +
+      "(pulse/spellings.json, written with the snapshot), and its locks (pulse/write for numbers and " +
+      "appends, pulse/refresh for the snapshot), on a machine whose config names an " +
+      "pulse_command the change command's files (pulse/trigger-pending.json, the queue " +
+      "of changes not yet sent; pulse/trigger-state.json, which dispatcher runs; " +
+      "pulse/trigger.log, its failures, last 200 lines; pulse/trigger-run.log, the " +
+      "dispatcher's own error output), the watch service's files (pulse/watch-state.json, " +
+      "which service runs and where its web page is; pulse/watch.log, its last 200 lines; " +
+      "pulse/watch-run.log, its error output when started in the background; pulse/wake, its " +
+      "wake channel; pulse/web-secret, mode 0600, the secret its port proof uses; " +
+      "pulse/web-port, the port it bound last), " +
+      "and, per vault, the automatic store migration's worker lock, the record of its last " +
+      "failed or waiting attempt and its one-time success notice (auto-migration/<vault key>/), " +
+      "and the task board's ledger of the session logs the dream offered (board/scanned.json: " +
+      "paths, turn numbers and hashes, no text) and the last day the session start needed no " +
+      "read of the board for its quiet questions (board/quiet-notice-day: a date, nothing else, " +
+      "removed when a quiet question can open or the private partition is left), and the " +
+      "board's HTML page with its open stamp, lock and staging folder (board/board.html, " +
+      "board/html-opened.json, board/html-open.lock, board/html-stage/: the whole local board, " +
+      "mode 0600, removed when the private partition is left or lost). It is never " +
+      "synced and never " +
       "lives inside the store, so another machine never sees a lock or a clock of this one.",
     sources: [
       "src/core/store/store-paths.ts",
@@ -463,6 +517,10 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
       "src/core/search/brain-store/location.ts",
       "src/core/view/auto-render.ts",
       "src/core/store-migration/auto-state.ts",
+      "src/core/board/scan-ledger.ts",
+      "src/core/board/quiet-notice-day.ts",
+      "src/core/board/render-html.ts",
+      "src/core/board/html-state.ts",
     ],
   },
 ]);
@@ -481,10 +539,49 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
  */
 export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Map([
   [
+    "src/mcp/brain/pulse-tools.ts",
+    "it reads the home folder only to find the calling session's own log for a relayed rename " +
+      "of the pulse board (design D3), whose quote it looks for; it reads that log and writes " +
+      "nothing outside the vault or the brain store",
+  ],
+  [
+    "src/core/board/obsidian.ts",
+    "it only checks whether the per-user obsidian.json exists in its known places (XDG_CONFIG_HOME, " +
+      "the home folder), to tell whether Obsidian is present (task-board design D11.2); it reads " +
+      "no file's contents and writes nothing outside the vault",
+  ],
+  [
+    "src/core/board/show.ts",
+    "it reads the home folder only to hand it to the Obsidian presence check of show the board " +
+      "(task-board design D11.2), which checks a file's existence; it writes nothing outside the " +
+      "vault beyond the HTML page the publisher owns",
+  ],
+  [
+    "src/cli/brain/verbs/board.ts",
+    "it reads the home folder only to hand it to the board's project resolver, which refuses " +
+      "it as a project (task-board design D27.3); it writes nothing outside the vault",
+  ],
+  [
+    "src/mcp/brain/board-tools.ts",
+    "it reads the home folder only to hand it to the board's project resolver, which refuses " +
+      "it as a project (task-board design D27.3); it writes nothing outside the vault",
+  ],
+  [
+    "hooks/lib/agent-context-blocks.ts",
+    "it reads the home folder only to hand it to the board's project resolver, which refuses " +
+      "it as a project (task-board design D27.3); it writes nothing outside the vault",
+  ],
+  [
     "scripts/pack-manifest.ts",
     "a maintainer and CI script: it unpacks a release tarball into a temp-rooted scratch " +
       "directory to check its file list and removes that directory; it never runs on a user's " +
       "machine as part of the product",
+  ],
+  [
+    "scripts/pulse-web-icons.ts",
+    "a maintainer script: it renders the pulse page's application icons in one temp-rooted " +
+      "scratch directory, writes them into the repository's own source folder and removes the " +
+      "scratch directory; it never runs on a user's machine as part of the product",
   ],
   [
     "scripts/registry-smoke.ts",
@@ -657,6 +754,13 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
       "inventory, whose rows are enumerated in their own census",
   ],
   [
+    "src/core/board/dream-reads.ts",
+    "it names this machine's home folder only as the host context of the session roots " +
+      "`host-facts.ts` declares, as `discoverSessions` does, so the board's dream step can " +
+      "read the session logs there before the pass. The agent runtimes wrote those logs and " +
+      "own them; this module reads them and writes nothing",
+  ],
+  [
     "src/core/install/session-paths.ts",
     "it answers `InstallAdapter.sessionPaths` by resolving the session roots `host-facts.ts` " +
       "declares against the home and environment already carried on `InstallEnv`. The agent " +
@@ -705,6 +809,43 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
  */
 export const SOURCES_INVISIBLE_TO_THE_SWEEP: ReadonlyMap<string, string> = new Map([
   [
+    "src/cli/launcher.ts",
+    "the launcher folder is `launcherDir(dirs)` of src/cli/launcher-layout.ts and the bin folder is " +
+      "`userBinDir(dirs)` of core/platform-dirs.ts (swept); this module builds no root of its own, " +
+      "so it carries no home or XDG token to match on",
+  ],
+  [
+    "src/cli/launcher-entries.ts",
+    "it moves and classifies entries of the bin directory its caller hands it and writes the " +
+      "launcher's `.cmd` entry form beside them; the folder's root arrives from the caller, so " +
+      "there is no home or XDG token in this file's own source",
+  ],
+  [
+    "src/cli/launcher-layout.ts",
+    "the launcher folder is `join(dataBaseDir(dirs), ...)` of core/platform-dirs.ts, which IS swept " +
+      "and holds the XDG tokens; this module only appends the product's folder names to that root",
+  ],
+  [
+    "src/core/board/render-html.ts",
+    "writes under the per-store device state through `deviceStateDirFor`, whose root the sweep " +
+      "resolves from the store",
+  ],
+  [
+    "src/core/board/html-state.ts",
+    "writes under the per-store device state through `deviceStateDirFor`, whose root the sweep " +
+      "resolves from the store",
+  ],
+  [
+    "src/core/board/scan-ledger.ts",
+    "writes under the per-store device state through `deviceStateDirFor`, whose root the sweep " +
+      "resolves from the store",
+  ],
+  [
+    "src/core/board/quiet-notice-day.ts",
+    "writes and removes the quiet notice's day state under the per-store device state through " +
+      "`deviceStateDirFor`, whose root the sweep resolves from the store",
+  ],
+  [
     "src/core/view/auto-render.ts",
     "the view writer's hook stamp and fail-open hook audit sit below " +
       "`deviceStateDirFor(<store id>)` from `store/store-paths.ts`, so there is no home or XDG " +
@@ -724,7 +865,8 @@ export const SOURCES_INVISIBLE_TO_THE_SWEEP: ReadonlyMap<string, string> = new M
   ],
   [
     "src/cli/install-cli.ts",
-    "it still writes the launchers, but the bin directory it writes into now comes from " +
+    "it writes the launchers and, for a plugin-cache install, calls `keepLauncher` in src/cli/launcher.ts " +
+      "(attributed to the `cli_symlinks` row), but the bin directory it writes into comes from " +
       "`userBinDir()` in `core/platform-dirs.ts` (so POSIX and native Windows agree on it), which " +
       "leaves no home or `.local` token in this file for the sweep to match on",
   ],
@@ -792,9 +934,10 @@ export const SOURCES_INVISIBLE_TO_THE_SWEEP: ReadonlyMap<string, string> = new M
   ],
   [
     "hooks/active-inject.ts",
-    "it re-points the CLI symlinks by calling `healCliSymlinks` in src/cli/install-cli.ts, which " +
-      "is swept and attributed to this same row; the hook names no path of its own, so the " +
-      "location is covered by the module that builds it",
+    "it keeps the launcher of a plugin-cache install by calling `keepCliLauncher` in " +
+      "src/cli/install-cli.ts, which hands over to src/cli/launcher.ts (both attributed to this " +
+      "same row); the hook names no path of its own, so the location is covered by the modules " +
+      "that build it",
   ],
   [
     "src/cli/search-cron-template.ts",

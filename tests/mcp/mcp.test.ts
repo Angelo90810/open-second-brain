@@ -19,6 +19,10 @@ import { PARTNER_CODEGRAPH_DISABLED_ENV } from "../../src/core/config.ts";
 import { bootstrapBrain } from "../../src/core/brain/init.ts";
 import { appendLogEvent } from "../../src/core/brain/log.ts";
 import { BRAIN_LOG_EVENT_KIND } from "../../src/core/brain/types.ts";
+import { pinHome } from "../helpers/temp-dir.ts";
+
+// The doctor's `cli_launcher` check reads the bin folder of the home HOME names.
+pinHome("osb-mcp-test-home-");
 
 let tmp: string;
 const savedEnv: Record<string, string | undefined> = {};
@@ -212,6 +216,8 @@ describe("tool listing", () => {
         "brain_dream",
         // The dream owner: status, take and release (agent-neutral dream).
         "brain_dream_owner",
+        // The pulse board: what the agents need from the owner (pulse board change).
+        "brain_pulse",
         "brain_intent_review",
         "brain_retention",
         "brain_review_candidates",
@@ -386,6 +392,8 @@ describe("tool listing", () => {
         "brain_token_impact",
         // Topics (brain-store-and-topics phase 3).
         "brain_topic",
+        // The task board (task-board): this machine's private board, local reach only.
+        "brain_board",
       ].toSorted(),
     );
     // Explicit grep: legacy writable tools are no longer advertised.
@@ -882,6 +890,7 @@ describe("serveStdioFromString respects scope+name", () => {
       "brain_feedback",
       "brain_note",
       "brain_pinned_context",
+      "brain_pulse",
     ]);
   });
 

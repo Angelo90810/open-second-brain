@@ -11,15 +11,22 @@
  * A few settings are native to the store and have no `_brain.yaml` home
  * ({@link STORE_NATIVE_SETTINGS}): they keep their own key (no `brain.`
  * prefix), are written as store records on every machine, and carry their
- * own validator.
+ * own validator. The task board's eleven settings are among them, built
+ * from `BOARD_SETTINGS` and the settings fold's rules.
  */
 
+import { BOARD_SETTINGS } from "../../board/constants.ts";
+import { pulseNamesValueProblem } from "../../pulse/name-rule.ts";
 import { SETTING_RULES } from "../../store/fold-settings.ts";
 import {
+  SETTING_PULSE_LANGUAGE,
+  SETTING_PULSE_PROJECT_NAMES,
+  SETTING_PULSE_PROJECT_ORDER,
   SETTING_DREAM_APPLY_DRAFTS,
   SETTING_DREAM_AUTO,
   SETTING_SILENT_DEVICE_DAYS,
   SETTING_VIEW_LANGUAGE,
+  type SettingKey,
 } from "../../store/constants.ts";
 import {
   parsePermissionsDocumentText,
@@ -79,8 +86,32 @@ export interface StoreNativeSetting {
   readonly operatorOnly?: true;
 }
 
+/**
+ * The task board's shared settings (design D14; change task-board, 9.0):
+ * one entry per key of `BOARD_SETTINGS`, checked by the settings fold's own
+ * rule and defaulting to its fallback, so the names, the validators and the
+ * defaults each have one source. None is operator-only: they hold no
+ * safety boundary and no board content, and they reach a caller as every
+ * other store-native setting does.
+ */
+function boardSettings(): Record<string, StoreNativeSetting> {
+  const out: Record<string, StoreNativeSetting> = {};
+  for (const { key } of BOARD_SETTINGS) {
+    if (!Object.hasOwn(SETTING_RULES, key)) {
+      throw new Error(`the board setting ${key} has no rule in the settings fold`);
+    }
+    const rule = SETTING_RULES[key as SettingKey];
+    out[key] = {
+      invalid: (value: unknown) => (rule.valid(value) ? null : `${key} must be ${rule.expected}`),
+      default: rule.fallback,
+    };
+  }
+  return out;
+}
+
 /** The store-native settings, by name (which is also the store key). */
 export const STORE_NATIVE_SETTINGS: Readonly<Record<string, StoreNativeSetting>> = Object.freeze({
+  ...boardSettings(),
   [SETTING_VIEW_LANGUAGE]: {
     invalid: (value: unknown) =>
       SETTING_RULES[SETTING_VIEW_LANGUAGE].valid(value) && isViewLanguage(value as string)
@@ -141,6 +172,45 @@ export const STORE_NATIVE_SETTINGS: Readonly<Record<string, StoreNativeSetting>>
         ? null
         : `${SETTING_SILENT_DEVICE_DAYS} must be ${SETTING_RULES[SETTING_SILENT_DEVICE_DAYS].expected}`,
     default: SETTING_RULES[SETTING_SILENT_DEVICE_DAYS].fallback,
+    operatorOnly: true,
+  },
+  // The language of the pulse board's text (change pulse-board,
+  // design D14; change pulse-repair, design D9). Only the shape of the tag
+  // is checked: the fixed words come from the board's own tables, the
+  // record texts are written by people and agents. Not set, the board is
+  // en (view.language is no fallback) until an agent's write that names
+  // the owner's language seeds it, marked seeded; a set by hand clears the
+  // mark.
+  [SETTING_PULSE_LANGUAGE]: {
+    invalid: (value: unknown) =>
+      SETTING_RULES[SETTING_PULSE_LANGUAGE].valid(value)
+        ? null
+        : `${SETTING_PULSE_LANGUAGE} must be ${SETTING_RULES[SETTING_PULSE_LANGUAGE].expected}`,
+    default: SETTING_RULES[SETTING_PULSE_LANGUAGE].fallback,
+  },
+  // The owner's order of the projects on the pulse board (change
+  // pulse-project-order, design D1): project ids, `outside` for "Outside
+  // projects". Operator-only: the owner sets it from the page, with
+  // `o2b brain pulse order` or here; an agent never does.
+  [SETTING_PULSE_PROJECT_ORDER]: {
+    invalid: (value: unknown) =>
+      SETTING_RULES[SETTING_PULSE_PROJECT_ORDER].valid(value)
+        ? null
+        : `${SETTING_PULSE_PROJECT_ORDER} must be ${SETTING_RULES[SETTING_PULSE_PROJECT_ORDER].expected}`,
+    default: SETTING_RULES[SETTING_PULSE_PROJECT_ORDER].fallback,
+    operatorOnly: true,
+  },
+  // The display names of the projects on the pulse board (change
+  // pulse-project-names, design D1, D4.1): entries `<key> <name>`, folded
+  // per entry. Operator-only: the owner sets them with
+  // `o2b brain pulse name`, by an agent's relay of the owner's own words,
+  // or here; an agent never does through this table.
+  [SETTING_PULSE_PROJECT_NAMES]: {
+    invalid: (value: unknown) => {
+      const problem = pulseNamesValueProblem(value);
+      return problem === null ? null : `${SETTING_PULSE_PROJECT_NAMES} must be ${problem}`;
+    },
+    default: SETTING_RULES[SETTING_PULSE_PROJECT_NAMES].fallback,
     operatorOnly: true,
   },
 });

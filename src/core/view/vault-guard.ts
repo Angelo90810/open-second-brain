@@ -14,7 +14,10 @@
  *
  * When the view folder is the vault root itself, only the names the view
  * writer owns are refused: its pages, their sync-conflict copies, its
- * temp files and its folders (history, topics, reports, sources).
+ * temp files and its folders (history, topics, reports, sources), and the
+ * board family's names (`board.md`, `board.base`, `board-cards/`,
+ * `board-projects/`, plain or prefixed; `isBoardFamilyPath` of
+ * `board-names.ts` decides, case-folded on every platform).
  *
  * A topic page is never written by a note tool (spec `topics` "Direct
  * page write is refused"): the refusal for a path in the topics folder
@@ -29,6 +32,7 @@ import { syncConflictOriginalName } from "../brain/ledger-shards.ts";
 import { toPosix } from "../path-safety.ts";
 import {
   VIEW_ABOUT_ME_PAGE,
+  VIEW_PULSE_PAGE,
   VIEW_DECISIONS_PAGE,
   VIEW_HISTORY_DIR,
   VIEW_PAGE_EXT,
@@ -37,6 +41,7 @@ import {
   VIEW_TEMP_PREFIX,
   VIEW_TOPICS_DIR,
 } from "./constants.ts";
+import { isBoardFamilyPath } from "./board-names.ts";
 import { isRetiringPageShape } from "./page-path.ts";
 import { configuredViewTargetDir } from "./target.ts";
 
@@ -87,7 +92,7 @@ export function viewFolderInVault(vault: string, configPath?: string): string | 
   }
 }
 
-const PAGE_STEMS = [VIEW_ABOUT_ME_PAGE, VIEW_DECISIONS_PAGE].map((page) =>
+const PAGE_STEMS = [VIEW_ABOUT_ME_PAGE, VIEW_DECISIONS_PAGE, VIEW_PULSE_PAGE].map((page) =>
   page.slice(0, -VIEW_PAGE_EXT.length),
 );
 
@@ -177,6 +182,8 @@ export function isInViewFolder(
   const path = fold(posix.normalize(relPath)).replace(/\/+$/, "");
   const view = fold(viewRel);
   if (view === "" || view === ".") {
+    // The board family's names are the view's at the root (design D13 "Owned names").
+    if (isBoardFamilyPath("", relPath)) return true;
     const top = path.split("/")[0] ?? "";
     if (SHARED_ROOT_DIRS.has(top)) return isSharedRootViewPath(path, opts.container === true);
     return isViewName(top);
