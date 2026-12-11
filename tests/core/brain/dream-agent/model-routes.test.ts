@@ -16,7 +16,7 @@ import {
   timelineOf,
   type OriginSources,
 } from "../../../../src/core/brain/dream-queue/model-routes.ts";
-import { readEnvFileKey } from "../../../../src/core/brain/dream-queue/openai-agent.ts";
+import { missingAnswerFields, modelTools, noteAnswerShapes, readEnvFileKey } from "../../../../src/core/brain/dream-queue/openai-agent.ts";
 import { runAdmits } from "../../../../src/core/brain/dream-queue/serve.ts";
 import type { DreamWorkItem } from "../../../../src/core/brain/dream-queue/fold.ts";
 import { tempDirs } from "../../../helpers/temp-dir.ts";
@@ -201,5 +201,45 @@ describe("openai agent key", () => {
     expect(readEnvFileKey(path, "EMPTY")).toBeNull();
     expect(readEnvFileKey(path, "NOPE")).toBeNull();
     expect(readEnvFileKey(join(dir, "missing"), "MY_KEY")).toBeNull();
+  });
+});
+
+describe("openai agent answer guard", () => {
+  test("an answer without the field its item's shape names is not sent", () => {
+    const shapes = new Map<string, string>();
+    noteAnswerShapes(
+      JSON.stringify({ item: { id: "a", answer_shape: { type: "choice", answer_with: "value" } } }),
+      shapes,
+    );
+    noteAnswerShapes(JSON.stringify({ items: [{ id: "b", answer_shape: { answer_with: "text" } }] }), shapes);
+    expect(missingAnswerFields({ id: "a", generation: 1, model: "m" }, shapes)).toContain('item a needs "value"');
+    expect(missingAnswerFields({ id: "a", value: "blue" }, shapes)).toBeNull();
+    expect(missingAnswerFields({ answers: [{ id: "b", text: "" }], model: "m" }, shapes)).toContain('"text"');
+    expect(missingAnswerFields({ answers: [{ id: "b", text: "ok" }] }, shapes)).toBeNull();
+    expect(missingAnswerFields({ id: "unknown" }, shapes)).toBeNull();
+  });
+});
+
+describe("openai agent tools", () => {
+  test("the single answer tool is offered as two tools that each require their field", () => {
+    const tools = modelTools([
+      { name: "dream_work_take", inputSchema: { type: "object", properties: {} } },
+      {
+        name: "dream_work_answer",
+        inputSchema: {
+          type: "object",
+          properties: { id: { type: "string" }, generation: { type: "number" }, value: {}, text: { type: "string" }, model: { type: "string" } },
+          required: ["id", "generation", "model"],
+        },
+      },
+    ]);
+    expect(tools.map((t) => t.function.name)).toEqual(["dream_work_take", "dream_work_answer_choice", "dream_work_answer_text"]);
+    const choice = tools[1]!.function.parameters as { properties: Record<string, { type?: string }>; required: string[] };
+    expect(choice.required).toContain("value");
+    expect(choice.properties["value"]!.type).toBe("string");
+    expect("text" in choice.properties).toBe(false);
+    const text = tools[2]!.function.parameters as { properties: Record<string, unknown>; required: string[] };
+    expect(text.required).toContain("text");
+    expect("value" in text.properties).toBe(false);
   });
 });

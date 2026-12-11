@@ -15,7 +15,7 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
 export interface OpenAiAgentOptions {
   readonly baseUrl: string;
@@ -161,6 +161,11 @@ export async function runOpenAiAgent(
   env: Readonly<Record<string, string | undefined>> = process.env,
   log: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
 ): Promise<number> {
+  // O2B_OPENAI_AGENT_TRACE=<file>: the model's turns and the tool results, never the key.
+  const tracePath = env["O2B_OPENAI_AGENT_TRACE"];
+  const trace = (line: string): void => {
+    if (tracePath) appendFileSync(tracePath, `${line}\n`);
+  };
   const key = env[options.keyEnv] ?? (options.envFile !== null ? readEnvFileKey(options.envFile, options.keyEnv) : null);
   if (key === null || key === undefined || key === "") {
     log(`openai agent: no API key (${options.keyEnv} is not set)`);
@@ -183,14 +188,7 @@ export async function runOpenAiAgent(
     });
     mcp.notify("notifications/initialized");
     const listed = (await mcp.request("tools/list")) as { tools?: McpTool[] };
-    const tools = (listed.tools ?? []).map((t) => ({
-      type: "function" as const,
-      function: {
-        name: t.name,
-        description: t.description ?? "",
-        parameters: t.inputSchema ?? { type: "object", properties: {} },
-      },
-    }));
+    const tools = modelTools(listed.tools ?? []);
     const messages: ChatMessage[] = [
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: options.prompt },
@@ -200,6 +198,7 @@ export async function runOpenAiAgent(
       authorization: `Bearer ${key}`,
     };
     if (options.sessionHeader !== null) headers[options.sessionHeader] = randomUUID();
+    const answerWith = new Map<string, string>();
     const url = `${options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
     for (let turn = 0; turn < options.maxTurns; turn++) {
       // oxlint-disable-next-line no-await-in-loop -- one model turn after another
@@ -223,6 +222,7 @@ export async function runOpenAiAgent(
         return 1;
       }
       const calls = message.tool_calls ?? [];
+      trace(`MODEL ${JSON.stringify({ content: message.content ?? null, tool_calls: calls })}`);
       messages.push({
         role: "assistant",
         content: message.content ?? null,
@@ -236,15 +236,24 @@ export async function runOpenAiAgent(
         } catch {
           args = {};
         }
+        const realName = call.function.name in SPLIT_ANSWER ? SINGLE_ANSWER_TOOL : call.function.name;
         // The answer names the model that wrote it: this session's model, whatever the model says.
-        if ("model" in args || /answer/.test(call.function.name)) args["model"] = options.model;
+        if ("model" in args || /answer/.test(realName)) args["model"] = options.model;
         let text: string;
-        try {
-          // oxlint-disable-next-line no-await-in-loop -- the server takes one call at a time
-          text = resultText(await mcp.request("tools/call", { name: call.function.name, arguments: args }));
-        } catch (e) {
-          text = `error: ${(e as Error).message}`;
+        const missing = missingAnswerFields(args, answerWith);
+        if (missing !== null) {
+          // Never sent: an answer without its field would cost the item an attempt.
+          text = `error: not sent. ${missing}`;
+        } else {
+          try {
+            // oxlint-disable-next-line no-await-in-loop -- the server takes one call at a time
+            text = resultText(await mcp.request("tools/call", { name: realName, arguments: args }));
+          } catch (e) {
+            text = `error: ${(e as Error).message}`;
+          }
+          noteAnswerShapes(text, answerWith);
         }
+        trace(`RESULT ${text.slice(0, 2000)}`);
         messages.push({ role: "tool", tool_call_id: call.id, content: text });
       }
     }
@@ -254,3 +263,120 @@ export async function runOpenAiAgent(
     mcp.close();
   }
 }
+
+/** Remember the field each served item is answered with (`answer_shape.answer_with`). */
+export function noteAnswerShapes(text: string, into: Map<string, string>): void {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return;
+  }
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (typeof v !== "object" || v === null) return;
+    const o = v as Record<string, unknown>;
+    const shape = o["answer_shape"] as { answer_with?: unknown } | undefined;
+    if (typeof o["id"] === "string" && typeof shape?.answer_with === "string") into.set(o["id"], shape.answer_with);
+    for (const x of Object.values(o)) walk(x);
+  };
+  walk(parsed);
+}
+
+/**
+ * What an answer call lacks, in words for the model, or `null`: each
+ * answer of a served item must carry the field its shape names. Some
+ * models drop a property whose schema has no type (`value`).
+ */
+export function missingAnswerFields(
+  args: Record<string, unknown>,
+  answerWith: ReadonlyMap<string, string>,
+): string | null {
+  const entries = Array.isArray(args["answers"]) ? (args["answers"] as unknown[]) : [args];
+  const lacks: string[] = [];
+  for (const e of entries) {
+    if (typeof e !== "object" || e === null) continue;
+    const a = e as Record<string, unknown>;
+    const id = typeof a["id"] === "string" ? a["id"] : null;
+    const field = id === null ? undefined : answerWith.get(id);
+    if (field === undefined) continue;
+    const v = a[field];
+    if (v === undefined || v === null || v === "") lacks.push(`item ${id} needs "${field}"`);
+  }
+  return lacks.length === 0
+    ? null
+    : `${lacks.join("; ")}: put the answer itself in that field (for a choice, one of the options as "value"; for text, "text") and call again.`;
+}
+
+/**
+ * The schema handed to the model, with `type: "string"` on every property
+ * that names no type (the answer's `value`): some models never fill a
+ * property whose schema has no type. Choice options are strings.
+ */
+export function typedSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const walk = (v: unknown, isProperty: boolean): unknown => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, false));
+    if (typeof v !== "object" || v === null) return v;
+    const o = v as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(o)) {
+      if (k === "properties" && typeof x === "object" && x !== null && !Array.isArray(x)) {
+        out[k] = Object.fromEntries(Object.entries(x).map(([name, p]) => [name, walk(p, true)]));
+      } else {
+        out[k] = walk(x, false);
+      }
+    }
+    if (isProperty && !("type" in out) && !("anyOf" in out) && !("oneOf" in out) && !("$ref" in out)) out["type"] = "string";
+    return out;
+  };
+  return walk(schema, false) as Record<string, unknown>;
+}
+
+const SINGLE_ANSWER_TOOL = "dream_work_answer";
+/** The model-facing halves of the single answer tool, by the field each one requires. */
+const SPLIT_ANSWER: Readonly<Record<string, "value" | "text">> = {
+  dream_work_answer_choice: "value",
+  dream_work_answer_text: "text",
+};
+
+/**
+ * The tools as the model sees them. The single answer tool, whose `value`
+ * and `text` are both optional, is offered as two tools that each require
+ * their field: some models never fill an optional field otherwise. Calls
+ * to either go to the single tool.
+ */
+export function modelTools(tools: ReadonlyArray<McpTool>): Array<{
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}> {
+  const out: Array<{ type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }> = [];
+  for (const t of tools) {
+    const schema = typedSchema(t.inputSchema ?? { type: "object", properties: {} });
+    const props = (schema["properties"] ?? {}) as Record<string, unknown>;
+    if (t.name === SINGLE_ANSWER_TOOL && "value" in props && "text" in props) {
+      for (const [name, field] of Object.entries(SPLIT_ANSWER)) {
+        const other = field === "value" ? "text" : "value";
+        const { [other]: _dropped, ...kept } = props;
+        const required = [...new Set([...((schema["required"] as string[] | undefined) ?? []), field])];
+        out.push({
+          type: "function",
+          function: {
+            name,
+            description:
+              field === "value"
+                ? 'Answer a taken item whose answer_with is "value": put exactly one of its options in "value".'
+                : 'Answer a taken item whose answer_with is "text": put the answer text in "text".',
+            parameters: { ...schema, properties: kept, required },
+          },
+        });
+      }
+      continue;
+    }
+    out.push({ type: "function", function: { name: t.name, description: t.description ?? "", parameters: schema } });
+  }
+  return out;
+}
+
