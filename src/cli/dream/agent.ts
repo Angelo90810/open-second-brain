@@ -21,12 +21,15 @@ import {
 import {
   DREAM_AGENT_COMMAND_KEY,
   DREAM_AGENT_FALLBACKS_KEY,
+  dreamAgentEnvName,
   parseDreamAgentCommand,
   resolveDreamAgentConfig,
   type DreamAgentCommand,
 } from "../../core/brain/dream-queue/agent-config.ts";
 import { checkDreamAgent } from "../../core/brain/dream-queue/agent-check.ts";
 import { o2bCommand } from "../../core/maintenance/o2b-command.ts";
+import { DREAM_AGENT_ROUTES_KEY, parseDreamAgentRoutes } from "../../core/brain/dream-queue/model-routes.ts";
+import { runOpenAiAgent } from "../../core/brain/dream-queue/openai-agent.ts";
 import { dreamAgentPresetNames } from "../../core/brain/dream-queue/agent-presets.ts";
 import {
   dreamAgentVerification,
@@ -38,7 +41,9 @@ import { sortedReplacer } from "../helpers.ts";
 export const DREAM_AGENT_USAGE = [
   "usage: o2b dream agent [show] [--config <file>] [--json]",
   "       o2b dream agent set <preset | JSON array> [--fallback <preset | JSON array> ...] [--config <file>]",
-  "       o2b dream agent check [--command <preset | JSON array>] [--config <file>] [--json]",
+  "       o2b dream agent check [--command <preset | JSON array>] [--route <n> --model <id>] [--config <file>] [--json]",
+  "       o2b dream agent routes [--config <file>] [--json]",
+  "       o2b dream agent openai --base-url <url> --model <id> --mcp-config <file> --prompt <text> [--key-env <NAME>] [--env-file <file>] [--session-header <name>]",
 ].join("\n");
 
 const EXIT = Object.freeze({ ok: 0, failed: 1 } as const);
@@ -57,6 +62,15 @@ export async function cmdAgent(argv: ReadonlyArray<string>): Promise<number> {
     fallback: { type: "string-array" },
     config: { type: "string" },
     json: { type: "boolean" },
+    route: { type: "string" },
+    model: { type: "string" },
+    "base-url": { type: "string" },
+    "mcp-config": { type: "string" },
+    prompt: { type: "string" },
+    "key-env": { type: "string" },
+    "env-file": { type: "string" },
+    "session-header": { type: "string" },
+    "max-turns": { type: "string" },
   });
   const configPath = (flags["config"] as string | undefined) ?? defaultConfigPath();
   const json = flags["json"] === true;
@@ -73,7 +87,30 @@ export async function cmdAgent(argv: ReadonlyArray<string>): Promise<number> {
   }
   if (verb === "check") {
     if (positional.length > 1) throw new CliError(`unexpected argument: ${positional[1]}`);
+    const route = flags["route"] as string | undefined;
+    if (route !== undefined) {
+      return await checkRoute(configPath, route, flags["model"] as string | undefined, json);
+    }
     return await check(configPath, flags["command"] as string | undefined, json);
+  }
+  if (verb === "routes") return routesShow(configPath, json);
+  if (verb === "openai") {
+    const need = (name: string): string => {
+      const v = flags[name] as string | undefined;
+      if (v === undefined || v === "") throw new CliError(`agent openai needs --${name}`);
+      return v;
+    };
+    return await runOpenAiAgent({
+      baseUrl: need("base-url"),
+      model: need("model"),
+      mcpConfig: need("mcp-config"),
+      prompt: need("prompt"),
+      keyEnv: (flags["key-env"] as string | undefined) ?? "OPENAI_API_KEY",
+      envFile: (flags["env-file"] as string | undefined) ?? null,
+      sessionHeader: (flags["session-header"] as string | undefined) ?? null,
+      maxTurns: Number(flags["max-turns"] ?? 80) || 80,
+      requestTimeoutMs: 180_000,
+    });
   }
   throw new CliError(`unknown agent verb: ${verb}`);
 }
@@ -192,3 +229,57 @@ async function check(configPath: string, raw: string | undefined, json: boolean)
   }
   return result.ok ? EXIT.ok : EXIT.failed;
 }
+
+// ---------------------------------------------------------------------------
+// Fork (Angelo90810): model routes
+// ---------------------------------------------------------------------------
+
+function readRoutes(configPath: string) {
+  const errors: string[] = [];
+  const raw =
+    process.env[dreamAgentEnvName(DREAM_AGENT_ROUTES_KEY)] ??
+    discoverConfig(configPath).data[DREAM_AGENT_ROUTES_KEY] ??
+    null;
+  const routes = parseDreamAgentRoutes(raw, errors);
+  return { routes, errors };
+}
+
+function routesShow(configPath: string, json: boolean): number {
+  const { routes, errors } = readRoutes(configPath);
+  const rows = routes.map((r, i) => ({
+    route: i,
+    match: r.match,
+    harness: r.harness,
+    command: describe(r.command),
+    verified: dreamAgentVerification(r.command) !== null,
+  }));
+  if (json) {
+    writeJson({ routes: rows, errors });
+    return EXIT.ok;
+  }
+  if (rows.length === 0) process.stdout.write("dream agent routes: none (every item goes to the default command)\n");
+  for (const r of rows) {
+    process.stdout.write(
+      `route ${r.route}: ${r.harness ?? "any"} ${r.match} -> ${r.command}\n  ${r.verified ? "verified" : "not verified: run `o2b dream agent check --route " + r.route + " --model <id>`"}\n`,
+    );
+  }
+  for (const e of errors) process.stdout.write(`error: ${e}\n`);
+  return errors.length === 0 ? EXIT.ok : EXIT.failed;
+}
+
+async function checkRoute(configPath: string, route: string, model: string | undefined, json: boolean): Promise<number> {
+  const { routes } = readRoutes(configPath);
+  const r = routes[Number(route)];
+  if (r === undefined) throw new CliError(`no dream agent route ${route}`);
+  if (model === undefined) throw new CliError("check --route needs --model <id> to fill {model}");
+  const result = await checkDreamAgent(r.command, { configPath, model });
+  if (json) {
+    writeJson(result.ok ? { ok: true, route: Number(route), model: result.model } : { ok: false, reason: result.reason, seen: result.seen });
+  } else if (result.ok) {
+    process.stdout.write(`dream agent check: passed (route ${route}, model ${result.model})\n`);
+  } else {
+    process.stdout.write(`dream agent check: failed: ${result.reason}\n${result.seen.map((s) => `  ${s}`).join("\n")}\n`);
+  }
+  return result.ok ? EXIT.ok : EXIT.failed;
+}
+

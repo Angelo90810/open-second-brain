@@ -53,6 +53,11 @@ export interface DreamRunRecord {
   readonly batch: number;
   /** The name of the command the worker started: the agent its answers name. */
   readonly agent: string;
+  /**
+   * Fork (model routes): the only items the session may take, when the
+   * worker routed the queue by model; absent = every item the rest admits.
+   */
+  readonly items_allowed?: ReadonlyArray<string>;
 }
 
 export interface DreamRunLease {
@@ -109,6 +114,8 @@ export function createDreamRun(
     readonly batch?: number;
     readonly agent: string;
     readonly now?: number;
+    /** Fork (model routes): the only items the session may take. */
+    readonly itemsAllowed?: ReadonlyArray<string>;
   },
 ): { readonly record: DreamRunRecord; readonly token: string } {
   const now = input.now ?? Date.now();
@@ -126,6 +133,7 @@ export function createDreamRun(
     item_budget: input.itemBudget,
     batch: Math.max(1, Math.min(input.batch ?? 1, input.itemBudget)),
     agent: input.agent,
+    ...(input.itemsAllowed !== undefined ? { items_allowed: [...input.itemsAllowed] } : {}),
   };
   const stored: StoredDreamRun = { ...record, leases: {} };
   const dir = dreamRunsDir(deviceStateDir);
@@ -197,6 +205,7 @@ function publicRecord(record: StoredDreamRun): DreamRunRecord {
     item_budget: record.item_budget,
     batch: record.batch ?? 1,
     agent: record.agent,
+    ...(record.items_allowed !== undefined ? { items_allowed: [...record.items_allowed] } : {}),
   };
 }
 

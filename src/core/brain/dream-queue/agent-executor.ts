@@ -39,7 +39,15 @@ import {
   dreamSessionTask,
   insideDreamSession,
 } from "./dream-session.ts";
-import { resolveDreamAgentConfig, type DreamAgentCommand } from "./agent-config.ts";
+import { dreamAgentEnvName, resolveDreamAgentConfig, type DreamAgentCommand } from "./agent-config.ts";
+import {
+  DREAM_AGENT_ROUTES_KEY,
+  itemOrigin,
+  loadOriginSources,
+  parseDreamAgentRoutes,
+  routeIndexFor,
+  type DreamAgentRoute,
+} from "./model-routes.ts";
 import {
   dreamAgentStateDir,
   dreamAgentVerification,
@@ -52,7 +60,7 @@ import {
   isTextOperation,
   textOperationNames,
 } from "./operations.ts";
-import { releaseRunWork, type DreamQueue } from "./queue.ts";
+import { readDreamWork, releaseRunWork, type DreamQueue } from "./queue.ts";
 import {
   createDreamRun,
   dreamRunsDir,
@@ -178,6 +186,10 @@ export async function runAgentSession(
     readonly batch?: number;
     readonly configPath?: string;
     readonly env: Readonly<Record<string, string | undefined>>;
+    /** Fork (model routes): fills `{model}` in the command's arguments. */
+    readonly model?: string;
+    /** Fork (model routes): the only items the session may take. */
+    readonly itemIds?: ReadonlyArray<string>;
   },
 ): Promise<AgentSessionRun> {
   const store: StoreHandle = queue.store;
@@ -190,6 +202,7 @@ export async function runAgentSession(
     itemBudget: input.items,
     ...(input.batch !== undefined ? { batch: input.batch } : {}),
     agent: command.label,
+    ...(input.itemIds !== undefined ? { itemsAllowed: input.itemIds } : {}),
   });
   const run = record.run;
   const runsDir = dreamRunsDir(dsd);
@@ -232,8 +245,14 @@ export async function runAgentSession(
     "{mcp_config}": mcpConfigPath,
     "{mcp_command}": serverProgram!,
     "{mcp_args_json}": JSON.stringify(serverArgs),
+    "{model}": input.model ?? "",
   };
-  const program = findProgram(command.program, input.env);
+  // Fork: the program `o2b` is this o2b itself (its runtime and entry), so a
+  // command can start one of its own verbs (`o2b dream agent openai ...`)
+  // without a shell, which a `.cmd` launcher would need on Windows.
+  const self = command.program === "o2b" ? o2bCommand() : null;
+  const program = self !== null ? self[0]! : findProgram(command.program, input.env);
+  const commandArgs = self !== null ? [...self.slice(1), ...command.args] : command.args;
   let result: RunProgramResult;
   let calls: DreamRunCall[] = [];
   let releaseError: string | null = null;
@@ -243,7 +262,7 @@ export async function runAgentSession(
         ? { status: "not-started", error: `${command.program} is not installed` }
         : await runProgram({
             program,
-            args: command.args.map((a) => fill(a, values)),
+            args: commandArgs.map((a) => fill(a, values)),
             env: { ...input.env, ...sessionEnv },
             deadline: Date.now() + input.budgetMs,
             logPath,
@@ -358,6 +377,41 @@ export async function runAgentExecutor(
     budget = Math.min(budget, options.callerRemainingMs - DREAM_AGENT_RESERVE_MS);
   }
   if (budget < DREAM_AGENT_MIN_MS) return skip("no-time");
+  // Fork (model routes): with routes set, the queue is answered by the model
+  // that produced each item; the default command answers the rest.
+  const routes = options.commands === undefined ? parseDreamAgentRoutes(routesSetting(env, options.configPath)) : [];
+  if (routes.length > 0) {
+    const routed = await runRoutedSessions(queue, owner, {
+      routes,
+      defaults: commands,
+      budget,
+      operations,
+      privateAllowed: cfg.privateAllowed,
+      items: options.items ?? cfg.items,
+      batch: options.batch ?? cfg.batch,
+      ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+      env,
+      stateDir,
+    });
+    if (routed.length > 0) {
+      const lastRouted = routed[routed.length - 1]!;
+      const total = routed.reduce((n, r) => n + r.answered, 0);
+      recordDreamAgentLastRun(
+        {
+          at: new Date().toISOString(),
+          status: "ran",
+          agent: lastRouted.agent,
+          model: [...new Set(routed.flatMap((r) => r.models))].join(", ") || null,
+          answered: total,
+          ended: lastRouted.ended,
+          failed: lastRouted.failed,
+        },
+        stateDir,
+      );
+      return { status: "ran", runs: routed, answered: total };
+    }
+    return { status: "skipped", reason: "no-work" };
+  }
   const started = Date.now();
   const runs: AgentSessionRun[] = [];
   // The first command, then one fallback at most. A session that answered
@@ -404,4 +458,129 @@ export async function runAgentExecutor(
     stateDir,
   );
   return { status: "ran", runs, answered: runs.reduce((n, r) => n + r.answered, 0) };
+}
+
+// ---------------------------------------------------------------------------
+// Fork (Angelo90810): model routes
+// ---------------------------------------------------------------------------
+
+function routesSetting(
+  env: Readonly<Record<string, string | undefined>>,
+  configPath: string | undefined,
+): string | null {
+  const fromEnv = env[dreamAgentEnvName(DREAM_AGENT_ROUTES_KEY)];
+  if (fromEnv !== undefined && fromEnv.trim() !== "") return fromEnv;
+  const fromConfig = discoverConfig(configPath).data[DREAM_AGENT_ROUTES_KEY];
+  return fromConfig !== undefined && fromConfig.trim() !== "" ? fromConfig : null;
+}
+
+interface RouteGroup {
+  /** The route's command, or `null` for the default chain. */
+  readonly command: DreamAgentCommand | null;
+  readonly model: string | null;
+  readonly ids: string[];
+}
+
+/**
+ * Group the ready items by route and run each group's sessions: a route's
+ * command first (with `{model}` filled), the default command when that
+ * session fails; the default chain (command, then its first fallback)
+ * for items no verified route answers. Groups share what is left of the
+ * budget in turn. Returns every session started.
+ */
+async function runRoutedSessions(
+  queue: DreamQueue,
+  owner: DreamOwner,
+  input: {
+    readonly routes: ReadonlyArray<DreamAgentRoute>;
+    readonly defaults: ReadonlyArray<DreamAgentCommand>;
+    readonly budget: number;
+    readonly operations: ReadonlyArray<string>;
+    readonly privateAllowed: boolean;
+    readonly items: number;
+    readonly batch: number;
+    readonly configPath?: string;
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly stateDir: string;
+  },
+): Promise<AgentSessionRun[]> {
+  const started = Date.now();
+  const allowed = new Set(input.operations);
+  const now = Date.now();
+  const state = readDreamWork(queue.store, {
+    now,
+    ...(queue.reads !== undefined ? { reads: queue.reads } : {}),
+  });
+  const ready = state.order
+    .map((id) => state.items.get(id)!)
+    .filter(
+      (item) =>
+        item.ready &&
+        (item.retry_at === null || Date.parse(item.retry_at) <= now) &&
+        allowed.has(item.body.operation) &&
+        (input.privateAllowed || item.partition !== "private") &&
+        !dreamWorkElsewhere(item, queue.store.device),
+    );
+  if (ready.length === 0) return [];
+  const sources = await loadOriginSources({
+    storeRoot: queue.store.root,
+    env: input.env,
+    cacheDir: input.stateDir,
+  });
+  const verified = input.routes.map((r) => dreamAgentVerification(r.command, input.stateDir) !== null);
+  const groups = new Map<string, RouteGroup>();
+  for (const item of ready) {
+    const origin = itemOrigin(item, sources);
+    const index = routeIndexFor(input.routes, origin);
+    const routed = index >= 0 && verified[index] === true;
+    const key = routed ? `${index}\u0000${origin!.model}` : "default";
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = routed
+        ? { command: input.routes[index]!.command, model: origin!.model, ids: [] }
+        : { command: null, model: null, ids: [] };
+      groups.set(key, group);
+    }
+    group.ids.push(item.id);
+  }
+  // Routed groups first, the default chain last.
+  const ordered = [...groups.values()].sort((a, b) => (a.command === null ? 1 : 0) - (b.command === null ? 1 : 0));
+  const runs: AgentSessionRun[] = [];
+  const session = (command: DreamAgentCommand, group: RouteGroup, budgetMs: number) =>
+    runAgentSession(queue, owner, command, {
+      budgetMs,
+      operations: input.operations,
+      privateAllowed: input.privateAllowed,
+      items: input.items,
+      batch: input.batch,
+      ...(input.configPath !== undefined ? { configPath: input.configPath } : {}),
+      env: input.env,
+      ...(group.model !== null ? { model: group.model } : {}),
+      itemIds: group.ids,
+    });
+  for (let g = 0; g < ordered.length; g++) {
+    const group = ordered[g]!;
+    const left = input.budget - (Date.now() - started);
+    const share = Math.floor(left / (ordered.length - g));
+    if (share < DREAM_AGENT_MIN_MS) break;
+    const groupStarted = Date.now();
+    const chain = group.command !== null ? [group.command, ...input.defaults.slice(0, 1)] : [...input.defaults];
+    let index = 0;
+    for (;;) {
+      const command = chain[index];
+      if (command === undefined) break;
+      const remaining = share - (Date.now() - groupStarted);
+      if (remaining < DREAM_AGENT_FALLBACK_MIN_MS) break;
+      // oxlint-disable-next-line no-await-in-loop -- sessions run one after another
+      const run = await session(command, group, remaining);
+      runs.push(run);
+      if (run.failed) {
+        if (index > 0) break;
+        index = 1;
+        continue;
+      }
+      if (!endedAtItemBudget(run) || share - (Date.now() - groupStarted) < DREAM_AGENT_NEXT_MIN_MS) break;
+    }
+  }
+  return runs;
 }

@@ -161,11 +161,18 @@ export function closeStaleWork(queue: DreamQueue, stale: ReadonlySet<string>): v
 
 /** The items a dream run may take: its operations and partitions, and none another device produced. */
 export function runAdmits(
-  record: { readonly operations: ReadonlyArray<string>; readonly private_allowed: boolean },
+  record: {
+    readonly operations: ReadonlyArray<string>;
+    readonly private_allowed: boolean;
+    readonly items_allowed?: ReadonlyArray<string>;
+  },
   device: string,
 ): (item: DreamWorkItem) => boolean {
   const operations = new Set(record.operations);
+  // Fork (model routes): a routed run takes only the items it was given.
+  const only = record.items_allowed === undefined ? null : new Set(record.items_allowed);
   return (item) =>
+    (only === null || only.has(item.id)) &&
     operations.has(item.body.operation) &&
     (record.private_allowed || item.partition !== "private") &&
     !dreamWorkElsewhere(item, device);

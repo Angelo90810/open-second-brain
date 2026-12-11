@@ -107,7 +107,9 @@ export async function checkDreamAgent(
     readonly configPath?: string;
     readonly env?: Readonly<Record<string, string | undefined>>;
     readonly limitMs?: number;
-  },
+    /** Fork (model routes): the model `{model}` is filled with. */
+    readonly model?: string;
+  } = {},
 ): Promise<AgentCheckResult> {
   const env = options.env ?? process.env;
   const base = join(dreamAgentStateDir(), `check-${randomUUID()}`);
@@ -165,6 +167,7 @@ export async function checkDreamAgent(
       batch: Math.min(batch, items),
       configPath,
       env,
+      ...(options.model !== undefined ? { model: options.model } : {}),
     });
     const seen = describeSession(session);
     const state = readDreamWork(store);
