@@ -17,6 +17,7 @@ import {
   type OriginSources,
 } from "../../../../src/core/brain/dream-queue/model-routes.ts";
 import { missingAnswerFields, modelTools, noteAnswerShapes, readEnvFileKey } from "../../../../src/core/brain/dream-queue/openai-agent.ts";
+import { readDreamRunFile, removeDreamRunFile, writeDreamRunFile } from "../../../../src/core/brain/dream-queue/run-file.ts";
 import { runAdmits } from "../../../../src/core/brain/dream-queue/serve.ts";
 import type { DreamWorkItem } from "../../../../src/core/brain/dream-queue/fold.ts";
 import { tempDirs } from "../../../helpers/temp-dir.ts";
@@ -241,5 +242,25 @@ describe("openai agent tools", () => {
     const text = tools[2]!.function.parameters as { properties: Record<string, unknown>; required: string[] };
     expect(text.required).toContain("text");
     expect("value" in text.properties).toBe(false);
+  });
+});
+
+describe("dream run file", () => {
+  test("written, read back, and removed only by its own run", () => {
+    const dir = mkTemp("o2b-runfile-");
+    const path = join(dir, "current-run.json");
+    expect(readDreamRunFile(path)).toBeNull();
+    writeDreamRunFile({ run: "r1", token: "t", store_root: "/s", device: "d", vault: null, config: null }, path);
+    expect(readDreamRunFile(path)).toEqual({ run: "r1", token: "t", store_root: "/s", device: "d", vault: null, config: null });
+    removeDreamRunFile("r2", path);
+    expect(readDreamRunFile(path)?.run).toBe("r1");
+    removeDreamRunFile("r1", path);
+    expect(readDreamRunFile(path)).toBeNull();
+  });
+  test("a file missing a field is no run", () => {
+    const dir = mkTemp("o2b-runfile-");
+    const path = join(dir, "x.json");
+    writeFileSync(path, JSON.stringify({ run: "r", token: "t" }));
+    expect(readDreamRunFile(path)).toBeNull();
   });
 });

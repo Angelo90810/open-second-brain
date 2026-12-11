@@ -28,6 +28,8 @@ import { join } from "node:path";
 
 import { discoverConfig, resolveVault } from "../../config.ts";
 import { decisionModelModeFor, resolveDecisionModelConfig } from "../../decision-model/config.ts";
+import { o2bCommand } from "../../maintenance/o2b-command.ts";
+import { removeDreamRunFile, writeDreamRunFile } from "./run-file.ts";
 import { findProgram, runProgram, type RunProgramResult } from "../../process/run-program.ts";
 import type { StoreHandle } from "../../store/store-open.ts";
 import type { DreamOwner } from "../dream-owner/fold.ts";
@@ -240,6 +242,15 @@ export async function runAgentSession(
     ) + "\n",
     { mode: 0o600 },
   );
+  // Fork: the same run, for a server that reads it from the run file (`run-file.ts`).
+  writeDreamRunFile({
+    run,
+    token,
+    store_root: store.root,
+    device: store.device,
+    vault: queue.vault,
+    config: input.configPath ?? null,
+  });
   const values = {
     "{prompt}": dreamSessionTask(run, record.batch),
     "{mcp_config}": mcpConfigPath,
@@ -286,6 +297,7 @@ export async function runAgentSession(
       releaseError ??= err instanceof Error ? err.message : String(err);
     } finally {
       rmSync(mcpConfigPath, { force: true });
+      removeDreamRunFile(run);
     }
   }
   try {

@@ -65,7 +65,8 @@ import {
   type DreamRunLease,
 } from "../core/brain/dream-queue/run-record.ts";
 import * as serving from "../core/brain/dream-queue/serve.ts";
-import type { StoreHandle } from "../core/store/store-open.ts";
+import { openStore, type StoreHandle } from "../core/store/store-open.ts";
+import { DREAM_RUN_FILE_ENV, readDreamRunFile } from "../core/brain/dream-queue/run-file.ts";
 // The operations a session may answer register at module load.
 import "../core/brain/dream-queue/rollup-work.ts";
 import "../core/brain/dream-queue/agent-check.ts";
@@ -220,6 +221,20 @@ export type DreamExecutorOpen =
 export function openDreamExecutor(options: DreamExecutorOptions): DreamExecutorOpen {
   const run = options.env[DREAM_RUN_ENV];
   const token = options.env[DREAM_TOKEN_ENV];
+  const runFile = options.env[DREAM_RUN_FILE_ENV];
+  if ((run === undefined || run === "") && runFile !== undefined && runFile !== "") {
+    // Fork: started without a run (a harness's long-lived MCP process); every
+    // call reads the run of the session going on now from the file.
+    const file = readDreamRunFile(runFile);
+    let store: StoreHandle | null;
+    if (file !== null) {
+      store = openStore({ root: file.store_root, device: file.device });
+    } else {
+      store = openDreamOwnerStore(options.vault, options.configPath).store;
+    }
+    if (store === null) return { ok: false, reason: "no brain store for the run file" };
+    return { ok: true, server: new DreamExecutorServer(store, "", "", options).followRunFile(runFile) };
+  }
   if (run === undefined || run === "" || token === undefined || token === "") {
     return {
       ok: false,
@@ -257,16 +272,19 @@ function result(value: unknown, isError = false): ToolResult {
 }
 
 export class DreamExecutorServer {
-  readonly #store: StoreHandle;
-  readonly #run: string;
-  readonly #token: string;
-  readonly #options: DreamExecutorOptions;
+  // Fork: mutable, so a server started for a run file follows the file's run.
+  #store: StoreHandle;
+  #run: string;
+  #token: string;
+  #options: DreamExecutorOptions;
+  /** Fork: the run file this server reads on every call (`run-file.ts`), or null. */
+  #runFile: string | null = null;
   /**
    * The reads the server keeps for the life of the session: every take
    * and answer rechecks its item's input, and through these only what was
    * written since the previous call is read.
    */
-  readonly #reads: DreamWorkReads = dreamWorkReads();
+  #reads: DreamWorkReads = dreamWorkReads();
   /** What the serve of the take being handled built, by item id (`handleAsync`, `serve.ts`). */
   #served: ReadonlyMap<string, Readonly<Record<string, unknown>>> | null = null;
 
@@ -275,6 +293,35 @@ export class DreamExecutorServer {
     this.#run = run;
     this.#token = token;
     this.#options = options;
+  }
+
+  /** Fork: follow the run file named at start (every call); a new run starts fresh reads. */
+  followRunFile(path: string): this {
+    this.#runFile = path;
+    this.#refresh();
+    return this;
+  }
+
+  #refresh(): void {
+    if (this.#runFile === null) return;
+    const file = readDreamRunFile(this.#runFile);
+    if (file === null) {
+      this.#run = "";
+      this.#token = "";
+      return;
+    }
+    if (file.run === this.#run && file.token === this.#token) return;
+    if (file.store_root !== this.#store.root || file.device !== this.#store.device) {
+      this.#store = openStore({ root: file.store_root, device: file.device });
+    }
+    this.#options = {
+      ...this.#options,
+      vault: file.vault,
+      ...(file.config !== null ? { configPath: file.config } : {}),
+    };
+    this.#run = file.run;
+    this.#token = file.token;
+    this.#reads = dreamWorkReads();
   }
 
   #now(): number {
@@ -350,6 +397,7 @@ export class DreamExecutorServer {
 
   /** {@link handle} for the stdio server: a take first serves what it may hand (`serve.ts`). */
   async handleAsync(message: unknown): Promise<Record<string, unknown> | null> {
+    this.#refresh();
     const check = serving.isTakeCall(message) ? this.check() : null;
     if (check?.ok === true) {
       this.#served = await serving.serveTake(this.#queue(check.record), {
@@ -369,6 +417,7 @@ export class DreamExecutorServer {
 
   /** Dispatch one JSON-RPC message; `null` for a notification. */
   handle(message: unknown): Record<string, unknown> | null {
+    this.#refresh();
     if (typeof message !== "object" || message === null) {
       return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } };
     }
