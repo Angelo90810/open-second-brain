@@ -562,6 +562,7 @@ async function runRoutedSessions(
     runAgentSession(queue, owner, command, {
       budgetMs,
       operations: input.operations,
+      o2bCommand,
       privateAllowed: input.privateAllowed,
       items: input.items,
       batch: input.batch,

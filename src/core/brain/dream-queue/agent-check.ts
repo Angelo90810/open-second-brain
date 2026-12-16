@@ -109,7 +109,7 @@ export async function checkDreamAgent(
     readonly limitMs?: number;
     /** Fork (model routes): the model `{model}` is filled with. */
     readonly model?: string;
-  } = {},
+  },
 ): Promise<AgentCheckResult> {
   const env = options.env ?? process.env;
   const base = join(dreamAgentStateDir(), `check-${randomUUID()}`);

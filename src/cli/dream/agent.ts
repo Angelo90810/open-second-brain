@@ -272,7 +272,7 @@ async function checkRoute(configPath: string, route: string, model: string | und
   const r = routes[Number(route)];
   if (r === undefined) throw new CliError(`no dream agent route ${route}`);
   if (model === undefined) throw new CliError("check --route needs --model <id> to fill {model}");
-  const result = await checkDreamAgent(r.command, { configPath, model });
+  const result = await checkDreamAgent(r.command, { o2bCommand, configPath, model });
   if (json) {
     writeJson(result.ok ? { ok: true, route: Number(route), model: result.model } : { ok: false, reason: result.reason, seen: result.seen });
   } else if (result.ok) {
