@@ -404,7 +404,7 @@ export async function runAgentExecutor(
       privateAllowed: cfg.privateAllowed,
       items: options.items ?? cfg.items,
       batch: options.batch ?? cfg.batch,
-      ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+      configPath: options.configPath,
       env,
       stateDir,
     });
@@ -514,7 +514,7 @@ async function runRoutedSessions(
     readonly privateAllowed: boolean;
     readonly items: number;
     readonly batch: number;
-    readonly configPath?: string;
+    readonly configPath: string;
     readonly env: Readonly<Record<string, string | undefined>>;
     readonly stateDir: string;
   },
@@ -569,7 +569,7 @@ async function runRoutedSessions(
       privateAllowed: input.privateAllowed,
       items: input.items,
       batch: input.batch,
-      ...(input.configPath !== undefined ? { configPath: input.configPath } : {}),
+      configPath: input.configPath,
       env: input.env,
       ...(group.model !== null ? { model: group.model } : {}),
       itemIds: group.ids,
