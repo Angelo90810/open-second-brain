@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Expiration (C5) on the consolidation path (M10).
  *
@@ -17,6 +18,7 @@
  * A lapsed signal must name neither.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,20 +61,30 @@ function newVault(name: string): string {
 }
 
 function seed(vault: string, topic: string, suffix: string, expiration?: string): void {
-  writeSignal(vault, {
-    topic,
-    signal: "positive",
-    agent: "claude",
-    principle: "Ship the fact the TTL governs.",
-    created_at: SIGNAL_STAMP,
-    date: SIGNAL_DAY,
-    slug: `${topic}-${suffix}`,
-    ...(expiration ? { expiration_date: expiration } : {}),
-  });
+  writeSignal(
+    vault,
+    {
+      topic,
+      signal: "positive",
+      agent: "claude",
+      principle: "Ship the fact the TTL governs.",
+      created_at: SIGNAL_STAMP,
+      date: SIGNAL_DAY,
+      slug: `${topic}-${suffix}`,
+      ...(expiration ? { expiration_date: expiration } : {}),
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
 }
 
 function planOf(vault: string) {
-  return dream(vault, { now: NOW, dryRun: true, agentName: "claude" });
+  return dream(vault, {
+    platformDirsEnv: processDirsEnv(),
+    now: NOW,
+    dryRun: true,
+    agentName: "claude",
+    configPath: defaultConfigPath(),
+  });
 }
 
 describe("dream consolidation honours signal expiration", () => {
@@ -118,7 +130,7 @@ describe("dream consolidation honours signal expiration", () => {
     for (const suffix of ["a", "b", "c"]) seed(vault, LAPSED_TOPIC, suffix, LAPSED);
     for (const suffix of ["a", "b", "c"]) seed(vault, LIVE_TOPIC, suffix, LIVE);
 
-    const report = buildIntentReview(vault, { now: NOW });
+    const report = buildIntentReview(vault, { now: NOW }, defaultConfigPath());
 
     expect(report.reviews.map((r) => r.topic)).toEqual([LIVE_TOPIC]);
   });

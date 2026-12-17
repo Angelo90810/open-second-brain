@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Edit-history wiring at the write chokepoint (F4, Task 6).
  *
@@ -7,12 +8,14 @@
  * nothing; callers that omit the option create no sidecar (back-compat).
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { brainDirs, preferenceHistoryPath } from "../../../src/core/brain/paths.ts";
+import { resolveAppendShardId } from "../../../src/core/brain/ledger-shards.ts";
 import { writePreferenceTxn } from "../../../src/core/brain/preference-txn.ts";
 import { readEditHistory } from "../../../src/core/brain/lifecycle/edit-history.ts";
 import { BRAIN_PREFERENCE_STATUS } from "../../../src/core/brain/types.ts";
@@ -46,7 +49,13 @@ const history = {
 
 describe("writePreferenceTxn edit-history", () => {
   test("first write seeds the trail from current state", () => {
-    writePreferenceTxn(vault, baseInput(), [], {}, history);
+    writePreferenceTxn(
+      vault,
+      baseInput(),
+      [],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      history,
+    );
     const entries = readEditHistory(vault, "test-rule");
     const fields = entries.map((e) => e.field).toSorted();
     expect(fields).toEqual(["principle", "status"]);
@@ -58,12 +67,18 @@ describe("writePreferenceTxn edit-history", () => {
   });
 
   test("a content change records the changed field at the new revision", () => {
-    writePreferenceTxn(vault, baseInput(), [], {}, history);
+    writePreferenceTxn(
+      vault,
+      baseInput(),
+      [],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      history,
+    );
     writePreferenceTxn(
       vault,
       baseInput({ principle: "always write tests first in code" }),
       [],
-      { overwrite: true },
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
       history,
     );
     const entries = readEditHistory(vault, "test-rule");
@@ -75,14 +90,31 @@ describe("writePreferenceTxn edit-history", () => {
   });
 
   test("a no-op rewrite appends nothing new", () => {
-    writePreferenceTxn(vault, baseInput(), [], {}, history);
+    writePreferenceTxn(
+      vault,
+      baseInput(),
+      [],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      history,
+    );
     const before = readEditHistory(vault, "test-rule").length;
-    writePreferenceTxn(vault, baseInput(), [], { overwrite: true }, history);
+    writePreferenceTxn(
+      vault,
+      baseInput(),
+      [],
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
+      history,
+    );
     expect(readEditHistory(vault, "test-rule").length).toBe(before);
   });
 
   test("omitting the history option creates no sidecar", () => {
-    writePreferenceTxn(vault, baseInput(), [], {});
-    expect(existsSync(preferenceHistoryPath(vault, "test-rule"))).toBe(false);
+    writePreferenceTxn(vault, baseInput(), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    expect(existsSync(preferenceHistoryPath(vault, "test-rule", resolveAppendShardId()))).toBe(
+      false,
+    );
   });
 });

@@ -15,6 +15,7 @@
  * refusal (`no_trigger`, `no_match`, `ambiguous`), never a blanket one.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
@@ -31,7 +32,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { addPledge } from "../../src/core/brain/pledges.ts";
-import { hookAuditDir } from "../../src/core/brain/paths.ts";
+import { hookAuditDir } from "../../src/core/state/machine-state-paths.ts";
 import { upsertEntity } from "../../src/core/brain/entities/registry.ts";
 import { REMOTE_DENY_VISIBILITY_TOKEN } from "../../src/core/graph/visibility.ts";
 import { readBriefDelivered } from "../../hooks/lib/injection-ledger.ts";
@@ -73,6 +74,7 @@ function seedCounterparty(promptText = "Ada Lovelace"): string {
     name: promptText,
     agent: AGENT,
     now: NOW,
+    platformDirsEnv: processDirsEnv(),
   });
   seedPledgeFor(entity.id, "Ship the parser", "2026-06-05", "notes/scratch.md");
   return entity.id;
@@ -344,6 +346,7 @@ describe("counterparty-brief hook (UserPromptSubmit)", () => {
       name: "Grace Hopper",
       agent: AGENT,
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
     });
     const r = await runHook(
       {

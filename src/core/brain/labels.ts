@@ -30,6 +30,7 @@ import { governCallerNamedWritePath } from "../write-binding/index.ts";
 import { assertStandingRulesNotTargeted } from "./paths.ts";
 import { normalizeSchemaToken } from "./schema-vocab.ts";
 import { assertUpsertsAtReach, upsertEntity } from "./entities/registry.ts";
+import type { PlatformDirsEnv } from "../paths/index.ts";
 import { assertVaultIdentityForWrite } from "./vault-identity.ts";
 import type { SchemaPack } from "./schema-pack.ts";
 
@@ -76,6 +77,8 @@ export interface AssignNoteLabelOptions {
   readonly now: Date;
   /** The paths the caller may read; see {@link NoteLabelReach}. */
   readonly readable?: NoteLabelReach;
+  /** Platform directories of the host, for the entity denylist read. */
+  readonly platformDirsEnv: PlatformDirsEnv;
 }
 
 export interface RemoveNoteLabelOptions {
@@ -164,6 +167,7 @@ export function assignNoteLabel(
   vault: string,
   relPath: string,
   opts: AssignNoteLabelOptions,
+  configPath: string,
 ): NoteLabelResult {
   // Vault-identity write guard (context-integrity-gates, Unit J).
   assertVaultIdentityForWrite(vault);
@@ -179,7 +183,7 @@ export function assignNoteLabel(
   // binding's own authority (`Brain/_brain.yaml`) and the operator's
   // declared write binding. Without this, a caller-named label write
   // rewrote frontmatter anywhere in the vault regardless of the binding.
-  governCallerNamedWritePath(vault, relPath, LABEL_ASSIGN_SURFACE);
+  governCallerNamedWritePath(vault, relPath, LABEL_ASSIGN_SURFACE, configPath);
   const assignment = validateLabelAssignment(opts.pack, opts.dimension, opts.value);
   const path = resolveNotePath(
     vault,
@@ -195,7 +199,13 @@ export function assignNoteLabel(
   // partition before the note is touched (the write rule): one held in
   // `private` refuses the call with nothing written.
   assertUpsertsAtReach(vault, [
-    { category: LABEL_ENTITY_CATEGORY, name: assignment.token, agent: opts.agent, now: opts.now },
+    {
+      category: LABEL_ENTITY_CATEGORY,
+      name: assignment.token,
+      agent: opts.agent,
+      now: opts.now,
+      platformDirsEnv: opts.platformDirsEnv,
+    },
   ]);
   if (changed) {
     const nextMetadata = { ...metadata, labels: next };
@@ -206,6 +216,7 @@ export function assignNoteLabel(
     name: assignment.token,
     agent: opts.agent,
     now: opts.now,
+    platformDirsEnv: opts.platformDirsEnv,
   });
   return { path: relPath, labels: next, changed };
 }
@@ -219,13 +230,14 @@ export function removeNoteLabel(
   vault: string,
   relPath: string,
   opts: RemoveNoteLabelOptions,
+  configPath: string,
 ): RemoveNoteLabelResult {
   // Vault-identity write guard (context-integrity-gates, Unit J).
   assertVaultIdentityForWrite(vault);
   // Removal rewrites the same frontmatter with the same overwrite, so it
   // is the same write and takes the same refusals.
   assertStandingRulesNotTargeted(vault, relPath, LABEL_REMOVE_SURFACE);
-  governCallerNamedWritePath(vault, relPath, LABEL_REMOVE_SURFACE);
+  governCallerNamedWritePath(vault, relPath, LABEL_REMOVE_SURFACE, configPath);
   const dimension = normalizeSchemaToken(opts.dimension);
   const path = resolveNotePath(
     vault,

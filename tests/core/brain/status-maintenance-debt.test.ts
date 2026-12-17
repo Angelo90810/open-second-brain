@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * `computeBrainStatus`'s derived `maintenance_debt` block
  * (nothing-writes-silently, Unit D / t_6285e06f).
@@ -30,6 +31,7 @@
  *      maintenance from an empty file.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,16 +81,20 @@ function logEvent(timestamp: string): void {
 /** Three same-sign signals: enough for `dream` to plan a real change. */
 function seedPromotion(topic = "maint-debt-topic"): void {
   for (const [i, date] of ["2026-05-20", "2026-05-21", "2026-05-22"].entries()) {
-    writeSignal(vault, {
-      topic,
-      signal: "positive",
-      agent: "claude",
-      principle: `Prefer the ${topic} approach`,
-      created_at: `${date}T10:00:00Z`,
-      date,
-      slug: `${topic}-${i}`,
-      scope: "writing",
-    });
+    writeSignal(
+      vault,
+      {
+        topic,
+        signal: "positive",
+        agent: "claude",
+        principle: `Prefer the ${topic} approach`,
+        created_at: `${date}T10:00:00Z`,
+        date,
+        slug: `${topic}-${i}`,
+        scope: "writing",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
   }
 }
 
@@ -98,14 +104,14 @@ describe("computeBrainStatus — maintenance_debt (never dreamed)", () => {
     logEvent("2026-06-01T11:00:00Z");
     logEvent("2026-06-02T09:00:00Z");
 
-    const snapshot = computeBrainStatus(vault);
+    const snapshot = computeBrainStatus(vault, defaultConfigPath());
     expect(snapshot.last_dream_at).toBeNull();
     expect(snapshot.maintenance_debt.status).toBe(MAINTENANCE_DEBT_STATUS.neverDreamed);
     expect(snapshot.maintenance_debt.log_events_since_dream).toBe(3);
   });
 
   test("an empty, never-dreamed Brain reports zero — not an error, not a lie", () => {
-    const snapshot = computeBrainStatus(vault);
+    const snapshot = computeBrainStatus(vault, defaultConfigPath());
     expect(snapshot.maintenance_debt.status).toBe(MAINTENANCE_DEBT_STATUS.neverDreamed);
     expect(snapshot.maintenance_debt.log_events_since_dream).toBe(0);
   });
@@ -124,7 +130,7 @@ describe("computeBrainStatus — maintenance_debt (dreamed)", () => {
     logEvent("2026-06-01T13:00:00Z"); // after dream, same day — included
     logEvent("2026-06-02T09:00:00Z"); // after dream, later day — included
 
-    const snapshot = computeBrainStatus(vault);
+    const snapshot = computeBrainStatus(vault, defaultConfigPath());
     expect(snapshot.last_dream_at).toBe("2026-06-01T12:00:00Z");
     expect(snapshot.maintenance_debt.status).toBe(MAINTENANCE_DEBT_STATUS.counted);
     expect(snapshot.maintenance_debt.log_events_since_dream).toBe(2);
@@ -138,7 +144,7 @@ describe("computeBrainStatus — maintenance_debt (dreamed)", () => {
       body: {},
     });
 
-    const snapshot = computeBrainStatus(vault);
+    const snapshot = computeBrainStatus(vault, defaultConfigPath());
     expect(snapshot.maintenance_debt.status).toBe(MAINTENANCE_DEBT_STATUS.counted);
     expect(snapshot.maintenance_debt.log_events_since_dream).toBe(0);
   });
@@ -148,7 +154,7 @@ describe("computeBrainStatus — maintenance_debt (Brain absent)", () => {
   test("reports the same honest never_dreamed shape as an empty Brain", () => {
     const bareVault = mkdtempSync(join(tmpdir(), "o2b-status-maint-debt-bare-"));
     try {
-      const snapshot = computeBrainStatus(bareVault);
+      const snapshot = computeBrainStatus(bareVault, defaultConfigPath());
       expect(snapshot.present).toBe(false);
       expect(snapshot.maintenance_debt.status).toBe(MAINTENANCE_DEBT_STATUS.neverDreamed);
       expect(snapshot.maintenance_debt.log_events_since_dream).toBe(0);
@@ -171,7 +177,7 @@ describe("a log day the reader cannot fully parse is a lower bound, and says so"
     logEvent("2026-06-01T10:00:00Z");
     writeUnparsableShard("2026-06-01");
 
-    const snapshot = computeBrainStatus(vault);
+    const snapshot = computeBrainStatus(vault, defaultConfigPath());
     expect(snapshot.maintenance_debt.status).toBe(MAINTENANCE_DEBT_STATUS.undercounted);
     // The events it COULD read are still reported - the number is a floor,
     // not a refusal to answer.
@@ -186,7 +192,9 @@ describe("a log day the reader cannot fully parse is a lower bound, and says so"
       body: {},
     });
     logEvent("2026-06-01T13:00:00Z");
-    expect(computeBrainStatus(vault).maintenance_debt.status).toBe(MAINTENANCE_DEBT_STATUS.counted);
+    expect(computeBrainStatus(vault, defaultConfigPath()).maintenance_debt.status).toBe(
+      MAINTENANCE_DEBT_STATUS.counted,
+    );
   });
 
   test("the overdue flag answers unknown for a newest day that holds no readable event", () => {
@@ -214,12 +222,17 @@ describe("computeBrainStatus — dry-run dream moves nothing in the ledger", () 
   test("a --dry-run dream leaves last_dream_at and maintenance_debt untouched", () => {
     seedPromotion();
     logEvent("2026-05-19T09:00:00Z");
-    const before = computeBrainStatus(vault);
+    const before = computeBrainStatus(vault, defaultConfigPath());
     expect(before.last_dream_at).toBeNull();
 
-    dream(vault, { now: new Date("2026-05-23T12:00:00Z"), dryRun: true });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-05-23T12:00:00Z"),
+      dryRun: true,
+      configPath: defaultConfigPath(),
+    });
 
-    const after = computeBrainStatus(vault);
+    const after = computeBrainStatus(vault, defaultConfigPath());
     expect(after.last_dream_at).toBeNull();
     expect(after.maintenance_debt).toEqual(before.maintenance_debt);
   });
@@ -228,9 +241,13 @@ describe("computeBrainStatus — dry-run dream moves nothing in the ledger", () 
     seedPromotion();
     logEvent("2026-05-19T09:00:00Z");
 
-    dream(vault, { now: new Date("2026-05-23T12:00:00Z") });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-05-23T12:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
 
-    const after = computeBrainStatus(vault);
+    const after = computeBrainStatus(vault, defaultConfigPath());
     expect(after.last_dream_at).not.toBeNull();
     expect(after.maintenance_debt.status).toBe(MAINTENANCE_DEBT_STATUS.counted);
   });

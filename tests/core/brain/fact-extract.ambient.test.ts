@@ -13,6 +13,7 @@
  * config error.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -96,17 +97,22 @@ interface RouteOpts {
 }
 
 function route(facts: ExtractedFact[], dedup: Map<string, DedupIndexEntry>, opts: RouteOpts = {}) {
-  return routeExtractedFacts(vault, {
-    host: FACT_ROUTE_HOST,
-    configPath: defaultConfigPath(),
-    env: process.env,
-    facts,
-    agent: "claude-dev-agent",
-    now: NOW,
-    sessionRef: "session#turn-1",
-    dedup,
-    ...opts,
-  });
+  return routeExtractedFacts(
+    vault,
+    {
+      host: FACT_ROUTE_HOST,
+      configPath: defaultConfigPath(),
+      env: process.env,
+      facts,
+      agent: "claude-dev-agent",
+      now: NOW,
+      sessionRef: "session#turn-1",
+      dedup,
+      ...opts,
+      platformDirsEnv: processDirsEnv(),
+    },
+    defaultConfigPath(),
+  );
 }
 
 // ----- Config surface (guardrails block) -------------------------------------

@@ -245,11 +245,7 @@ function scanAsAdmitted(
  * not tell a cancelled pass from a crashed one from a hung one, which is
  * the whole distinction `SafeguardAbortError` exists to preserve.
  */
-export function dream(
-  vault: string | null,
-  opts: DreamOptions = {},
-  host?: DreamHost,
-): DreamRunSummary {
+export function dream(vault: string | null, opts: DreamOptions, host?: DreamHost): DreamRunSummary {
   const passHost = opts.dryRun === true ? null : requireDreamHost(host);
   // The dream owner gate (dream-owner/gate.ts) comes first, before the
   // tail wrappers and the lane-id repair write: a live pass on a device
@@ -258,12 +254,14 @@ export function dream(
   // once it holds it. A look that finds the lock held leaves its release
   // to the next look; `o2b dream owner --release` refuses after the wait.
   const gate = assertDreamOwner(vault, dreamOwnerGateOptions(opts));
-  if (gate.status === "preview") return dreamPass(vault, opts, null, null, null, passHost);
+  if (gate.status === "preview")
+    return dreamPass(vault, opts, null, null, null, passHost, opts.configPath);
   if (gate.status === "unbound") {
-    if (gate.store === null) return dreamPass(vault, opts, null, null, null, passHost);
+    if (gate.store === null)
+      return dreamPass(vault, opts, null, null, null, passHost, opts.configPath);
     return withDreamPassLock(gate.store, () => {
       recheckUnboundDreamOwner(gate.store!);
-      return dreamPass(vault, opts, null, null, gate.store, passHost);
+      return dreamPass(vault, opts, null, null, gate.store, passHost, opts.configPath);
     });
   }
   return withDreamPassLock(gate.store, () => {
@@ -281,7 +279,7 @@ export function dream(
     );
     return withModelWork(
       withOwnerTag(
-        dreamPass(vault, opts, owner, queue, gate.store, passHost),
+        dreamPass(vault, opts, owner, queue, gate.store, passHost, opts.configPath),
         owner,
         opts.agentName,
       ),
@@ -298,6 +296,7 @@ function dreamPass(
   queue: DreamQueuePass | null,
   store: StoreHandle | null,
   host: DreamHost | null,
+  configPath: string,
 ): DreamRunSummary {
   // A caller's progress sink is an observer, and an observer must not be
   // able to destroy what it observes: a closed pipe or a renderer defect
@@ -342,7 +341,7 @@ function dreamPass(
     };
     let summary = afterStep(
       withLogReadPass(() =>
-        dreamRun(vault, opts, progress, progressFaults, owner, queue, store, host),
+        dreamRun(vault, opts, progress, progressFaults, owner, queue, store, host, configPath),
       ),
     );
     const steps = host?.passSteps ?? [];
@@ -421,9 +420,9 @@ function uniqueNoVaultRunId(base: string): string {
  * `Brain/lessons.md` on an unswitched machine, the device-local cache on
  * a store-only one (design D14 item 7), which this warms.
  */
-function regenerateDigestPages(vault: string | null, now: Date): void {
-  regenerateActiveQuiet(vault, { now });
-  regenerateLessonsQuiet(vault, { now });
+function regenerateDigestPages(vault: string | null, now: Date, configPath: string): void {
+  regenerateActiveQuiet(vault, { now, configPath });
+  regenerateLessonsQuiet(vault, configPath, { now });
 }
 
 /** What one window of a pass runs with (design D1). */
@@ -478,6 +477,7 @@ function dreamRun(
   queue: DreamQueuePass | null,
   store: StoreHandle | null,
   host: DreamHost | null,
+  configPath: string,
 ): DreamRunSummary {
   const now = opts.now ?? new Date();
   const dryRun = opts.dryRun === true;
@@ -490,7 +490,7 @@ function dreamRun(
   // apart.
   progress.start(DREAM_STAGE.scan);
   opts.safeguard?.checkpoint();
-  const cfg = loadBrainConfig(vault);
+  const cfg = loadBrainConfig(vault, configPath);
   // Lane entries an earlier release filed under another path's id are
   // moved to their own (`store-migration/lane-id-repair.ts`); a no-op once
   // repaired, and never a reason to fail the pass.
@@ -532,7 +532,10 @@ function dreamRun(
   // missed (dream-replay/); every other pass is the single window of today.
   const replay = openReplayPass(vault, store, opts, now, runId, owner?.device ?? null);
   if (replay === null) {
-    return dreamWindow({ ...base, day: isoDate(now), instant: now, replay: false, scanOpen: true });
+    return dreamWindow(
+      { ...base, day: isoDate(now), instant: now, replay: false, scanOpen: true },
+      configPath,
+    );
   }
   // Progress stages are per window: each window reports scan, plan, apply,
   // log and finalize, and a window the budget cuts short ends in the stage
@@ -550,7 +553,7 @@ function dreamRun(
     evaluate: (window) => {
       const opened = scanOpen;
       scanOpen = false;
-      return dreamWindow({ ...base, ...window, scanOpen: opened });
+      return dreamWindow({ ...base, ...window, scanOpen: opened }, configPath);
     },
     noWindow: () => {
       if (scanOpen) progress.advance(DREAM_STAGE.scan);
@@ -582,7 +585,7 @@ function dreamRun(
       requireDreamHost(host ?? undefined).healEnrichment,
     );
   }
-  regenerateDigestPages(vault, now);
+  regenerateDigestPages(vault, now, configPath);
   return {
     ...replayed.summary,
     windows: {
@@ -595,7 +598,7 @@ function dreamRun(
   };
 }
 
-function dreamWindow(run: WindowRun): DreamRunSummary {
+function dreamWindow(run: WindowRun, configPath: string): DreamRunSummary {
   const { vault, opts, host, cfg, progress, progressFaults, owner, queue, now } = run;
   const dryRun = opts.dryRun === true;
   if (!run.scanOpen) progress.start(DREAM_STAGE.scan);
@@ -638,11 +641,15 @@ function dreamWindow(run: WindowRun): DreamRunSummary {
   // The retired_by stamp names the audit shard for this window.
   const wikilinkToRun = logShardWikilink(context.day);
   progress.advance(DREAM_STAGE.scan);
-  const intentReview = buildIntentReview(vault, {
-    now: context.instant,
-    signals: context.signals.signals,
-    ...(opts.previewReadable !== undefined ? { readable: opts.previewReadable } : {}),
-  });
+  const intentReview = buildIntentReview(
+    vault,
+    {
+      now: context.instant,
+      signals: context.signals.signals,
+      ...(opts.previewReadable !== undefined ? { readable: opts.previewReadable } : {}),
+    },
+    configPath,
+  );
   // A window resumed from its plan record decides nothing again (design
   // D5): it reads the evidence its effects are written with, and takes
   // every decision from the frozen plan.
@@ -685,6 +692,8 @@ function dreamWindow(run: WindowRun): DreamRunSummary {
       context.instant,
       plan,
       context.evidence,
+      opts.platformDirsEnv,
+      configPath,
       checkpoint,
     );
 
@@ -754,7 +763,7 @@ function dreamWindow(run: WindowRun): DreamRunSummary {
     // the ladder is planned before the `changed` gate, and the runId
     // collision path below re-plans - so an eager build paid that walk on
     // every dry run that fires nothing, and twice on a collision.
-    const linkCandidates = memoizedLinkCandidates(vault, opts.agentName, opts.readable);
+    const linkCandidates = memoizedLinkCandidates(vault, opts.agentName, opts.readable, configPath);
 
     // Count-triggered fact rollup ladder (S3): pure counters over the
     // ADMITTED fact artifacts (preferences) against the persisted per-tier
@@ -800,7 +809,12 @@ function dreamWindow(run: WindowRun): DreamRunSummary {
             salienceGate: resume.salienceGate,
             admittedIds: resume.admittedIds,
             rollupPlan: resume.rollupPlan,
-            linkCandidates: memoizedLinkCandidates(vault, opts.agentName, opts.readable),
+            linkCandidates: memoizedLinkCandidates(
+              vault,
+              opts.agentName,
+              opts.readable,
+              configPath,
+            ),
           };
         })();
   const { plan, refresh, reconcile, salienceGate, admittedIds, linkCandidates } = planned;
@@ -837,7 +851,7 @@ function dreamWindow(run: WindowRun): DreamRunSummary {
     reconciliation.entries.length === 0 &&
     (resume?.unrecoverable ?? run.unrecoverable ?? 0) === 0
   ) {
-    if (!dryRun && !run.replay) regenerateDigestPages(vault, now);
+    if (!dryRun && !run.replay) regenerateDigestPages(vault, now, configPath);
     // A run that changed nothing still finished (`dream` ends the stream
     // after the tail steps). Reporting it as an unterminated stream would
     // make an idempotent rerun - the common case - indistinguishable from
@@ -907,6 +921,8 @@ function dreamWindow(run: WindowRun): DreamRunSummary {
       handle.checkpoint(WORKRUN_PHASE.closeComplete);
       const applied = applyDreamPlan({
         vault,
+        platformDirsEnv: opts.platformDirsEnv,
+        configPath,
         healEnrichment: requireDreamHost(host ?? undefined).healEnrichment,
         cfg,
         plan,
@@ -979,6 +995,7 @@ function dreamWindow(run: WindowRun): DreamRunSummary {
           // candidate free in `.snapshots/` is not enough. This is the claim
           // that used to live in a second ladder in this module.
           available: (candidate) => !existsSync(workrunPath(vault, candidate)),
+          configPath,
         },
       );
       snapshotPathStr = gated.snapshot.path;
@@ -1048,7 +1065,7 @@ function dreamWindow(run: WindowRun): DreamRunSummary {
     // this run creates no further archives - and the gate is where the
     // refusal and the removal list are reported, so a second prune here
     // would be a second rule for one directory.
-    if (!run.replay) regenerateDigestPages(vault, now);
+    if (!run.replay) regenerateDigestPages(vault, now, configPath);
   }
 
   // Pre-finalize safeguard checkpoint (no-dead-ends, Unit E). Everything

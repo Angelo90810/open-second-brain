@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bun
+import { defaultConfigPath } from "../src/core/config.ts";
 /**
  * SessionEnd hook: the end of a session's work lines on the pulse board.
  *
@@ -31,12 +32,12 @@
  */
 
 import { sessionStamp } from "../src/core/agent-context/session-identity.ts";
-import { hookAuditDir } from "../src/core/brain/paths.ts";
+import { hookAuditDir } from "../src/core/state/machine-state-paths.ts";
 import { pulseSessionEnd } from "../src/core/pulse/handler.ts";
 import { pulseEarlierProjectOf, pulseProjectOf } from "../src/core/pulse/identity.ts";
 import { appendAuditRecord } from "../src/core/reliability/audit.ts";
 import { deviceHookAuditDir } from "../src/core/view/auto-render.ts";
-import { PULSE_VIEW_OPERATIONS } from "../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../src/core/maintenance/pulse-operations.ts";
 import { resolveHookTarget } from "./lib/hook-vault.ts";
 import { armProcessCeiling, resolveHookCeilingMs } from "./lib/process-ceiling.ts";
 import { asHookPayload, readHookInput } from "./lib/stdin.ts";
@@ -99,6 +100,7 @@ async function main(): Promise<void> {
           authority: "agent",
         },
         view: PULSE_VIEW_OPERATIONS,
+        configPath: defaultConfigPath(),
       });
     } catch (err) {
       audit(vault, "pulse_session_end", {

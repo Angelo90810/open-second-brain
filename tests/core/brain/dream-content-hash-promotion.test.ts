@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Integration coverage for the Brain Integrity Suite Critical fix
  * surfaced during code review: dream's promotion path must produce
@@ -10,6 +11,7 @@
  * live (principle, scope).
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,18 +48,26 @@ describe("dream content_hash on promotion", () => {
     const topic = "no-magic-numbers";
     const principle = "Replace magic numbers with named constants in production code.";
     for (let i = 0; i < 3; i++) {
-      writeSignal(vault, {
-        topic,
-        signal: "positive",
-        agent: "claude",
-        principle,
-        created_at: `2026-05-12T0${i + 1}:00:00Z`,
-        date: "2026-05-12",
-        slug: `seed-${i}`,
-        scope: "coding",
-      });
+      writeSignal(
+        vault,
+        {
+          topic,
+          signal: "positive",
+          agent: "claude",
+          principle,
+          created_at: `2026-05-12T0${i + 1}:00:00Z`,
+          date: "2026-05-12",
+          slug: `seed-${i}`,
+          scope: "coding",
+        },
+        { platformDirsEnv: processDirsEnv() },
+      );
     }
-    const first = dream(vault, { now: new Date("2026-05-12T10:00:00Z") });
+    const first = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-05-12T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     expect(first.new_unconfirmed).toContain(`pref-${topic}`);
 
     // Record an apply-evidence for the new pref; the next dream pass
@@ -70,10 +80,14 @@ describe("dream content_hash on promotion", () => {
         result: "applied",
         agent: "claude",
       },
-      { now: new Date("2026-05-12T11:00:00Z") },
+      { platformDirsEnv: processDirsEnv(), now: new Date("2026-05-12T11:00:00Z") },
     );
 
-    const second = dream(vault, { now: new Date("2026-05-12T12:00:00Z") });
+    const second = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-05-12T12:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     expect(second.confirmed).toContain(`pref-${topic}`);
 
     // Now the on-disk pref must carry _content_hash matching the

@@ -58,7 +58,7 @@ import {
   captureSessionLifecycleEvent,
   lifecycleEventNeedsDedup,
 } from "../src/core/brain/session-lifecycle.ts";
-import { hookAuditDir } from "../src/core/brain/paths.ts";
+import { hookAuditDir } from "../src/core/state/machine-state-paths.ts";
 import { removeStaleLockSync } from "../src/core/brain/sync-lockfile.ts";
 import { refreshAnticipatoryCache } from "../src/core/brain/anticipatory-cache.ts";
 import {
@@ -156,12 +156,16 @@ function handOff(payload: unknown): boolean {
  * back in event time).
  */
 const queuedRefresh: AnticipatoryRefresh = (vault, request) => {
-  refreshAnticipatoryCache(vault, {
-    platformDirsEnv: processDirsEnv(),
-    protectToOwner: restrictToOwner,
-    ...request,
-    queued: true,
-  });
+  refreshAnticipatoryCache(
+    vault,
+    {
+      platformDirsEnv: processDirsEnv(),
+      protectToOwner: restrictToOwner,
+      ...request,
+      queued: true,
+    },
+    defaultConfigPath(),
+  );
 };
 
 function lockPath(vault: string): string {

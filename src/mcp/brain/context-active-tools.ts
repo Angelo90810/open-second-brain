@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../core/config.ts";
 /**
  * `brain_context` (task 3.19): the active-digest regeneration the agent
  * context opens with, with the standing-rules and scoped-rules blocks it
@@ -6,6 +7,7 @@
  * the public CONTEXT_TOOLS surface.
  */
 
+import { processDirsEnv } from "../../core/platform-dirs.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -54,7 +56,7 @@ import { readVaultInstructionFile } from "../../core/brain/vault-instruction-fil
 import { readPinnedContext } from "../../core/brain/pinned.ts";
 import { VaultUnexaminableError } from "../../core/vault-unexaminable.ts";
 import { pulseSessionBlock } from "../../core/pulse/session-block.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../core/maintenance/pulse-operations.ts";
 import {
   contextReach,
   contextVault,
@@ -226,7 +228,7 @@ export async function toolBrainContext(ctx: ServerContext): Promise<Record<strin
     // `o2b://preferences/active` resource - so narrowing the WRITE to this
     // caller would make it thrash and could drop an agent's own memories
     // from its session start (context-integrity-gates, A3).
-    counts = regenerateActive(vault).counts;
+    counts = regenerateActive(vault, { configPath: ctx.configPath ?? defaultConfigPath() }).counts;
   } catch (err) {
     error = (err as Error)?.message ?? String(err);
   }
@@ -268,8 +270,8 @@ export async function toolBrainContext(ctx: ServerContext): Promise<Record<strin
       restricted: contextReach(ctx) !== TRANSPORT_REACH.local,
       ...(ctx.agentName !== undefined ? { agentScope: ctx.agentName } : {}),
     };
-    if (readerNarrowsActive(vault, reader)) {
-      const narrowed = renderActiveForReader(vault, reader);
+    if (readerNarrowsActive(vault, reader, defaultConfigPath())) {
+      const narrowed = renderActiveForReader(vault, reader, ctx.configPath ?? defaultConfigPath());
       content = narrowed.document;
       counts = narrowed.counts;
     }
@@ -303,7 +305,10 @@ export async function toolBrainContext(ctx: ServerContext): Promise<Record<strin
   let vaultInstruction: ReturnType<typeof readVaultInstructionFile> = null;
   let vaultInstructionError: string | undefined;
   try {
-    vaultInstruction = vault === null ? null : readVaultInstructionFile(vault);
+    vaultInstruction =
+      vault === null
+        ? null
+        : readVaultInstructionFile(vault, ctx.configPath ?? defaultConfigPath());
   } catch (err) {
     vaultInstructionError = (err as Error)?.message ?? String(err);
   }
@@ -416,14 +421,17 @@ export function readStandingBlock(vault: string): StandingBlock {
   const path = brainStandingRulesPath(vault);
   let cfg: BrainConfig | null = null;
   try {
-    cfg = loadBrainConfig(vault);
+    cfg = loadBrainConfig(vault, defaultConfigPath());
   } catch {
     // A `_brain.yaml` this surface cannot read resolves the cap to its
     // default; the config failure itself surfaces through the `error`
     // slot that the regenerate arm above already populates.
   }
   try {
-    const rules = readStandingRules(vault, { maxChars: resolveStandingRulesMaxChars(cfg) });
+    const rules = readStandingRules(vault, {
+      platformDirsEnv: processDirsEnv(),
+      maxChars: resolveStandingRulesMaxChars(cfg),
+    });
     if (rules === null) return NO_STANDING_BLOCK;
     return Object.freeze({ text: renderStandingRules(rules), rules });
   } catch (err) {
@@ -507,6 +515,7 @@ export function readScopedBlock(ctx: ServerContext): ScopedRules | null {
   let rules: ScopedRules;
   try {
     rules = readScopedRules(ctx.vault, identity, {
+      platformDirsEnv: processDirsEnv(),
       maxChars: scopedRulesMaxChars(ctx.vault),
       hostUnreadable: host.unreadable,
     });
@@ -527,7 +536,7 @@ export function readScopedBlock(ctx: ServerContext): ScopedRules | null {
 export function scopedRulesMaxChars(vault: string): number {
   let cfg: BrainConfig | null = null;
   try {
-    cfg = loadBrainConfig(vault);
+    cfg = loadBrainConfig(vault, defaultConfigPath());
   } catch {
     // absorbed - see above
   }

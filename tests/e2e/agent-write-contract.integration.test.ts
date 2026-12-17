@@ -1,9 +1,11 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Agent Write Contract Suite end-to-end (epic t_f01ed100): one flow
  * per feature against a real tmp vault, driven the way a calling
  * agent would drive it.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,19 +56,27 @@ test("artifact session: open -> invalid -> correction -> valid -> commit + audit
   });
   expect(opened.status).toBe("needs-llm-step");
 
-  const corrected = submitToSession(vault, {
-    sessionId: opened.session_id,
-    artifact: "just text, no frontmatter",
-    now: NOW,
-  });
+  const corrected = submitToSession(
+    vault,
+    {
+      sessionId: opened.session_id,
+      artifact: "just text, no frontmatter",
+      now: NOW,
+    },
+    defaultConfigPath(),
+  );
   expect(corrected.status).toBe("needs-correction");
   expect(corrected.prompt).toContain("resubmit the full corrected artifact");
 
-  const done = submitToSession(vault, {
-    sessionId: opened.session_id,
-    artifact: "---\nkind: note\ntype: note\n---\n\n# Handoff\n\nState captured.\n",
-    now: NOW,
-  });
+  const done = submitToSession(
+    vault,
+    {
+      sessionId: opened.session_id,
+      artifact: "---\nkind: note\ntype: note\n---\n\n# Handoff\n\nState captured.\n",
+      now: NOW,
+    },
+    defaultConfigPath(),
+  );
   expect(done.status).toBe("done");
   expect(readFileSync(join(vault, "Brain", "notes", "handoff.md"), "utf8")).toContain("# Handoff");
 
@@ -85,14 +95,22 @@ test("panel session: four lenses, synthesis, committed decision note", () => {
   });
   let env = opened;
   for (const answer of ["Feasible.", "Aligned.", "Low risk.", "Better UX."]) {
-    env = submitToPanelSession(vault, { sessionId: opened.session_id, text: answer, now: NOW });
+    env = submitToPanelSession(
+      vault,
+      { sessionId: opened.session_id, text: answer, now: NOW },
+      defaultConfigPath(),
+    );
   }
   expect(env.step).toBe("synthesis");
-  const done = submitToPanelSession(vault, {
-    sessionId: opened.session_id,
-    text: "Adopt now.",
-    now: NOW,
-  });
+  const done = submitToPanelSession(
+    vault,
+    {
+      sessionId: opened.session_id,
+      text: "Adopt now.",
+      now: NOW,
+    },
+    defaultConfigPath(),
+  );
   expect(done.status).toBe("done");
   const note = readFileSync(join(vault, done.target_path), "utf8");
   expect(note).toContain("kind: decision-panel");
@@ -130,21 +148,27 @@ test("backend registry renders a preference through the claude adapter", () => {
 
 test("shared namespace: signal and note mirror with attribution; primary always lands", () => {
   expect(
-    mirrorSignal(shared, vault, {
-      topic: "e2e-topic",
-      signal: "positive",
-      agent: "e2e-agent",
-      principle: "Mirrors carry origin.",
-      created_at: "2026-06-04T12:00:00Z",
-      date: "2026-06-04",
-      slug: "e2e-topic",
-    }).outcome,
+    mirrorSignal(
+      shared,
+      vault,
+      {
+        topic: "e2e-topic",
+        signal: "positive",
+        agent: "e2e-agent",
+        principle: "Mirrors carry origin.",
+        created_at: "2026-06-04T12:00:00Z",
+        date: "2026-06-04",
+        slug: "e2e-topic",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    ).outcome,
   ).toBe("ok");
   const inbox = readdirSync(join(shared, "Brain", "inbox")).filter((f) => f.endsWith(".md"));
   expect(inbox).toHaveLength(1);
   expect(parseSignal(join(shared, "Brain", "inbox", inbox[0]!)).agent).toBe("e2e-agent");
 
   const res = appendBrainNote({
+    platformDirsEnv: processDirsEnv(),
     vault,
     text: "e2e milestone",
     agent: "e2e-agent",
@@ -159,6 +183,7 @@ test("shared namespace: signal and note mirror with attribution; primary always 
   rmSync(shared, { recursive: true, force: true });
   writeFileSync(shared, "not a directory");
   const degraded = appendBrainNote({
+    platformDirsEnv: processDirsEnv(),
     vault,
     text: "after breakage",
     agent: "e2e-agent",

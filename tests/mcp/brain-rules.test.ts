@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Whom a rule is about, end to end on a store-only machine with invented
  * data: a rule stated as about the person that names a known project, or
@@ -8,6 +9,7 @@
  * later check holds back a person rule that names a project learned since,
  * removes its line at the next render and counts a strike.
  */
+import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,7 +77,13 @@ function render(): void {
   claimViewWriter(store, { agent: "t", now });
   for (let i = 0; i < 2; i++) {
     clock += 1000;
-    runViewPass(store, { target: view, vault: null, agent: "t", now });
+    runViewPass(store, {
+      pulse: PULSE_VIEW_OPERATIONS,
+      target: view,
+      vault: null,
+      agent: "t",
+      now,
+    });
   }
 }
 
@@ -345,7 +353,11 @@ describe("the doctor and the hygiene report", () => {
     ruleSubjectsCheck.run({ configPath: env.configPath, now: new Date() } as never, out as never);
     expect(out.issues.map((i) => i.code)).toEqual(["rules-strikes"]);
     expect(out.issues[0]!.message).toContain("agent agent-a has 1 strike(s)");
-    const report = runHygieneScan(env.vault, { now: new Date(), detectors: ["tags"] });
+    const report = runHygieneScan(env.vault, {
+      now: new Date(),
+      detectors: ["tags"],
+      configPath: defaultConfigPath(),
+    });
     expect(report.rule_subjects).toEqual({
       unclassified: 1,
       held_back: 0,

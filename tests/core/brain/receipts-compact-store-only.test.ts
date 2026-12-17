@@ -5,6 +5,7 @@
  * while a dry run still previews them and writes nothing. The unswitched
  * cases live in `receipts-compact.test.ts`.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +18,7 @@ import { digestVaultTree } from "../../helpers/vault-digest.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
 import { switchDevice } from "./store-only/fixtures.ts";
 import { refuseDocumentDeny } from "../../../src/core/brain/write-disposition.ts";
-import { withDestructiveSnapshot } from "../../../src/core/brain/snapshot-gate.ts";
+import { withDestructiveSnapshot } from "../../helpers/snapshot-gate.ts";
 import { resolveAgentName } from "../../../src/core/config.ts";
 
 const NOW = new Date("2026-09-25T00:00:00Z");
@@ -56,6 +57,7 @@ afterEach(() => env.cleanup());
 
 function compact(dryRun: boolean) {
   return compactReceiptLedgers(env.vault, {
+    platformDirsEnv: processDirsEnv(),
     resolveAgent: () => resolveAgentName(),
     refuseDocumentDeny,
     withDestructiveSnapshot,

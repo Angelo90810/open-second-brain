@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * A rules file with frontmatter that a release before the `raw` field
  * migrated is a `lane-entry` record of fields and text only, so the store
@@ -8,6 +9,7 @@
  * back to exactly the record's fields and text, so an entry the operator
  * changed since is never replaced by the old file.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,7 +58,7 @@ function migrated(): MigrationBench {
   const made = makeMigrationBench("o2b-rules-pre-raw-");
   mkdirSync(join(made.vault, "Brain", "standing-rules", "project"), { recursive: true });
   writeFileSync(join(made.vault, "Brain", "standing-rules", "project", "o2b.md"), PROJECT_RULE);
-  expect(runMigration(made.vault, { settleMs: 0 }).ok).toBe(true);
+  expect(runMigration(made.vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   return made;
 }
 
@@ -65,16 +67,20 @@ test("an entry migrated before raw reads back byte for byte from the kept archiv
   const { vault } = bench;
   dropRaw(bench);
   // While the tree is on disk, its unchanged file supplies the bytes.
-  expect(readScopedRules(vault, IDENTITY).text).toContain("revision: '7'\nnote:\n");
+  expect(readScopedRules(vault, IDENTITY, { platformDirsEnv: processDirsEnv() }).text).toContain(
+    "revision: '7'\nnote:\n",
+  );
 
   expect(removeLegacy(vault, { force: true }).removed).toBe(true);
-  const text = readScopedRules(vault, IDENTITY).text;
+  const text = readScopedRules(vault, IDENTITY, { platformDirsEnv: processDirsEnv() }).text;
   expect(text).toContain("revision: '7'\nnote:\n");
   expect(text).not.toContain('note: ""');
 
   // With no archive left, the rendering of the record is all there is.
   rmSync(readRemovalMarker(bench.store(), vault)!.archive, { recursive: true, force: true });
-  expect(readScopedRules(vault, IDENTITY).text).toContain("revision: 7");
+  expect(readScopedRules(vault, IDENTITY, { platformDirsEnv: processDirsEnv() }).text).toContain(
+    "revision: 7",
+  );
 });
 
 test("an entry changed since the migration never reads the old file's bytes", () => {
@@ -84,7 +90,7 @@ test("an entry changed since the migration never reads the old file's bytes", ()
     body["text"] = "Run the census twice.";
   });
   expect(removeLegacy(vault, { force: true }).removed).toBe(true);
-  const text = readScopedRules(vault, IDENTITY).text;
+  const text = readScopedRules(vault, IDENTITY, { platformDirsEnv: processDirsEnv() }).text;
   expect(text).toContain("Run the census twice.");
   expect(text).not.toContain("revision: '7'");
 });

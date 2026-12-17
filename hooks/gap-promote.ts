@@ -27,7 +27,7 @@ import {
   resolveGapLoopThreshold,
 } from "../src/core/config.ts";
 import { appendAuditRecord } from "../src/core/reliability/audit.ts";
-import { hookAuditDir } from "../src/core/brain/paths.ts";
+import { hookAuditDir } from "../src/core/state/machine-state-paths.ts";
 import {
   GAP_RECALL_MAX_ROWS,
   gapScopedRecallRetriever,
@@ -140,8 +140,8 @@ async function main(): Promise<void> {
         vault,
         restrictToOwner,
         processDirsEnv(),
-        GAP_RECALL_MAX_ROWS,
         reindexStartInput(),
+        GAP_RECALL_MAX_ROWS,
       ),
       { now },
     );

@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * What a freeze actually holds, and the one thing it deliberately does
  * not (who-wrote-what, Task C).
@@ -11,6 +12,7 @@
  * of itself.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,16 +76,24 @@ describe("the content lane while frozen", () => {
 
   test("createNote refuses and leaves no file behind", () => {
     freeze();
-    expect(() => createNote(vault, { path: "notes/frozen.md", content: "body" })).toThrow(
-      VaultFrozenError,
-    );
+    expect(() =>
+      createNote(vault, {
+        platformDirsEnv: processDirsEnv(),
+        path: "notes/frozen.md",
+        content: "body",
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow(VaultFrozenError);
     expect(existsSync(join(vault, "notes", "frozen.md"))).toBe(false);
   });
 
   test("applyWriteBatch refuses before it reads its operations", () => {
     freeze();
     expect(() =>
-      applyWriteBatch(vault, [{ kind: "create_note", path: "notes/batch.md", content: "body" }]),
+      applyWriteBatch(vault, [{ kind: "create_note", path: "notes/batch.md", content: "body" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      }),
     ).toThrow(VaultFrozenError);
     expect(existsSync(join(vault, "notes", "batch.md"))).toBe(false);
   });

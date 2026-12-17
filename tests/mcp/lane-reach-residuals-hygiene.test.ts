@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Hygiene below local reach is judged per action (change
  * `lane-reach-residuals`, package 14, design R11; the modified requirement
@@ -21,6 +22,7 @@
  * of both partitions; each case has a local control on its own store.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -135,7 +137,13 @@ function applyAt(
     applyHygienePlan(
       e.vault,
       { selected: findings, excluded_review: [], unknown_ids: [] },
-      { resolveDeviceId, agent: AGENT, now: NOW, configPath: e.env.configPath },
+      {
+        platformDirsEnv: processDirsEnv(),
+        resolveDeviceId,
+        agent: AGENT,
+        now: NOW,
+        configPath: e.env.configPath,
+      },
     ),
   );
 }
@@ -208,8 +216,14 @@ const ACTIONS: ReadonlyArray<ActionCase> = [
   {
     name: "merge",
     seed: (e) => {
-      writePreference(e.vault, pref("zqhyg-keep", "Prefer the zqhyg way"));
-      writePreference(e.vault, pref("zqhyg-drop", `Prefer the zqhyg way ${REGION}`));
+      writePreference(e.vault, pref("zqhyg-keep", "Prefer the zqhyg way"), {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
+      writePreference(e.vault, pref("zqhyg-drop", `Prefer the zqhyg way ${REGION}`), {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       expect(storePreferenceEntry("zqhyg-drop", e.env.configPath)?.private).toBe(true);
       return finding("merge", ["pref-zqhyg-keep", "pref-zqhyg-drop"]);
     },
@@ -223,6 +237,7 @@ const ACTIONS: ReadonlyArray<ActionCase> = [
         agent: AGENT,
         now: NOW,
         body: `# Zqhyg Person\n\n${REGION}`,
+        platformDirsEnv: processDirsEnv(),
       });
       expect(laneEntryInPrivate(e.vault, res.entity.path)).toBe(true);
       return finding("supersede", ["zqhyg person#role"], { resolver: { winner_value: "lead" } });
@@ -235,7 +250,10 @@ const ACTIONS: ReadonlyArray<ActionCase> = [
       const canonical = summaryPage(e, "zqhyg-canonical", "2026-11-02T00:00:00Z");
       // A preference held in `private` links the copy: the retirement
       // would rewrite that link.
-      writePreference(e.vault, pref("zqhyg-linker", `See [[zqhyg-copy]] ${REGION}`));
+      writePreference(e.vault, pref("zqhyg-linker", `See [[zqhyg-copy]] ${REGION}`), {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       expect(storePreferenceEntry("zqhyg-linker", e.env.configPath)?.private).toBe(true);
       return finding("retire", [copy, canonical], { canonical });
     },

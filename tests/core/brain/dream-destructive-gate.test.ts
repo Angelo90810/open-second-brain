@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Brain Integrity Suite (v0.12.0) destructive-from-confirmed gate.
  *
@@ -11,6 +12,7 @@
  *     every consumer that did not opt in to the gate.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -162,8 +164,10 @@ describe("dream() gated_retires field", () => {
 
   test("a fresh-bootstrap dream run returns gated_retires as an empty array", () => {
     const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
       now: new Date("2026-05-27T12:00:00Z"),
       dryRun: true,
+      configPath: defaultConfigPath(),
     });
     expect(Array.isArray(summary.gated_retires)).toBe(true);
     expect(summary.gated_retires).toEqual([]);

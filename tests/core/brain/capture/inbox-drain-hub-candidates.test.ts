@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Hub candidates at inbox-drain (t_23bd347d): an apply-mode idea route that
  * succeeds stages exactly one hub record for the routed page - a candidate
@@ -7,6 +8,7 @@
  * record. No edge is ever written here: the store is the only artifact.
  */
 
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -83,13 +85,15 @@ describe("drainInbox hub candidates", () => {
       provenance: prov(1),
     });
     const report = drainInbox(vault, {
-      stageIdeaHub: createIdeaHubStager(),
+      stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
     });
     expect(report.routed).toBe(1);
     const staged = loadStagedHubRecords(vault);
@@ -110,13 +114,15 @@ describe("drainInbox hub candidates", () => {
       provenance: prov(1),
     });
     drainInbox(vault, {
-      stageIdeaHub: createIdeaHubStager(),
+      stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
     });
     const staged = loadStagedHubRecords(vault);
     expect(staged.candidates).toHaveLength(0);
@@ -135,13 +141,15 @@ describe("drainInbox hub candidates", () => {
       provenance: prov(1),
     });
     drainInbox(vault, {
-      stageIdeaHub: createIdeaHubStager(),
+      stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
     });
     const staged = loadStagedHubRecords(vault);
     expect(staged.candidates).toHaveLength(0);
@@ -162,13 +170,15 @@ describe("drainInbox hub candidates", () => {
       provenance: prov(1),
     });
     const report = drainInbox(vault, {
-      stageIdeaHub: createIdeaHubStager(),
+      stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
     });
     expect(report.routed).toBe(1);
     expect(report.skippedCorrupt).toBe(1);
@@ -187,13 +197,15 @@ describe("drainInbox hub candidates", () => {
       provenance: prov(2),
     });
     const report = drainInbox(vault, {
-      stageIdeaHub: createIdeaHubStager(),
+      stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
     });
     expect(report.routed).toBe(2);
     expect(existsSync(storePath())).toBe(false);
@@ -207,13 +219,15 @@ describe("drainInbox hub candidates", () => {
       provenance: prov(1),
     });
     const report = drainInbox(vault, {
-      stageIdeaHub: createIdeaHubStager(),
+      stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: false,
       agent: "tester",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
     });
     expect(report.mode).toBe("dry-run");
     expect(existsSync(storePath())).toBe(false);
@@ -231,26 +245,30 @@ describe("drainInbox hub candidates", () => {
     // the capture is still staged, so a rerun re-executes the same route.
     writeFileSync(capturesProcessedDir(vault), "blocker");
     const first = drainInbox(vault, {
-      stageIdeaHub: createIdeaHubStager(),
+      stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
     });
     expect(first.archiveFailed).toBe(1);
     expect(loadStagedHubRecords(vault).candidates).toHaveLength(1);
 
     rmSync(capturesProcessedDir(vault), { force: true });
     const rerun = drainInbox(vault, {
-      stageIdeaHub: createIdeaHubStager(),
+      stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
     });
     expect(rerun.routed).toBe(1);
     const staged = loadStagedHubRecords(vault);

@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Deny-consulted evidence for the destructive cleanup lane (PR #247
  * review M3 residual).
@@ -19,7 +20,6 @@
  * refusal.
  */
 
-import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -90,6 +90,7 @@ function ingestFixture(source: string = SOURCE): void {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "ingest-agent",
       now: NOW,
+      platformDirsEnv: processDirsEnv(),
     },
   );
 }
@@ -124,6 +125,7 @@ describe("deleteBySource deny consult", () => {
     );
     expect(() =>
       deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+        platformDirsEnv: processDirsEnv(),
         confirm: true,
         subject: SUBJECT,
         now: NOW,
@@ -148,6 +150,7 @@ describe("deleteBySource deny consult", () => {
     );
     try {
       deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+        platformDirsEnv: processDirsEnv(),
         confirm: true,
         subject: SUBJECT,
         now: NOW,
@@ -171,6 +174,7 @@ describe("deleteBySource deny consult", () => {
         "    action: ingest\n    verdict: deny\n",
     );
     const plan = deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       confirm: true,
       subject: SUBJECT,
       now: NOW,
@@ -188,6 +192,7 @@ describe("deleteBySource deny consult", () => {
     );
     expect(() =>
       deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+        platformDirsEnv: processDirsEnv(),
         confirm: true,
         subject: SUBJECT,
         now: NOW,
@@ -196,6 +201,7 @@ describe("deleteBySource deny consult", () => {
     // A source the rule does not name is still cleanable under the same document.
     ingestFixture(other);
     const plan = deleteBySource(vault, other, SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       confirm: true,
       subject: SUBJECT,
       now: NOW,
@@ -207,6 +213,7 @@ describe("deleteBySource deny consult", () => {
     ingestFixture();
     writeDoc("version: 1\ndefault_action: deny\n");
     const plan = deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       subject: SUBJECT,
       now: NOW,
     });
@@ -218,6 +225,7 @@ describe("deleteBySource deny consult", () => {
   test("an absent document keeps the confirmed cleanup byte-identical", () => {
     ingestFixture();
     const plan = deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       confirm: true,
       subject: SUBJECT,
       now: NOW,
@@ -250,6 +258,7 @@ describe("the schema-mutation lane owes the same consult", () => {
         actor: "codex",
         subject: SUBJECT,
         now: NOW,
+        configPath: defaultConfigPath(),
       }),
     ).rejects.toThrow(WriteRefusedError);
     // The pack is untouched and no audit record was written for an apply
@@ -270,6 +279,7 @@ describe("the schema-mutation lane owes the same consult", () => {
         actor: "codex",
         subject: SUBJECT,
         now: NOW,
+        configPath: defaultConfigPath(),
       });
       throw new Error("expected WriteRefusedError");
     } catch (err) {
@@ -293,6 +303,7 @@ describe("the schema-mutation lane owes the same consult", () => {
       actor: "codex",
       subject: SUBJECT,
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(result.applied).toBe(1);
     expect(result.pack.declarations.page_types).toContain("dossier");
@@ -304,6 +315,7 @@ describe("the schema-mutation lane owes the same consult", () => {
       actor: "codex",
       subject: SUBJECT,
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(result.applied).toBe(1);
     expect(result.pack.declarations.page_types).toContain("dossier");

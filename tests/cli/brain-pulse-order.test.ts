@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * `o2b brain pulse order` (change pulse-project-order, design D4; spec
  * `pulse-board` "The owner orders the projects from a terminal"): the
@@ -23,7 +24,7 @@ import { withChangeText } from "../core/pulse/fixtures/change-text.ts";
 import { repoProject } from "../core/pulse/fixtures/project.ts";
 import { claimAndItem } from "../core/pulse/fixtures/records.ts";
 import { wordsOutsideLatin } from "../helpers/unicode-samples.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -72,6 +73,7 @@ function raise(project: string | "outside", summary: string): void {
           session: null,
           authority: "agent",
         },
+        configPath: defaultConfigPath(),
       },
       withChangeText({ changes: [{ action: "raise", kind: "notice", summary }] }),
     ),

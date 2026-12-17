@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The feedback check on an unswitched vault (change `lane-reach-residuals`,
  * package 19; owed by 2.0.4, fifth closure round, finding 7b).
@@ -11,6 +12,7 @@
  * nothing. Each remote case is paired with the local control.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,17 +53,21 @@ function unswitched(visibility: ReadonlyArray<string>): Vault {
   const configPath = join(configHome, "config.yaml");
   atomicWriteFileSync(configPath, `vault: ${vault}\nagent_name: tester\n`);
   bootstrapBrain(vault, { configPath });
-  writePreference(vault, {
-    slug: SLUG,
-    topic: TOPIC,
-    principle: "Use bun for scripts",
-    created_at: "2026-11-01T00:00:00Z",
-    unconfirmed_until: "2026-11-08T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-11-01T00:00:00Z",
-    evidenced_by: [],
-    visibility,
-  });
+  writePreference(
+    vault,
+    {
+      slug: SLUG,
+      topic: TOPIC,
+      principle: "Use bun for scripts",
+      created_at: "2026-11-01T00:00:00Z",
+      unconfirmed_until: "2026-11-08T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-11-01T00:00:00Z",
+      evidenced_by: [],
+      visibility,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   expect(judgesFromStore(vault, configPath)).toBe(false);
   expect(readStoreEntities(configPath)).toBeNull();
   expect(isPrivatePageFile(preferencePathOf(vault, SLUG))).toBe(visibility.includes("private"));

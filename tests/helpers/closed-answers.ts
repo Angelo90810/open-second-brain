@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Test helper of the closed questions on the queue (change
  * `dream-closed-questions`): the answers a model would give, written
@@ -16,6 +17,7 @@
  *    `dream-launched-agent`). An approval is marked as planning marks one
  *    whose wording waits, so the wording item is offered at once.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import {
   claimDreamOwner,
   claimSettled,
@@ -149,5 +151,5 @@ export function dreamAnswered(
   decide: (item: TakenItem) => Record<string, unknown> | null = approveTopics,
 ): ReturnType<typeof dream> {
   answerClosedQuestions(store, decide);
-  return dream(vault);
+  return dream(vault, { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() });
 }

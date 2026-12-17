@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Unit 4 (t_75597bb9): the `brain_feedback` MCP surface of the
  * unroutable-capture routing hint.
@@ -8,6 +9,7 @@
  * gates the write and never appears when the vault has no scope corpus.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,17 +72,21 @@ async function callTool(
 }
 
 function confirmScoped(slug: string, scope: string): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle: `principle for ${slug}`,
-    created_at: NOW,
-    unconfirmed_until: NOW,
-    confirmed_at: NOW,
-    status: BRAIN_PREFERENCE_STATUS.confirmed,
-    evidenced_by: ["[[sig-2026-07-27-seed]]"],
-    scope,
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle: `principle for ${slug}`,
+      created_at: NOW,
+      unconfirmed_until: NOW,
+      confirmed_at: NOW,
+      status: BRAIN_PREFERENCE_STATUS.confirmed,
+      evidenced_by: ["[[sig-2026-07-27-seed]]"],
+      scope,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 const capture = { topic: "unrouted", signal: "positive", principle: "capture this somewhere" };

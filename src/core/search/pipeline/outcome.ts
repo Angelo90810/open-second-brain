@@ -54,7 +54,7 @@ import type {
   BrainSearchResult,
   QuerySurface,
   ResolvedSearchConfig,
-  SearchOptions,
+  SearchOptionsBase,
   SearchOutcome,
   SearchOutcomeIterative,
 } from "../types.ts";
@@ -93,7 +93,7 @@ function relationalPathEntries(
 function unionAdmission(
   store: Store,
   vault: string | null,
-  opts: SearchOptions,
+  opts: SearchOptionsBase,
   frontmatterCache: FrontmatterCache,
 ): UnionAdmission {
   const filters = resolvePoolFilters(opts);
@@ -106,7 +106,7 @@ export interface EmptyOutcomeInput {
   /** The vault the frontmatter-reading filters resolve paths against. */
   readonly vault: string | null;
   readonly frontmatterCache: FrontmatterCache;
-  readonly opts: SearchOptions;
+  readonly opts: SearchOptionsBase;
   /** Residual query text. */
   readonly query: string;
   readonly pathPrefix: string | undefined;
@@ -171,7 +171,7 @@ export function emptyOutcome(input: EmptyOutcomeInput): SearchOutcome {
 export interface OutcomeInput {
   readonly store: Store;
   readonly config: ResolvedSearchConfig;
-  readonly opts: SearchOptions;
+  readonly opts: SearchOptionsBase;
   /** Residual query text. */
   readonly query: string;
   readonly pathPrefix: string | undefined;
@@ -466,7 +466,10 @@ export async function probeRetrievalCorpus(
     const config = resolveConfig();
     const status = await indexStatus(config);
     // No vault: no note roots to cover (design D14).
-    const authorizedRoots = config.vault === null ? [] : resolveNoteRoots(config.vault);
+    const authorizedRoots =
+      config.vault === null
+        ? []
+        : resolveNoteRoots(config.vault, config.configPath!, config.platformDirsEnv);
     // Skip the second open when there is nothing it could answer: no
     // index to read, or no note root the operator authorized.
     const indexedRoots =

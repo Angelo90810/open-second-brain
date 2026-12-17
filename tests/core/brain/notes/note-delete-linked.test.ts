@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * `--delete-linked`: a note delete that may also remove the files whose
  * whole reason to exist was that note (unit 3a / t_5e338af1).
@@ -40,6 +41,7 @@
  *     cascade demands declared provenance on top of it.
  */
 
+import { NOTE_REFRESH_OPERATIONS } from "../../../../src/core/search/post-write-refresh.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -97,35 +99,47 @@ function seed(): { solelyDerived: string; shared: string } {
   note(OTHER, "---\ntitle: Legit\n---\n\nprose\n");
   note("Projects/Reader.md", `See [[${"Imports/Benchmark"}]] for the numbers.\n`);
 
-  const solely = writeSignal(vault, {
-    topic: "bench",
-    signal: "positive",
-    agent: "tester",
-    principle: "Only the benchmark note says this.",
-    created_at: "2026-06-01T00:00:00Z",
-    date: "2026-06-01",
-    slug: "bench-only",
-    source: ["[[Imports/Benchmark]]"],
-  });
-  const shared = writeSignal(vault, {
-    topic: "bench",
-    signal: "positive",
-    agent: "tester",
-    principle: "Two notes say this.",
-    created_at: "2026-06-01T00:00:00Z",
-    date: "2026-06-01",
-    slug: "bench-shared",
-    source: ["[[Imports/Benchmark]]", "[[Imports/Legit]]"],
-  });
-  writePreference(vault, {
-    slug: "bench-pref",
-    topic: "bench",
-    principle: "Folded from the benchmark signal alone.",
-    created_at: "2026-06-01T00:00:00Z",
-    unconfirmed_until: "2026-06-08T00:00:00Z",
-    status: "confirmed",
-    evidenced_by: [`[[${solely.id}]]`],
-  });
+  const solely = writeSignal(
+    vault,
+    {
+      topic: "bench",
+      signal: "positive",
+      agent: "tester",
+      principle: "Only the benchmark note says this.",
+      created_at: "2026-06-01T00:00:00Z",
+      date: "2026-06-01",
+      slug: "bench-only",
+      source: ["[[Imports/Benchmark]]"],
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
+  const shared = writeSignal(
+    vault,
+    {
+      topic: "bench",
+      signal: "positive",
+      agent: "tester",
+      principle: "Two notes say this.",
+      created_at: "2026-06-01T00:00:00Z",
+      date: "2026-06-01",
+      slug: "bench-shared",
+      source: ["[[Imports/Benchmark]]", "[[Imports/Legit]]"],
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
+  writePreference(
+    vault,
+    {
+      slug: "bench-pref",
+      topic: "bench",
+      principle: "Folded from the benchmark signal alone.",
+      created_at: "2026-06-01T00:00:00Z",
+      unconfirmed_until: "2026-06-08T00:00:00Z",
+      status: "confirmed",
+      evidenced_by: [`[[${solely.id}]]`],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   return { solelyDerived: solely.path, shared: shared.path };
 }
 
@@ -143,6 +157,8 @@ describe("the flag is opt-in", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
@@ -150,6 +166,7 @@ describe("the flag is opt-in", () => {
         apply: true,
         confirm: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -163,6 +180,8 @@ describe("the flag is opt-in", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.rename,
@@ -170,6 +189,7 @@ describe("the flag is opt-in", () => {
           to: "Imports/Renamed.md",
           deleteLinked: true,
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -184,12 +204,15 @@ describe("the dry run", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: TARGET,
         deleteLinked: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -221,12 +244,15 @@ describe("the dry run", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: TARGET,
         deleteLinked: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -266,12 +292,15 @@ describe("a prose mention is not a derivation", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: TARGET,
         deleteLinked: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -285,6 +314,8 @@ describe("a prose mention is not a derivation", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
@@ -293,6 +324,7 @@ describe("a prose mention is not a derivation", () => {
         apply: true,
         confirm: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -310,12 +342,15 @@ describe("confirm", () => {
     const plan = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: TARGET,
         deleteLinked: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -324,6 +359,8 @@ describe("confirm", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
@@ -332,6 +369,7 @@ describe("confirm", () => {
         apply: true,
         confirm: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -350,6 +388,8 @@ describe("confirm", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
@@ -358,6 +398,7 @@ describe("confirm", () => {
         apply: true,
         confirm: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -376,6 +417,8 @@ describe("the count guard", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.delete,
@@ -385,6 +428,7 @@ describe("the count guard", () => {
           confirm: true,
           expect: 1,
           now: NOW,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -395,18 +439,23 @@ describe("the count guard", () => {
     const plan = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: TARGET,
         deleteLinked: true,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
@@ -416,6 +465,7 @@ describe("the count guard", () => {
         confirm: true,
         expect: plan.cascade!.deletionSet.length,
         now: NOW,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );

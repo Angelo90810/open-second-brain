@@ -1,3 +1,4 @@
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import { readFileSync } from "node:fs";
 
 import { importVaultGraph, type GraphImportMode } from "../../../core/brain/portability/graph.ts";
@@ -24,7 +25,7 @@ export async function cmdBrainGraphImport(argv: string[]): Promise<number> {
     return fail(`graph-import: --mode must be one of ${MODES.join(" | ")}; got ${mode}`);
   }
 
-  const { vault } = brainVerbContext(flags);
+  const { config: configPath, vault } = brainVerbContext(flags);
 
   let graph: { nodes?: unknown };
   try {
@@ -35,7 +36,11 @@ export async function cmdBrainGraphImport(argv: string[]): Promise<number> {
 
   let result;
   try {
-    result = importVaultGraph(vault, graph as never, { mode: mode as GraphImportMode });
+    result = importVaultGraph(vault, graph as never, {
+      platformDirsEnv: processDirsEnv(),
+      configPath,
+      mode: mode as GraphImportMode,
+    });
   } catch (exc) {
     return fail(`graph-import failed: ${(exc as Error).message ?? exc}`);
   }

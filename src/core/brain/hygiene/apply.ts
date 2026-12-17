@@ -30,6 +30,7 @@
  */
 
 import { join } from "node:path";
+import type { PlatformDirsEnv } from "../../paths/index.ts";
 
 import { appendAuditRecord } from "../../reliability/audit.ts";
 import { HYGIENE_AUDIT_DIR } from "../audit-dirs.ts";
@@ -46,6 +47,8 @@ import type { HygienePlan } from "./plan.ts";
 import type { HygieneFinding } from "./types.ts";
 
 export interface HygieneApplyOptions {
+  /** Platform directories of the host, for preference writes and retirements. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   readonly dryRun?: boolean;
   readonly agent: string;
   readonly now: Date;
@@ -59,7 +62,7 @@ export interface HygieneApplyOptions {
    */
   readonly subject?: WriteSubject;
   /** The configuration the store is read with (the reach check of each action). */
-  readonly configPath?: string;
+  readonly configPath: string;
   /**
    * The read of this device's id a `supersede` executor appends its claim
    * with (`ResolveClaimDeviceId` of `../truth/store.ts`), supplied by the
@@ -102,8 +105,10 @@ async function executeFinding(
         throw new Error("merge finding must carry exactly two targets");
       }
       const plan = mergePreferences(vault, keep, drop, {
+        configPath: opts.configPath,
         now: opts.now,
         agentName: opts.agent,
+        platformDirsEnv: opts.platformDirsEnv,
       });
       return Object.freeze({
         finding_id: finding.id,
@@ -141,11 +146,12 @@ async function executeFinding(
     }
     case "recompile": {
       const page = finding.targets[0];
-      const plan = planRecompile(vault);
+      const plan = planRecompile(vault, { configPath: opts.configPath });
       const scoped = Object.freeze({
         entries: Object.freeze(plan.entries.filter((entry) => entry.page === page)),
       });
       const result = await executeRecompile(vault, scoped, {
+        configPath: opts.configPath,
         agent: opts.agent,
         now: opts.now,
       });
@@ -183,8 +189,10 @@ async function executeFinding(
         throw new Error("retire finding names no retired copy besides the canonical");
       }
       const result = retireDocumentCopies(vault, copies, {
+        configPath: opts.configPath,
         agent: opts.agent,
         now: opts.now,
+        platformDirsEnv: opts.platformDirsEnv,
         ...(opts.subject !== undefined ? { subject: opts.subject } : {}),
       });
       // A per-copy failure BEFORE the removal leaves the copy on disk;

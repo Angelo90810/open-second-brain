@@ -31,10 +31,10 @@ import { freezeVault, unfreezeVault } from "../../../src/core/brain/freeze.ts";
 import { checkpointPath, recordCompleted } from "../../../src/core/brain/ingest/checkpoint.ts";
 import { acquireLease } from "../../../src/core/brain/maintenance/lease.ts";
 import { storeBeforeImage } from "../../../src/core/brain/notes/write-record.ts";
-import { claimGraphPath, writeImagePath } from "../../../src/core/brain/paths.ts";
+import { claimGraphPath, writeImagePath } from "../../../src/core/state/machine-state-paths.ts";
 import { secretsDir, setSecret } from "../../../src/core/brain/secrets/store.ts";
 import { listSnapshots } from "../../../src/core/brain/snapshot.ts";
-import { takeSnapshot } from "../../../src/core/brain/snapshot-gate.ts";
+import { takeSnapshot } from "../../helpers/snapshot-gate.ts";
 import { BRAIN_SNAPSHOT_REASON } from "../../../src/core/brain/types.ts";
 import {
   recordSelfHealUpgradeFailure,

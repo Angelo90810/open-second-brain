@@ -65,14 +65,18 @@ afterEach(() => {
 
 /** The one planted-structure-rows warning of a run, if any. */
 function plantedWarning(v: string) {
-  return runDoctor(v, {
-    protectToOwner: restrictToOwner,
-    platformDirsEnv: processDirsEnv(),
-    readIndexStamp: attestationIndexStamp,
-    configPath: defaultConfigPath(),
-    env: process.env,
-    readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-  }).warnings.find((w) => w.code === PLANTED_STRUCTURE_ROWS_CODE);
+  return runDoctor(
+    v,
+    {
+      protectToOwner: restrictToOwner,
+      platformDirsEnv: processDirsEnv(),
+      readIndexStamp: attestationIndexStamp,
+      configPath: defaultConfigPath(),
+      env: process.env,
+      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+    },
+    defaultConfigPath(),
+  ).warnings.find((w) => w.code === PLANTED_STRUCTURE_ROWS_CODE);
 }
 
 /** A DoctorCheckContext over `v`, with an optional readability predicate. */
@@ -342,6 +346,7 @@ describe("plantedRowsCheck (the counting check)", () => {
         agent: "claude",
         now: NOW,
         provenance: { level: "stated", sources: ["[[https://example.test/x]]"], premises: [] },
+        platformDirsEnv: processDirsEnv(),
       },
     );
     const plan = planPlantedRows(vault);
@@ -363,6 +368,7 @@ describe("plantedRowsCheck (the counting check)", () => {
         agent: "claude",
         now: NOW,
         provenance: { level: "stated", sources: ["[[https://example.test/x]]"], premises: [] },
+        platformDirsEnv: processDirsEnv(),
       },
     );
     const page = planPlantedRows(vault).planted.find((p) => p.path.startsWith("Brain/entities/"));
@@ -441,6 +447,7 @@ describe("plantedRowsCheck (the counting check)", () => {
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         agent: "claude",
         now: NOW,
+        platformDirsEnv: processDirsEnv(),
       },
     );
     const page = planPlantedRows(vault).planted.find((p) => p.path === res.summaryPath);

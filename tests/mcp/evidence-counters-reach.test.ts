@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The evidence counters of a shared preference at each reach on a
  * switched machine (task 3.18, design D15 item 4): the counters fold every
@@ -32,22 +33,30 @@ beforeEach(() => {
       status: "confirmed",
       evidenced_by: [],
     },
-    { authority: "agent" },
+    { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
   );
-  appendApplyEvidence(env.vault, {
-    pref_id: "pref-tabs",
-    artifact: "[[notes/open]]",
-    agent: "claude",
-    result: "applied",
-  });
+  appendApplyEvidence(
+    env.vault,
+    {
+      pref_id: "pref-tabs",
+      artifact: "[[notes/open]]",
+      agent: "claude",
+      result: "applied",
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
   // Its note names a preference the store cannot resolve: judged private.
-  appendApplyEvidence(env.vault, {
-    pref_id: "pref-tabs",
-    artifact: "[[notes/work]]",
-    agent: "claude",
-    result: "applied",
-    note: "[[pref-unknown-private]]",
-  });
+  appendApplyEvidence(
+    env.vault,
+    {
+      pref_id: "pref-tabs",
+      artifact: "[[notes/work]]",
+      agent: "claude",
+      result: "applied",
+      note: "[[pref-unknown-private]]",
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
 });
 afterEach(() => env.cleanup());
 

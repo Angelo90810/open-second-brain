@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * The content class stamp (F5, write-time honesty and egress consent).
  *
@@ -19,6 +20,7 @@
  *    where a closed vocabulary met a hand editor.
  */
 
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,9 +103,11 @@ describe("createNote merges the class server-side", () => {
   test("an mcp-tool write stamps the class and a caller-named class loses", () => {
     setOriginChannel(ORIGIN_CHANNEL.mcpTool);
     const res = createNote(vault, {
+      platformDirsEnv: processDirsEnv(),
       path: "Notes/FromAgent.md",
       frontmatter: { title: "FromAgent", [CONTENT_CLASS_FIELD]: "operator" },
       content: "body",
+      configPath: defaultConfigPath(),
     });
     expect(res.created).toBe(true);
     const written = readFileSync(join(vault, "Notes/FromAgent.md"), "utf8");
@@ -113,9 +117,11 @@ describe("createNote merges the class server-side", () => {
 
   test("a cli write stays byte-honest: unmarked, even when the caller names a class", () => {
     const res = createNote(vault, {
+      platformDirsEnv: processDirsEnv(),
       path: "Notes/ByOperator.md",
       frontmatter: { title: "ByOperator", [CONTENT_CLASS_FIELD]: "prompt-derived" },
       content: "body",
+      configPath: defaultConfigPath(),
     });
     expect(res.created).toBe(true);
     const written = readFileSync(join(vault, "Notes/ByOperator.md"), "utf8");
@@ -145,13 +151,17 @@ describe("an update cannot forge or strip the class", () => {
   test("the write batch refuses a caller-named class and names the key", () => {
     seed("Notes/Marked.md", "body", "title: Marked\ncontent_class: prompt-derived");
     try {
-      applyWriteBatch(vault, [
-        {
-          kind: "update_note",
-          path: "Notes/Marked.md",
-          frontmatter: { [CONTENT_CLASS_FIELD]: "operator" },
-        },
-      ]);
+      applyWriteBatch(
+        vault,
+        [
+          {
+            kind: "update_note",
+            path: "Notes/Marked.md",
+            frontmatter: { [CONTENT_CLASS_FIELD]: "operator" },
+          },
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -165,9 +175,11 @@ describe("an update cannot forge or strip the class", () => {
 
   test("an update that touches other keys preserves the stamp in place", () => {
     seed("Notes/Marked2.md", "body", "title: Marked2\ncontent_class: prompt-derived");
-    applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/Marked2.md", frontmatter: { status: "final" } },
-    ]);
+    applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/Marked2.md", frontmatter: { status: "final" } }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const written = readFileSync(join(vault, "Notes/Marked2.md"), "utf8");
     expect(written).toContain("status: final");
     expect(written).toContain(`${CONTENT_CLASS_FIELD}: prompt-derived`);

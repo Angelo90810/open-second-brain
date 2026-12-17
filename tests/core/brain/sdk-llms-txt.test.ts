@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * SDK llms-txt export surface (facade test).
  *
@@ -8,6 +9,7 @@
  * The string form keeps its exact behavior: same text, no report.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,22 +33,26 @@ function stampMarker(slug: string, line: string): void {
 }
 
 function seed(slug: string, principle: string): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: "confirmed",
-    evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
-    confirmed_at: "2026-05-02T00:00:00Z",
-    applied_count: 1,
-    violated_count: 0,
-    last_evidence_at: "2026-05-02T00:00:00Z",
-    confidence: "high",
-    confidence_value: 0.8,
-    pinned: false,
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: "confirmed",
+      evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
+      confirmed_at: "2026-05-02T00:00:00Z",
+      applied_count: 1,
+      violated_count: 0,
+      last_evidence_at: "2026-05-02T00:00:00Z",
+      confidence: "high",
+      confidence_value: 0.8,
+      pinned: false,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 describe("createBrain llms-txt export", () => {
@@ -55,7 +61,7 @@ describe("createBrain llms-txt export", () => {
     seed("reserved", "Reserved principle");
     stampMarker("reserved", "access: private");
 
-    const brain = createBrain(vault);
+    const brain = createBrain(vault, defaultConfigPath());
     const detail = brain.exportPreferencesLlmsTxtDetailed();
     expect(detail.text).toContain("pref-open");
     expect(detail.text).toContain("Open principle");
@@ -70,14 +76,14 @@ describe("createBrain llms-txt export", () => {
     seed("reserved", "Reserved principle");
     stampMarker("reserved", "access: private");
 
-    const brain = createBrain(vault);
+    const brain = createBrain(vault, defaultConfigPath());
     expect(brain.exportPreferencesLlmsTxt()).toBe(brain.exportPreferencesLlmsTxtDetailed().text);
     expect(brain.exportPreferencesLlmsTxt()).not.toContain("pref-reserved");
   });
 
   test("an unmarked vault omits nothing", () => {
     seed("plain", "Plain principle");
-    const detail = createBrain(vault).exportPreferencesLlmsTxtDetailed();
+    const detail = createBrain(vault, defaultConfigPath()).exportPreferencesLlmsTxtDetailed();
     expect(detail.omitted).toEqual([]);
     expect(detail.text).toContain("pref-plain");
   });

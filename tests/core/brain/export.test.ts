@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Tests for `src/core/brain/export.ts` (§28).
  *
@@ -8,6 +9,7 @@
  *     status H2 sections, bullet shape, empty-section omission.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,13 +85,17 @@ describe("exportPreferencesJson", () => {
   });
 
   test("mixed-status preferences are all included, retired/signal are excluded", () => {
-    writePreference(vault, basePref("alpha", { status: BRAIN_PREFERENCE_STATUS.confirmed }));
+    writePreference(vault, basePref("alpha", { status: BRAIN_PREFERENCE_STATUS.confirmed }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writePreference(
       vault,
       basePref("beta", {
         status: BRAIN_PREFERENCE_STATUS.unconfirmed,
         confirmed_at: null,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     writePreference(
       vault,
@@ -98,9 +104,13 @@ describe("exportPreferencesJson", () => {
         applied_count: 2,
         violated_count: 3,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     // A retired pref + a stray signal must not leak into the export.
-    writePreference(vault, basePref("dead"));
+    writePreference(vault, basePref("dead"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     moveToRetired(
       vault,
       join(vault, "Brain", "preferences", "pref-dead.md"),
@@ -117,7 +127,10 @@ describe("exportPreferencesJson", () => {
   });
 
   test("row carries the canonical field set", () => {
-    writePreference(vault, basePref("alpha", { scope: "writing", pinned: true }));
+    writePreference(vault, basePref("alpha", { scope: "writing", pinned: true }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const out = exportPreferencesJson(vault);
     const r = out.preferences[0]!;
     expect(r.id).toBe("pref-alpha");
@@ -140,13 +153,19 @@ describe("exportPreferencesJson", () => {
   });
 
   test("pref without scope → scope: null in the row", () => {
-    writePreference(vault, basePref("no-scope"));
+    writePreference(vault, basePref("no-scope"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const out = exportPreferencesJson(vault);
     expect(out.preferences[0]!.scope).toBeNull();
   });
 
   test("row.body carries the markdown sections after the frontmatter", () => {
-    writePreference(vault, basePref("with-body"));
+    writePreference(vault, basePref("with-body"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const out = exportPreferencesJson(vault);
     const r = out.preferences[0]!;
     expect(typeof r.body).toBe("string");
@@ -159,9 +178,18 @@ describe("exportPreferencesJson", () => {
   });
 
   test("output ordering is stable by id", () => {
-    writePreference(vault, basePref("zeta"));
-    writePreference(vault, basePref("alpha"));
-    writePreference(vault, basePref("mu"));
+    writePreference(vault, basePref("zeta"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("alpha"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("mu"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const out = exportPreferencesJson(vault);
     expect(out.preferences.map((p) => p.id)).toEqual(["pref-alpha", "pref-mu", "pref-zeta"]);
   });
@@ -179,15 +207,22 @@ describe("exportPreferencesLlmsTxt", () => {
   });
 
   test("mixed statuses render in fixed Confirmed → Unconfirmed → Quarantine order", () => {
-    writePreference(vault, basePref("alpha", { status: BRAIN_PREFERENCE_STATUS.confirmed }));
+    writePreference(vault, basePref("alpha", { status: BRAIN_PREFERENCE_STATUS.confirmed }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writePreference(
       vault,
       basePref("beta", {
         status: BRAIN_PREFERENCE_STATUS.unconfirmed,
         confirmed_at: null,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
-    writePreference(vault, basePref("gamma", { status: BRAIN_PREFERENCE_STATUS.quarantine }));
+    writePreference(vault, basePref("gamma", { status: BRAIN_PREFERENCE_STATUS.quarantine }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const txt = exportPreferencesLlmsTxt(vault);
     const idxConfirmed = txt.indexOf("## Confirmed");
     const idxUnconfirmed = txt.indexOf("## Unconfirmed");
@@ -198,7 +233,10 @@ describe("exportPreferencesLlmsTxt", () => {
   });
 
   test("only-confirmed vault → only the Confirmed section", () => {
-    writePreference(vault, basePref("solo"));
+    writePreference(vault, basePref("solo"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const txt = exportPreferencesLlmsTxt(vault);
     expect(txt).toContain("## Confirmed");
     expect(txt).not.toContain("## Unconfirmed");
@@ -206,8 +244,14 @@ describe("exportPreferencesLlmsTxt", () => {
   });
 
   test("bullet shape matches `- <id> (topic: X[, scope: Y]): <principle>`", () => {
-    writePreference(vault, basePref("scoped", { scope: "writing" }));
-    writePreference(vault, basePref("unscoped"));
+    writePreference(vault, basePref("scoped", { scope: "writing" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("unscoped"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const txt = exportPreferencesLlmsTxt(vault);
     expect(txt).toContain("- pref-scoped (topic: scoped, scope: writing): Principle for scoped");
     expect(txt).toContain("- pref-unscoped (topic: unscoped): Principle for unscoped");
@@ -231,12 +275,18 @@ describe("collector privacy denial reporting", () => {
     // Denial is a report BESIDE the rows: the collector's `rows` stay
     // complete because the import-side topic maps must keep seeing every
     // rule, marker or not.
-    writePreference(vault, basePref("open"));
+    writePreference(vault, basePref("open"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const marked: string[] = [];
     for (const key of PRIVACY_MARKER_KEYS) {
       for (const value of PRIVACY_DENY_MARKER_VALUES) {
         const slug = `marked-${key}-${value}`;
-        writePreference(vault, basePref(slug));
+        writePreference(vault, basePref(slug), {
+          platformDirsEnv: processDirsEnv(),
+          configPath: defaultConfigPath(),
+        });
         stampMarker(slug, `${key}: ${value}`);
         marked.push(`pref-${slug}`);
       }
@@ -262,8 +312,14 @@ describe("collector privacy denial reporting", () => {
   });
 
   test("visibility: private denies the row", () => {
-    writePreference(vault, basePref("reserved", { visibility: [REMOTE_DENY_VISIBILITY_TOKEN] }));
-    writePreference(vault, basePref("open"));
+    writePreference(vault, basePref("reserved", { visibility: [REMOTE_DENY_VISIBILITY_TOKEN] }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("open"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     const out = collectPreferenceRows(vault);
     expect(out.denied).toEqual([
@@ -274,7 +330,10 @@ describe("collector privacy denial reporting", () => {
   });
 
   test("a vault without reservations denies nothing", () => {
-    writePreference(vault, basePref("plain"));
+    writePreference(vault, basePref("plain"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     const out = collectPreferenceRows(vault);
     expect(out.denied).toEqual([]);
@@ -282,7 +341,10 @@ describe("collector privacy denial reporting", () => {
   });
 
   test("parse refusals behave exactly as before denial reporting", () => {
-    writePreference(vault, basePref("good"));
+    writePreference(vault, basePref("good"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writeFileSync(join(vault, "Brain", "preferences", "pref-broken.md"), "no frontmatter here\n");
 
     const scan = collectPreferenceRows(vault);
@@ -299,8 +361,14 @@ describe("shared-lane omission reporting", () => {
   }
 
   test("a reserved preference leaves the json envelope and is named in omitted", () => {
-    writePreference(vault, basePref("open"));
-    writePreference(vault, basePref("reserved"));
+    writePreference(vault, basePref("open"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("reserved"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     stampMarker("reserved", "access: private");
 
     const out = exportPreferencesJson(vault);
@@ -314,15 +382,24 @@ describe("shared-lane omission reporting", () => {
   });
 
   test("omitted is absent when nothing is denied", () => {
-    writePreference(vault, basePref("plain"));
+    writePreference(vault, basePref("plain"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     const out = exportPreferencesJson(vault);
     expect("omitted" in out).toBe(false);
   });
 
   test("the llms-txt detailed variant leaves the reserved row out of the text and names it", () => {
-    writePreference(vault, basePref("open", { scope: "writing" }));
-    writePreference(vault, basePref("reserved"));
+    writePreference(vault, basePref("open", { scope: "writing" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("reserved"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     stampMarker("reserved", "confidentiality: secret");
 
     const detail = exportPreferencesLlmsTxtDetailed(vault);

@@ -23,6 +23,7 @@
  * regions; the tension page itself must not be private either.
  */
 
+import { requirePlatformDirsEnv, type PlatformDirsEnv } from "../paths/index.ts";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
 
@@ -81,6 +82,8 @@ function resolveSubjects(
   vault: string,
   ids: ReadonlySet<string>,
   noteWalk: TensionNoteWalk,
+  platformDirsEnv: PlatformDirsEnv,
+  configPath: string,
 ): Map<string, string> {
   const out = new Map<string, string>();
   const pending = new Set<string>();
@@ -92,9 +95,9 @@ function resolveSubjects(
   if (pending.size === 0) return out;
   const ambiguous = new Set<string>();
   try {
-    const roots = noteWalk.roots(vault);
+    const roots = noteWalk.roots(vault, configPath, platformDirsEnv);
     if (roots.length === 0) return out;
-    for (const file of noteWalk.files(vault, roots)) {
+    for (const file of noteWalk.files(vault, configPath, roots)) {
       let meta: Readonly<Record<string, unknown>>;
       try {
         [meta] = parseFrontmatter(file.absPath);
@@ -152,10 +155,12 @@ export async function verifyTensions(
   records: ReadonlyArray<TensionRecord>,
   opts: VerifyTensionsOptions,
 ): Promise<TensionVerifyResult> {
+  const configPath = opts.configPath;
   if (typeof opts?.noteWalk?.roots !== "function" || typeof opts.noteWalk.files !== "function") {
     throw new TypeError("verifyTensions: the note walk is required");
   }
-  const cfg = advisoryDecisionConfig(vault, opts);
+  requirePlatformDirsEnv(opts.platformDirsEnv, "verifyTensions");
+  const cfg = advisoryDecisionConfig(vault, opts, configPath);
   if (!advisoryUseActive(cfg, "tension")) {
     return { available: false, reason: "decision_model_off", rows: plain(records) };
   }
@@ -166,6 +171,8 @@ export async function verifyTensions(
     vault,
     new Set(records.flatMap((t) => [t.subjectA, t.subjectB])),
     opts.noteWalk,
+    opts.platformDirsEnv,
+    configPath,
   );
   const facts = new Map<string, PageEgressFacts>();
   const factsOf = (abs: string | undefined): PageEgressFacts => {

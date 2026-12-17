@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Test helper: machines that share one board through the repository's
  * simulated syncer. Each machine is a store of its own with one device;
@@ -31,7 +32,7 @@ import { runCli } from "../../../helpers/run-cli.ts";
 import { makeTestStore, type TestStore } from "../../../helpers/test-store.ts";
 import { withChangeText, withSpokenText } from "./change-text.ts";
 import { on, streamDir } from "./store-on.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../../../src/core/maintenance/pulse-operations.ts";
 
 /** One machine: a store and the device that writes it. */
 export interface Machine {
@@ -93,7 +94,9 @@ export function writeOnBare(
   caller: PulseCaller,
   input: PulseWriteInput,
 ): PulseWriteAnswer {
-  return on(m.root, m.device, () => pulseWrite({ view: PULSE_VIEW_OPERATIONS, caller }, input));
+  return on(m.root, m.device, () =>
+    pulseWrite({ view: PULSE_VIEW_OPERATIONS, caller, configPath: defaultConfigPath() }, input),
+  );
 }
 
 /** Raise one notice on `m` and return its token. */

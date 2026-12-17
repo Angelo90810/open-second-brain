@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * MCP integration tests for the six Brain tools.
  *
@@ -12,6 +13,7 @@
  * tool's own `now` argument.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -398,16 +400,20 @@ describe("brain_dream", () => {
   test("promotes a cluster after 3 same-sign signals", async () => {
     // Seed three signals for the same topic so dream promotes them.
     for (let i = 0; i < 3; i++) {
-      writeSignal(vault, {
-        topic: "no-tabs-in-md",
-        signal: "negative",
-        agent: "claude",
-        principle: "Use spaces, not tabs, in Markdown.",
-        created_at: `2026-05-${10 + i}T10:00:00Z`,
-        date: `2026-05-${10 + i}`,
-        slug: `no-tabs-in-md-${i}`,
-        scope: "writing",
-      });
+      writeSignal(
+        vault,
+        {
+          topic: "no-tabs-in-md",
+          signal: "negative",
+          agent: "claude",
+          principle: "Use spaces, not tabs, in Markdown.",
+          created_at: `2026-05-${10 + i}T10:00:00Z`,
+          date: `2026-05-${10 + i}`,
+          slug: `no-tabs-in-md-${i}`,
+          scope: "writing",
+        },
+        { platformDirsEnv: processDirsEnv() },
+      );
     }
 
     const server = makeServer();
@@ -427,15 +433,19 @@ describe("brain_dream", () => {
 
   test("dry_run computes plan without writing", async () => {
     for (let i = 0; i < 3; i++) {
-      writeSignal(vault, {
-        topic: "dry-run-rule",
-        signal: "positive",
-        agent: "claude",
-        principle: "Dry-run test.",
-        created_at: `2026-05-${10 + i}T10:00:00Z`,
-        date: `2026-05-${10 + i}`,
-        slug: `dry-run-rule-${i}`,
-      });
+      writeSignal(
+        vault,
+        {
+          topic: "dry-run-rule",
+          signal: "positive",
+          agent: "claude",
+          principle: "Dry-run test.",
+          created_at: `2026-05-${10 + i}T10:00:00Z`,
+          date: `2026-05-${10 + i}`,
+          slug: `dry-run-rule-${i}`,
+        },
+        { platformDirsEnv: processDirsEnv() },
+      );
     }
     const server = makeServer();
     await initialize(server);
@@ -464,17 +474,21 @@ describe("brain_dream", () => {
 
 describe("brain_apply_evidence", () => {
   function seedPref(slug: string): void {
-    writePreference(vault, {
-      slug,
-      topic: slug,
-      principle: `Rule for ${slug}`,
-      created_at: "2026-05-14T10:00:00Z",
-      unconfirmed_until: "2026-05-28T10:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: [`[[sig-2026-05-14-${slug}]]`],
-      confirmed_at: null,
-      scope: "writing",
-    });
+    writePreference(
+      vault,
+      {
+        slug,
+        topic: slug,
+        principle: `Rule for ${slug}`,
+        created_at: "2026-05-14T10:00:00Z",
+        unconfirmed_until: "2026-05-28T10:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: [`[[sig-2026-05-14-${slug}]]`],
+        confirmed_at: null,
+        scope: "writing",
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
   }
 
   test("happy path appends to today's log and returns logged_at", async () => {
@@ -545,18 +559,22 @@ describe("brain_brief view=digest", () => {
 
   test("with confirmed prefs renders Markdown sections", async () => {
     // Seed a confirmed preference inside the digest window.
-    writePreference(vault, {
-      slug: "confirmed-rule",
-      topic: "confirmed-rule",
-      principle: "Confirmed test rule.",
-      created_at: "2026-05-14T09:00:00Z",
-      unconfirmed_until: "2026-05-14T09:00:00Z",
-      status: "confirmed",
-      evidenced_by: [],
-      confirmed_at: "2026-05-14T09:00:00Z",
-      applied_count: 1,
-      scope: "process",
-    });
+    writePreference(
+      vault,
+      {
+        slug: "confirmed-rule",
+        topic: "confirmed-rule",
+        principle: "Confirmed test rule.",
+        created_at: "2026-05-14T09:00:00Z",
+        unconfirmed_until: "2026-05-14T09:00:00Z",
+        status: "confirmed",
+        evidenced_by: [],
+        confirmed_at: "2026-05-14T09:00:00Z",
+        applied_count: 1,
+        scope: "process",
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const server = makeServer();
     await initialize(server);
     const r = await call(server, "brain_brief", {
@@ -576,18 +594,22 @@ describe("brain_brief view=digest", () => {
       configPath,
       `vault: ${vault}\nagent_name: claude\nlink_output_format: markdown\n`,
     );
-    writePreference(vault, {
-      slug: "confirmed-rule",
-      topic: "confirmed-rule",
-      principle: "Confirmed test rule.",
-      created_at: "2026-05-14T09:00:00Z",
-      unconfirmed_until: "2026-05-14T09:00:00Z",
-      status: "confirmed",
-      evidenced_by: [],
-      confirmed_at: "2026-05-14T09:00:00Z",
-      applied_count: 1,
-      scope: "process",
-    });
+    writePreference(
+      vault,
+      {
+        slug: "confirmed-rule",
+        topic: "confirmed-rule",
+        principle: "Confirmed test rule.",
+        created_at: "2026-05-14T09:00:00Z",
+        unconfirmed_until: "2026-05-14T09:00:00Z",
+        status: "confirmed",
+        evidenced_by: [],
+        confirmed_at: "2026-05-14T09:00:00Z",
+        applied_count: 1,
+        scope: "process",
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const server = makeServer();
     await initialize(server);
     const r = await call(server, "brain_brief", {
@@ -621,17 +643,21 @@ describe("brain_brief view=digest", () => {
 
 describe("brain_query", () => {
   function seedPref(slug: string): void {
-    writePreference(vault, {
-      slug,
-      topic: slug,
-      principle: `Rule for ${slug}`,
-      created_at: "2026-05-14T10:00:00Z",
-      unconfirmed_until: "2026-05-28T10:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: [`[[sig-2026-05-14-${slug}]]`],
-      confirmed_at: null,
-      scope: "writing",
-    });
+    writePreference(
+      vault,
+      {
+        slug,
+        topic: slug,
+        principle: `Rule for ${slug}`,
+        created_at: "2026-05-14T10:00:00Z",
+        unconfirmed_until: "2026-05-28T10:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: [`[[sig-2026-05-14-${slug}]]`],
+        confirmed_at: null,
+        scope: "writing",
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
   }
 
   test("by preference returns preference + evidence", async () => {
@@ -657,15 +683,19 @@ describe("brain_query", () => {
 
   test("by topic returns signals + preference + log events", async () => {
     // Seed both a signal and a preference on the same topic.
-    writeSignal(vault, {
-      topic: "topic-query-rule",
-      signal: "positive",
-      agent: "claude",
-      principle: "Whatever.",
-      created_at: "2026-05-14T10:00:00Z",
-      date: "2026-05-14",
-      slug: "topic-query-rule",
-    });
+    writeSignal(
+      vault,
+      {
+        topic: "topic-query-rule",
+        signal: "positive",
+        agent: "claude",
+        principle: "Whatever.",
+        created_at: "2026-05-14T10:00:00Z",
+        date: "2026-05-14",
+        slug: "topic-query-rule",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     seedPref("topic-query-rule");
     const server = makeServer();
     await initialize(server);
@@ -870,24 +900,32 @@ describe("brain_backlinks", () => {
   test("returns inbound refs for a referenced preference", async () => {
     const server = makeServer();
     await initialize(server);
-    writePreference(vault, {
-      slug: "tgt",
-      topic: "t",
-      principle: "target rule",
-      created_at: "2026-05-01T00:00:00Z",
-      unconfirmed_until: "2026-05-30T00:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: [],
-    });
-    writePreference(vault, {
-      slug: "src",
-      topic: "s",
-      principle: "source rule",
-      created_at: "2026-05-01T00:00:00Z",
-      unconfirmed_until: "2026-05-30T00:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: ["[[pref-tgt]]"],
-    });
+    writePreference(
+      vault,
+      {
+        slug: "tgt",
+        topic: "t",
+        principle: "target rule",
+        created_at: "2026-05-01T00:00:00Z",
+        unconfirmed_until: "2026-05-30T00:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: [],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
+    writePreference(
+      vault,
+      {
+        slug: "src",
+        topic: "s",
+        principle: "source rule",
+        created_at: "2026-05-01T00:00:00Z",
+        unconfirmed_until: "2026-05-30T00:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: ["[[pref-tgt]]"],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
     const r = (await call(server, "brain_backlinks", { id: "pref-tgt" })) as any;
     const s = r.result.structuredContent;

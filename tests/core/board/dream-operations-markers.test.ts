@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * What a queue item holds of a session and of the board (change task-board,
  * WP14, Part C point 1; moved out of `dream-operations.test.ts` and
@@ -7,6 +8,7 @@
  * nothing the passes wrote to stderr; it lives in this device's private
  * partition only.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -64,14 +66,22 @@ describe("what a queue item holds of a session and of the board (Part C point 1)
     let first: unknown;
     let second: unknown;
     try {
-      first = dream(e.d.e.vault, { boardReads: await readsOf(e.d) });
+      first = dream(e.d.e.vault, {
+        platformDirsEnv: processDirsEnv(),
+        boardReads: await readsOf(e.d),
+        configPath: defaultConfigPath(),
+      });
       await answerWith(e, [
         {
           title: `Call the ${MARK} plumber`,
           quotes: [quote(0, `remind me to call the ${MARK} plumber`)],
         },
       ]);
-      second = dream(e.d.e.vault, { boardReads: await readsOf(e.d) });
+      second = dream(e.d.e.vault, {
+        platformDirsEnv: processDirsEnv(),
+        boardReads: await readsOf(e.d),
+        configPath: defaultConfigPath(),
+      });
     } finally {
       capture.mockRestore();
     }

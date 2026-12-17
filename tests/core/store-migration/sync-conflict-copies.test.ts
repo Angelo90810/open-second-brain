@@ -481,6 +481,7 @@ describe("the migration", () => {
           renameSync(join(bench!.vault, L.temp), real);
         },
       },
+      configPath: defaultConfigPath(),
     });
     expect(result.ok).toBe(true);
     expect(result.passes).toBeGreaterThan(1);
@@ -503,7 +504,11 @@ describe("the migration", () => {
     expect(child.success).toBe(false);
     expect(child.exitCode).not.toBe(3);
     resetFreezeMarkerCache();
-    const result = runMigration(bench.vault, { ...FAST, resume: true });
+    const result = runMigration(bench.vault, {
+      ...FAST,
+      resume: true,
+      configPath: defaultConfigPath(),
+    });
     expect(result.ok).toBe(true);
     for (const [key, records] of bench.byKey()) expect([key, records.length]).toEqual([key, 1]);
     expect(auditRecords(bench.records(), "s-4")).toHaveLength(1);
@@ -617,15 +622,19 @@ describe("after the switch", () => {
     process.env[STORE_DUAL_WRITE_ENV] = "1";
     let page: string;
     try {
-      page = writeSignal(a.vault, {
-        topic: "orphan",
-        signal: "positive",
-        agent: "@dw",
-        principle: "Only a copy holds me",
-        created_at: "2026-11-03T10:00:00Z",
-        date: "2026-11-03",
-        slug: "orphan-copy",
-      }).path;
+      page = writeSignal(
+        a.vault,
+        {
+          topic: "orphan",
+          signal: "positive",
+          agent: "@dw",
+          principle: "Only a copy holds me",
+          created_at: "2026-11-03T10:00:00Z",
+          date: "2026-11-03",
+          slug: "orphan-copy",
+        },
+        { platformDirsEnv: processDirsEnv() },
+      ).path;
     } finally {
       if (prior === undefined) delete process.env[STORE_DUAL_WRITE_ENV];
       else process.env[STORE_DUAL_WRITE_ENV] = prior;

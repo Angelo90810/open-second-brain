@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * R1a: the recoverability verdict the destructive gate never had.
  *
@@ -34,6 +35,7 @@
  *     it does is `snapshot-derived-store.test.ts`'s question.
  */
 
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,7 +53,7 @@ import {
   RECOVERY_COVERAGE,
   RECOVERY_COVERAGES,
 } from "../../../../src/core/brain/gates/recoverability.ts";
-import { withDestructiveSnapshot } from "../../../../src/core/brain/snapshot-gate.ts";
+import { withDestructiveSnapshot } from "../../../helpers/snapshot-gate.ts";
 import { bootstrapBrain } from "../../../../src/core/brain/init.ts";
 import { deleteBySource } from "../../../../src/core/brain/source-cleanup.ts";
 import { pruneEntityLabels } from "../../../../src/core/brain/entities/label-hygiene.ts";
@@ -264,6 +266,7 @@ describe("withDestructiveSnapshot returns the verdict beside the result", () => 
   test("an undeclared blast radius is the Brain tree, and it is covered", () => {
     const gated = withDestructiveSnapshot(vault, BRAIN_SNAPSHOT_REASON.deleteBySource, () => 7, {
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(gated.result).toBe(7);
     expect(gated.recoverability.state).toBe(RECOVERABILITY_STATE.covered);
@@ -274,6 +277,7 @@ describe("withDestructiveSnapshot returns the verdict beside the result", () => 
     const gated = withDestructiveSnapshot(vault, BRAIN_SNAPSHOT_REASON.deleteBySource, () => 7, {
       now: NOW,
       blastRadius: { brainTopLevel: true, outsideBrainRoot: true },
+      configPath: defaultConfigPath(),
     });
     expect(gated.recoverability.state).toBe(RECOVERABILITY_STATE.partial);
     expect(gated.recoverability.blockers).toEqual([RECOVERABILITY_BLOCKER.outsideBrainRoot]);
@@ -312,10 +316,12 @@ describe("the two pre-existing call sites return byte-identical payloads", () =>
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         agent: "tester",
         now: NOW,
+        platformDirsEnv: processDirsEnv(),
       },
     );
 
     const plan = deleteBySource(vault, "imports/benchmark.md", SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       confirm: true,
       now: NOW,
     });
@@ -404,6 +410,7 @@ describe("the two pre-existing call sites return byte-identical payloads", () =>
       confirm: true,
       now: NOW,
       denylist: new Set<string>(),
+      platformDirsEnv: processDirsEnv(),
     });
 
     expect(stablePayload(result, vault)).toBe(

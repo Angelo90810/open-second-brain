@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * no-dead-ends, task 8: the applier capability table.
  *
@@ -13,7 +14,6 @@
  * fail on any disagreement in either direction.
  */
 
-import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -267,21 +267,26 @@ describe("write-guard placement is identical across the three appliers", () => {
         protectToOwner: restrictToOwner,
         env: process.env,
         dryRun: true,
+        configPath: defaultConfigPath(),
       }).dryRun,
     ).toBe(true);
     expect(
       (
         await applyHygienePlan(vault, emptyHygienePlan, {
+          platformDirsEnv: processDirsEnv(),
           resolveDeviceId,
           dryRun: true,
           agent: "t",
           now,
+          configPath: defaultConfigPath(),
         })
       ).dry_run,
     ).toBe(true);
     expect(
-      applyRemediation(vault, planRemediation(NO_FINDINGS, { stepCap: 1 }), { dryRun: true })
-        .dryRun,
+      applyRemediation(vault, planRemediation(NO_FINDINGS, { stepCap: 1 }), {
+        platformDirsEnv: processDirsEnv(),
+        dryRun: true,
+      }).dryRun,
     ).toBe(true);
   });
 
@@ -295,18 +300,24 @@ describe("write-guard placement is identical across the three appliers", () => {
         protectToOwner: restrictToOwner,
         env: process.env,
         dryRun: false,
+        configPath: defaultConfigPath(),
       }),
     ).toThrow(VaultIdentityMismatchError);
     await expect(
       applyHygienePlan(vault, emptyHygienePlan, {
+        platformDirsEnv: processDirsEnv(),
         resolveDeviceId,
         dryRun: false,
         agent: "t",
         now,
+        configPath: defaultConfigPath(),
       }),
     ).rejects.toThrow(VaultIdentityMismatchError);
     expect(() =>
-      applyRemediation(vault, planRemediation(NO_FINDINGS, { stepCap: 1 }), { dryRun: false }),
+      applyRemediation(vault, planRemediation(NO_FINDINGS, { stepCap: 1 }), {
+        platformDirsEnv: processDirsEnv(),
+        dryRun: false,
+      }),
     ).toThrow(VaultIdentityMismatchError);
   });
 });

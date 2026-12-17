@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The command line and the SessionStart hook of a machine switched to the
  * brain store, whose vault folder is gone (an unmounted disk) or cannot be
@@ -11,6 +12,7 @@
  * Before the fix a vault at mode 000 failed every one of these verbs and
  * left the hook silent, while a vault that was gone answered.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -43,17 +45,21 @@ afterEach(() => {
 function switchedMachine(prefix: string): StoreEnv {
   env = makeStoreEnv(prefix, { legacyTree: false });
   switchDevice(env.storeRoot);
-  writePreference(env.vault, {
-    slug: "otters-first",
-    topic: "otters-first",
-    principle: RULE,
-    created_at: "2026-11-01T00:00:00Z",
-    unconfirmed_until: "2026-11-02T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-11-02T00:00:00Z",
-    evidenced_by: ["[[sig-x]]"],
-    confidence_value: 0.9,
-  });
+  writePreference(
+    env.vault,
+    {
+      slug: "otters-first",
+      topic: "otters-first",
+      principle: RULE,
+      created_at: "2026-11-01T00:00:00Z",
+      unconfirmed_until: "2026-11-02T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-11-02T00:00:00Z",
+      evidenced_by: ["[[sig-x]]"],
+      confidence_value: 0.9,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   return env;
 }
 

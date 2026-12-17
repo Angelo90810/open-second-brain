@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -142,23 +143,31 @@ describe("recall telemetry", () => {
       ].join("\n"),
     );
 
-    const plain = packContext(vault, {
-      platformDirsEnv: processDirsEnv(),
-      protectToOwner: restrictToOwner,
-      maxTokens: 1000,
-    });
+    const plain = packContext(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        protectToOwner: restrictToOwner,
+        maxTokens: 1000,
+      },
+      defaultConfigPath(),
+    );
     expect(plain.telemetryId).toBeUndefined();
 
-    const instrumented = packContext(vault, {
-      platformDirsEnv: processDirsEnv(),
-      protectToOwner: restrictToOwner,
-      maxTokens: 1000,
-      telemetry: {
-        host: "unit-test",
-        channel: RECALL_CHANNEL.cli,
-        createdAt: "2026-05-20T16:00:00.000Z",
+    const instrumented = packContext(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        protectToOwner: restrictToOwner,
+        maxTokens: 1000,
+        telemetry: {
+          host: "unit-test",
+          channel: RECALL_CHANNEL.cli,
+          createdAt: "2026-05-20T16:00:00.000Z",
+        },
       },
-    });
+      defaultConfigPath(),
+    );
 
     expect(instrumented.telemetryId).toStartWith("ctn_");
     const records = listRecallTelemetry(vault, { mode: "context_pack" });
@@ -179,30 +188,38 @@ describe("recall telemetry", () => {
 
   test("buildPreCompressPack can opt in to recall telemetry", () => {
     mkdirSync(join(vault, "Brain", "preferences"), { recursive: true });
-    writePreference(vault, {
-      slug: "bravo",
-      topic: "bravo",
-      principle: "Keep decisions explicit",
-      created_at: "2026-05-20T00:00:00.000Z",
-      unconfirmed_until: "2026-05-21T00:00:00.000Z",
-      status: BRAIN_PREFERENCE_STATUS.confirmed,
-      evidenced_by: ["[[sig-2026-05-20-bravo]]"],
-      confirmed_at: "2026-05-20T01:00:00.000Z",
-      applied_count: 1,
-      violated_count: 0,
-      last_evidence_at: "2026-05-20T01:00:00.000Z",
-      confidence: BRAIN_CONFIDENCE.high,
-      confidence_value: 0.9,
-    });
-
-    const pack = buildPreCompressPack(vault, {
-      topK: 3,
-      telemetry: {
-        host: "unit-test",
-        channel: RECALL_CHANNEL.cli,
-        createdAt: "2026-05-20T16:05:00.000Z",
+    writePreference(
+      vault,
+      {
+        slug: "bravo",
+        topic: "bravo",
+        principle: "Keep decisions explicit",
+        created_at: "2026-05-20T00:00:00.000Z",
+        unconfirmed_until: "2026-05-21T00:00:00.000Z",
+        status: BRAIN_PREFERENCE_STATUS.confirmed,
+        evidenced_by: ["[[sig-2026-05-20-bravo]]"],
+        confirmed_at: "2026-05-20T01:00:00.000Z",
+        applied_count: 1,
+        violated_count: 0,
+        last_evidence_at: "2026-05-20T01:00:00.000Z",
+        confidence: BRAIN_CONFIDENCE.high,
+        confidence_value: 0.9,
       },
-    });
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
+
+    const pack = buildPreCompressPack(
+      vault,
+      {
+        topK: 3,
+        telemetry: {
+          host: "unit-test",
+          channel: RECALL_CHANNEL.cli,
+          createdAt: "2026-05-20T16:05:00.000Z",
+        },
+      },
+      defaultConfigPath(),
+    );
 
     expect(pack.telemetryId).toStartWith("ctn_");
     const records = listRecallTelemetry(vault, { mode: "pre_compress" });

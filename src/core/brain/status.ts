@@ -65,7 +65,8 @@ import { join } from "node:path";
 
 import { memorySource, signalPageRaw, storePagesIn } from "./memory-pages.ts";
 import { parseFrontmatter } from "../vault.ts";
-import { brainDirs, snapshotsDir } from "./paths.ts";
+import { brainDirs } from "./paths.ts";
+import { snapshotsDir } from "../state/machine-state-paths.ts";
 import type { BrainLogEntry } from "./log.ts";
 import { storeLogDays, withLogReadPass } from "./log-days.ts";
 import { withoutPrivateEntries } from "./log-events-at-reach.ts";
@@ -201,16 +202,18 @@ export interface ComputeBrainStatusOptions {
 
 export function computeBrainStatus(
   vault: string,
+  configPath: string,
   opts: ComputeBrainStatusOptions = {},
 ): BrainStatusSnapshot {
   // One read pass: the counts, the log timestamps and the maintenance debt
   // each walk the log, and a store-only machine reads its log once.
-  return withLogReadPass(() => computeBrainStatusInPass(vault, opts));
+  return withLogReadPass(() => computeBrainStatusInPass(vault, opts, configPath));
 }
 
 function computeBrainStatusInPass(
   vault: string,
   opts: ComputeBrainStatusOptions,
+  configPath: string,
 ): BrainStatusSnapshot {
   const dirs = brainDirs(vault);
   // A store-only machine keeps its memory records in the store (task
@@ -245,6 +248,7 @@ function computeBrainStatusInPass(
     vault,
     opts.now ?? new Date(),
     source === "store",
+    configPath,
   );
   const maintenanceDebt = computeMaintenanceDebt(vault, lastDreamAt, withholds);
 
@@ -605,12 +609,17 @@ function computeMaintenanceDebt(
   });
 }
 
-function countSignalsAwaitingDream(vault: string, now: Date, fromStore: boolean): number {
+function countSignalsAwaitingDream(
+  vault: string,
+  now: Date,
+  fromStore: boolean,
+  configPath: string,
+): number {
   const dirs = brainDirs(vault);
   if (!fromStore && !existsSync(dirs.inbox)) return 0;
   let windowDays: number;
   try {
-    windowDays = loadBrainConfig(vault).dream.unconfirmed_window_days;
+    windowDays = loadBrainConfig(vault, configPath).dream.unconfirmed_window_days;
   } catch {
     return 0; // Config absent: doctor will flag; status reports 0.
   }

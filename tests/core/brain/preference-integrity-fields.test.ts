@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Frontmatter emission + parse coverage for the two integrity fields
  * added by the brain integrity suite:
@@ -11,6 +12,7 @@
  * received.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,19 +56,28 @@ function basePref(
 
 describe("writePreference - _revision emission", () => {
   test("does NOT emit _revision when caller omits the field (legacy byte-identical)", () => {
-    const res = writePreference(vault, basePref("rev-default"));
+    const res = writePreference(vault, basePref("rev-default"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const text = readFileSync(res.path, "utf8");
     expect(text).not.toContain("_revision:");
   });
 
   test("emits the supplied revision when caller provides one", () => {
-    const res = writePreference(vault, basePref("rev-supplied", { revision: 7 }));
+    const res = writePreference(vault, basePref("rev-supplied", { revision: 7 }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const text = readFileSync(res.path, "utf8");
     expect(text).toContain("_revision: 7");
   });
 
   test("parsePreference reads _revision back as a number", () => {
-    const res = writePreference(vault, basePref("rev-roundtrip", { revision: 12 }));
+    const res = writePreference(vault, basePref("rev-roundtrip", { revision: 12 }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const parsed = parsePreference(res.path);
     expect(parsed.revision).toBe(12);
   });
@@ -105,7 +116,10 @@ pinned: false
 
 describe("writePreference - _content_hash emission", () => {
   test("does NOT emit _content_hash when caller omits the field", () => {
-    const res = writePreference(vault, basePref("hash-absent"));
+    const res = writePreference(vault, basePref("hash-absent"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const text = readFileSync(res.path, "utf8");
     expect(text).not.toContain("_content_hash:");
   });
@@ -119,6 +133,7 @@ describe("writePreference - _content_hash emission", () => {
         confirmed_at: "2026-05-26T13:00:00Z",
         content_hash: hash,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     const text = readFileSync(res.path, "utf8");
     expect(text).toContain(`_content_hash: ${hash}`);
@@ -134,13 +149,17 @@ describe("writePreference - _content_hash emission", () => {
         confirmed_at: "2026-05-26T13:00:00Z",
         content_hash: hash,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     const parsed = parsePreference(res.path);
     expect(parsed.content_hash).toBe(hash);
   });
 
   test("parsePreference leaves content_hash undefined when the field is absent on disk", () => {
-    const res = writePreference(vault, basePref("hash-missing"));
+    const res = writePreference(vault, basePref("hash-missing"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const parsed = parsePreference(res.path);
     expect(parsed.content_hash).toBeUndefined();
   });

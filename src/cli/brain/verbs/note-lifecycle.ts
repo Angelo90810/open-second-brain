@@ -36,6 +36,7 @@
  * residue, with the "only Markdown moves" statement in the line).
  */
 
+import { NOTE_REFRESH_OPERATIONS } from "../../../core/search/post-write-refresh.ts";
 import { defaultConfigPath } from "../../../core/config.ts";
 import {
   folderLifecycle,
@@ -270,6 +271,12 @@ function renderFolderText(res: FolderLifecycleResult): string {
   );
 }
 
+/** Starts the detached stale-index refresh through the host launch module. */
+async function hostFreshenSpawn(args: string[]): Promise<void> {
+  const { spawnFreshenChild } = await import("../../../core/maintenance/o2b-command.ts");
+  spawnFreshenChild(args);
+}
+
 export async function cmdBrainNoteLifecycle(argv: string[]): Promise<number> {
   const { flags, positional } = parse(argv, {
     vault: { type: "string" },
@@ -319,6 +326,9 @@ export async function cmdBrainNoteLifecycle(argv: string[]): Promise<number> {
         );
       }
       const res = await folderLifecycle(vault, {
+        configPath: config,
+        refresh: NOTE_REFRESH_OPERATIONS,
+        refreshSpawn: hostFreshenSpawn,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action,
@@ -339,6 +349,9 @@ export async function cmdBrainNoteLifecycle(argv: string[]): Promise<number> {
     const res = await noteLifecycle(
       vault,
       {
+        configPath: config,
+        refresh: NOTE_REFRESH_OPERATIONS,
+        refreshSpawn: hostFreshenSpawn,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action,
@@ -356,7 +369,11 @@ export async function cmdBrainNoteLifecycle(argv: string[]): Promise<number> {
         // reads and the child spawns with.
         refreshConfigPath: config,
       },
-      { snapshotGate: withDestructiveSnapshot, traceNoteDerivations },
+      {
+        snapshotGate: (vault, reason, op, opts) =>
+          withDestructiveSnapshot(vault, reason, op, { ...opts, configPath: config }),
+        traceNoteDerivations,
+      },
     );
     if (flags["json"] === true) okJson(renderJson(res));
     else ok(renderText(res));

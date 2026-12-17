@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * A decision the agent recorded with an explicit kind (`brain_decision`
  * record, or resolve of an open decision) shows as a decision item of the
@@ -10,6 +11,7 @@
  * partition. A topic item for the same decision (a decision model's, the
  * user's edit of the line) replaces it.
  */
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -79,7 +81,7 @@ function switchedFleet(names: ReadonlyArray<string>): Machine {
   const a = fleet.machine(names[0]!);
   a.use();
   process.env[VIEW_TARGET_ENV] = join(fleet.parent, `view-${a.name}`);
-  expect(runMigration(a.vault, { settleMs: 0 }).ok).toBe(true);
+  expect(runMigration(a.vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   const store = a.store();
   claimViewWriter(store, { agent: "t" });
   claimSettled(store, foldViewWriter(catchUpSettings(store)!));
@@ -347,7 +349,13 @@ test("two devices: the other device's show carries the items, and neither writes
   ]);
   // Not the writer: planning and the render write nothing.
   const viewB = process.env[VIEW_TARGET_ENV]!;
-  const pass = () => runViewPass(b.store(), { agent: "t", target: viewB, vault: b.vault });
+  const pass = () =>
+    runViewPass(b.store(), {
+      pulse: PULSE_VIEW_OPERATIONS,
+      agent: "t",
+      target: viewB,
+      vault: b.vault,
+    });
   expect(runTopicPlanning(b.store(), { agent: "t" }).status).toBe("not-owner");
   expect(pass().status).toBe("not-writer");
 

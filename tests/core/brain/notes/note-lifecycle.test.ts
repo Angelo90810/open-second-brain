@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Note-file lifecycle: rename, move, delete, archive (B2).
  *
@@ -24,6 +25,7 @@
  * suite, and duplicating it here would assert the tar pipeline twice.
  */
 
+import { NOTE_REFRESH_OPERATIONS } from "../../../../src/core/search/post-write-refresh.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -112,12 +114,14 @@ describe("required host inputs", () => {
   const omissions = [
     { input: "protectToOwner", refusal: /owner protection/ },
     { input: "platformDirsEnv", refusal: /platform directories/ },
+    { input: "refresh", refusal: /index refresh operations/ },
   ] as const;
   for (const { input, refusal } of omissions) {
     test(`a rename without ${input} refuses before the move and the link rewrite`, async () => {
       note("Projects/Old.md", "body\n");
       note("Projects/Ref.md", "see [[Projects/Old]]\n");
       const full = {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
@@ -146,12 +150,15 @@ describe("required host inputs", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.rename,
           path: "Projects/Old.md",
           to: "Projects/New.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         undefined as unknown as Parameters<typeof noteLifecycle>[2],
       ),
@@ -173,12 +180,15 @@ describe("rename", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
         path: "Projects/Old.md",
         to: "Projects/New.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -211,12 +221,15 @@ describe("rename", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
         path: "Projects/Old.md",
         to: "Projects/New.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -247,12 +260,15 @@ describe("rename", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
         path: "Projects/Old.md",
         to: "Projects/New.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -268,12 +284,15 @@ describe("rename", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
         path: "Projects/Old.md",
         to: "Projects/New.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -290,12 +309,15 @@ describe("rename", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
         path: "Projects/Old.md",
         to: "Projects/New.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -314,12 +336,15 @@ describe("rename", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.rename,
           path: "Projects/Old.md",
           to: "Other/Old.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -334,12 +359,15 @@ describe("rename", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.rename,
           path: "Projects/Old.md",
           to: "Projects/New.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -355,12 +383,15 @@ describe("rename", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.rename,
           path: "Projects/Old.md",
           to: "Brain/Sneaky.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -369,12 +400,15 @@ describe("rename", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.rename,
           path: "Projects/Old.md",
           to: "Projects/../../escape.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -387,12 +421,15 @@ describe("rename", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.rename,
           path: "Projects/Nope.md",
           to: "Projects/New.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -406,11 +443,14 @@ describe("rename", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
         path: "Projects/Old.md",
         to: "Projects/New.md",
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -436,12 +476,15 @@ describe("the freshness of the evidence a rename acted on", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
         path: "Projects/Old.md",
         to: "Projects/New.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -457,12 +500,15 @@ describe("the freshness of the evidence a rename acted on", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
         path: "Projects/Old.md",
         to: "Projects/New.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -476,6 +522,7 @@ async function stampIndex(at: string): Promise<void> {
   const { LAST_INDEXED_AT_STATE_KEY, Store } = await import("../../../../src/core/search/store.ts");
   const store = await Store.open(
     resolveSearchConfig({
+      configPath: defaultConfigPath(),
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
       vault,
@@ -547,10 +594,12 @@ describe("the detached refresh an applied write claims", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         ...renameInput(true),
         refreshSpawn: (argv: string[]) => spawned.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -585,10 +634,13 @@ describe("the detached refresh an applied write claims", () => {
       const res = await noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           ...renameInput(true),
           refreshConfigPath: configPath,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       );
@@ -610,16 +662,19 @@ describe("the detached refresh an applied write claims", () => {
     const one = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         ...renameInput(true),
         refreshSpawn: (argv: string[]) => first.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
     const two = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
@@ -627,6 +682,7 @@ describe("the detached refresh an applied write claims", () => {
         to: "Projects/Newer.md",
         apply: true,
         refreshSpawn: (argv: string[]) => second.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -651,10 +707,12 @@ describe("the detached refresh an applied write claims", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         ...renameInput(true),
         refreshSpawn: (argv: string[]) => spawned.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -675,10 +733,12 @@ describe("the detached refresh an applied write claims", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         ...renameInput(false),
         refreshSpawn: (argv: string[]) => spawned.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -699,10 +759,12 @@ describe("the detached refresh an applied write claims", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         ...renameInput(true),
         refreshSpawn: (argv: string[]) => spawned.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -728,10 +790,12 @@ describe("the detached refresh an applied write claims", () => {
     await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         ...renameInput(true),
         refreshSpawn: (argv: string[]) => first.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -741,6 +805,7 @@ describe("the detached refresh an applied write claims", () => {
     const two = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.rename,
@@ -748,6 +813,7 @@ describe("the detached refresh an applied write claims", () => {
         to: "Projects/Newer.md",
         apply: true,
         refreshSpawn: (argv: string[]) => second.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -759,6 +825,7 @@ describe("the detached refresh an applied write claims", () => {
     const { resolveSearchConfig } = await import("../../../../src/core/search/index.ts");
     const stateDir = dirname(
       resolveSearchConfig({
+        configPath: defaultConfigPath(),
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         vault,
@@ -791,6 +858,7 @@ describe("the detached refresh an applied write claims", () => {
     const { resolveSearchConfig } = await import("../../../../src/core/search/index.ts");
     const stateDir = dirname(
       resolveSearchConfig({
+        configPath: defaultConfigPath(),
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         vault,
@@ -803,10 +871,12 @@ describe("the detached refresh an applied write claims", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         ...renameInput(true),
         refreshSpawn: (argv: string[]) => spawned.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -829,12 +899,14 @@ describe("the detached refresh an applied write claims", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         ...renameInput(true),
         refreshSpawn: () => {
           throw new Error("no fork");
         },
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -854,6 +926,7 @@ describe("the detached refresh an applied write claims", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
@@ -861,6 +934,7 @@ describe("the detached refresh an applied write claims", () => {
         apply: true,
         confirm: true,
         refreshSpawn: (argv: string[]) => spawned.push(argv),
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -879,12 +953,15 @@ describe("move", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.move,
         path: "Inbox/Note.md",
         to: "Projects/Note.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -905,12 +982,15 @@ describe("move", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.move,
           path: "Inbox/Note.md",
           to: "Inbox/Other.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -925,11 +1005,14 @@ describe("archive", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.archive,
         path: "Projects/Done.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -944,11 +1027,14 @@ describe("archive", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.archive,
         path: "Projects/Done.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -963,11 +1049,14 @@ describe("archive", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.archive,
           path: "Projects/Done.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -981,11 +1070,14 @@ describe("archive", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.archive,
           path: `${NOTE_ARCHIVE_ROOT}/Projects/Done.md`,
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -1000,11 +1092,14 @@ describe("delete", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.delete,
           path: "Projects/Gone.md",
           apply: true,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -1017,12 +1112,15 @@ describe("delete", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: "Projects/Gone.md",
         apply: true,
         confirm: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -1036,12 +1134,15 @@ describe("delete", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: "Projects/Gone.md",
         apply: true,
         confirm: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -1065,6 +1166,8 @@ describe("delete", () => {
       noteLifecycle(
         vault,
         {
+          refreshSpawn: async () => {},
+          refresh: NOTE_REFRESH_OPERATIONS,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
           action: NOTE_LIFECYCLE_ACTION.delete,
@@ -1072,6 +1175,7 @@ describe("delete", () => {
           apply: true,
           confirm: true,
           expect: 1,
+          configPath: defaultConfigPath(),
         },
         NOTE_LIFECYCLE_EFFECTS,
       ),
@@ -1081,6 +1185,8 @@ describe("delete", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
@@ -1088,6 +1194,7 @@ describe("delete", () => {
         apply: true,
         confirm: true,
         expect: 2,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -1100,12 +1207,15 @@ describe("delete", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: "Projects/Gone.md",
         apply: true,
         confirm: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );
@@ -1119,11 +1229,14 @@ describe("delete", () => {
     const res = await noteLifecycle(
       vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: NOTE_LIFECYCLE_ACTION.delete,
         path: "Projects/Gone.md",
         confirm: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );

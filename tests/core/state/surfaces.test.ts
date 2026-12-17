@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The in-vault state inventory: declaration, measurement, rendering.
  *
@@ -42,27 +43,30 @@ import { chmodSync, existsSync, mkdirSync, statSync, symlinkSync, writeFileSync 
 import { dirname, join, resolve, sep } from "node:path";
 
 import {
-  brainArtifactsDir,
   brainDirs,
+  dreamRunsDir,
+  prefAuditDir,
+  proceduralRecurrencePath,
+  queryDemandLogPath,
+  brainStateDir,
+  captureDecisionLogPath,
+} from "../../../src/core/brain/paths.ts";
+import { resolveAppendShardId } from "../../../src/core/brain/ledger-shards.ts";
+import {
+  brainArtifactsDir,
   claimGraphPath,
   crossTopicLedgerPath,
-  dreamRunsDir,
   hookAuditDir,
-  prefAuditDir,
   proceduralGraphPath,
   proceduralHintsPath,
   proceduralMemoryUsagePath,
-  proceduralRecurrencePath,
   proposalWatermarkPath,
-  queryDemandLogPath,
   rollupLedgerPath,
   skillAcceptJournalPath,
   snapshotsDir,
-  brainStateDir,
-  captureDecisionLogPath,
   captureWatermarkPath,
   writeImagesDir,
-} from "../../../src/core/brain/paths.ts";
+} from "../../../src/core/state/machine-state-paths.ts";
 import { deadLetterDir } from "../../../src/core/brain/dead-letter.ts";
 import {
   attestationsDir,
@@ -336,9 +340,9 @@ const RESOLVER_BINDINGS: ReadonlyArray<readonly [StateSurfaceId, (vault: string)
     ["continuity_ledger", (v) => dirname(continuityLogPath(v, "2026-08"))],
     ["dream_runs", (v) => dreamRunsDir(v)],
     ["pref_audit", (v) => prefAuditDir(v)],
-    ["recurrence_ledger", (v) => proceduralRecurrencePath(v)],
-    ["query_demand_ledger", (v) => queryDemandLogPath(v)],
-    ["capture_decision_log", (v) => captureDecisionLogPath(v)],
+    ["recurrence_ledger", (v) => proceduralRecurrencePath(v, resolveAppendShardId())],
+    ["query_demand_ledger", (v) => queryDemandLogPath(v, resolveAppendShardId())],
+    ["capture_decision_log", (v) => captureDecisionLogPath(v, resolveAppendShardId())],
     ["capture_watermark", (v) => captureWatermarkPath(v)],
     ["proposal_watermark", (v) => proposalWatermarkPath(v)],
     ["procedural_usage", (v) => proceduralMemoryUsagePath(v)],
@@ -349,7 +353,10 @@ const RESOLVER_BINDINGS: ReadonlyArray<readonly [StateSurfaceId, (vault: string)
     ["freeze_marker", (v) => frozenMarkerPath(v)],
     ["repair_candidates", (v) => repairCandidatesStorePath(v)],
     ["write_images", (v) => writeImagesDir(v)],
-    ["anticipatory_cache", (v) => dirname(anticipatoryCachePath(v, "root-session"))],
+    [
+      "anticipatory_cache",
+      (v) => dirname(anticipatoryCachePath(v, defaultConfigPath(), "root-session")),
+    ],
     ["exact_state", (v) => brainStateDir(v)],
     ["search_feedback", (v) => feedbackDir(v)],
     ["search_learned_weights", (v) => learnedWeightsPath(v)],
@@ -477,7 +484,7 @@ const DRIVEN_BINDINGS: ReadonlyArray<DrivenBinding> = Object.freeze([
       const log = brainDirs(vault).log;
       mkdirSync(log, { recursive: true });
       writeFileSync(join(log, "watchdog"), "not a directory", "utf8");
-      return runBrainWatchdog(vault).audit_path;
+      return runBrainWatchdog(vault, defaultConfigPath()).audit_path;
     },
     artifact: (derived) => derived,
   },

@@ -1,8 +1,10 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * `delete_by_source` removals on a store-only machine: a retired
  * preference page is forgotten by its preference record, and the user's
  * original files are removed only behind the vault adapter's guard.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +60,7 @@ describe("source cleanup removals once switched", () => {
         status: "confirmed",
         evidenced_by: [],
       },
-      { authority: "agent" },
+      { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
     );
     moveToRetired(env.vault, written.path, "stale-no-evidence", { now: NOW, retired_by: "@t" });
     const rel = "Brain/retired/ret-gone.md";
@@ -78,6 +80,7 @@ describe("source cleanup removals once switched", () => {
     bindVaultToStore(other, { configPath: env.configPath });
     expect(() =>
       deleteBySource(env!.vault, "notes/a.md", SOURCE_CLEANUP_EFFECTS, {
+        platformDirsEnv: processDirsEnv(),
         confirm: true,
         includeOriginals: true,
         now: NOW,

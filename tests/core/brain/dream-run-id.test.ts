@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Dream run-id collision resolution (#161, spine A).
  *
@@ -19,6 +20,7 @@
  * is the gate's, which is why the assertion below moved with it.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +28,7 @@ import { join } from "node:path";
 
 import { dream } from "../../helpers/dream.ts";
 import { bootstrapBrain } from "../../../src/core/brain/init.ts";
-import { snapshotPath } from "../../../src/core/brain/paths.ts";
+import { snapshotPath } from "../../../src/core/state/machine-state-paths.ts";
 import { writeSignal } from "../../../src/core/brain/signal.ts";
 import { compactRunStamp } from "../../../src/core/brain/time.ts";
 import { BRAIN_SNAPSHOT_REASON } from "../../../src/core/brain/types.ts";
@@ -49,16 +51,20 @@ beforeEach(() => {
   // is only resolved when there is state to change: three same-sign
   // signals on one topic is the promotion threshold.
   for (const slug of ["a", "b", "c"]) {
-    writeSignal(vault, {
-      topic: "tabs-rule",
-      signal: "positive",
-      agent: "claude",
-      principle: "Indent source with tabs, not spaces",
-      created_at: "2026-06-01T09:00:00Z",
-      date: "2026-06-01",
-      slug,
-      scope: "coding",
-    });
+    writeSignal(
+      vault,
+      {
+        topic: "tabs-rule",
+        signal: "positive",
+        agent: "claude",
+        principle: "Indent source with tabs, not spaces",
+        created_at: "2026-06-01T09:00:00Z",
+        date: "2026-06-01",
+        slug,
+        scope: "coding",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
   }
 });
 
@@ -79,14 +85,22 @@ function occupyRunIds(count: number): void {
 describe("dream run-id allocation", () => {
   test("steps past occupied ids to the first free one", () => {
     occupyRunIds(3);
-    const summary = dream(vault, { now: NOW });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(summary.run_id).toBe(`${BASE_RUN_ID}-4`);
   });
 
   test("fails loudly once the bound is exhausted instead of spinning", () => {
     occupyRunIds(64);
-    expect(() => dream(vault, { now: NOW })).toThrow(
-      /could not reserve a unique snapshot run id from "dream-/,
-    );
+    expect(() =>
+      dream(vault, {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow(/could not reserve a unique snapshot run id from "dream-/);
   });
 });

@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Hygiene apply: explicit plan execution with audit
  * (continuity-hygiene-freshness suite, Task 11; kanban t_698db8f7).
@@ -9,6 +10,7 @@
  * (never deletes).
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -59,7 +61,11 @@ function writePref(slug: string, topic: string, principle: string): void {
 describe("buildHygienePlan", () => {
   test("review findings are structurally excluded", () => {
     writePref("solo", "lonely-topic", "a principle that nobody recalled");
-    const report = runHygieneScan(vault, { detectors: ["usefulness"], now: NOW });
+    const report = runHygieneScan(vault, {
+      detectors: ["usefulness"],
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     const reviewId = report.findings[0]!.id;
     const plan = buildHygienePlan(report, { ids: [reviewId, "nope:000000000000"] });
     expect(plan.selected).toHaveLength(0);
@@ -72,14 +78,20 @@ describe("applyHygienePlan", () => {
   test("dry-run previews routed actions with zero writes", async () => {
     writePref("dup-a", "same-topic", "collect metrics before optimizing the code");
     writePref("dup-b", "same-topic", "collect metrics before optimizing the code base");
-    const report = runHygieneScan(vault, { detectors: ["dedup"], now: NOW });
+    const report = runHygieneScan(vault, {
+      detectors: ["dedup"],
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     const plan = buildHygienePlan(report);
     expect(plan.selected.length).toBeGreaterThan(0);
     const result = await applyHygienePlan(vault, plan, {
+      platformDirsEnv: processDirsEnv(),
       resolveDeviceId,
       dryRun: true,
       agent: "tester",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(result.dry_run).toBe(true);
     expect(result.planned[0]?.action).toBe("merge");
@@ -90,12 +102,18 @@ describe("applyHygienePlan", () => {
   test("merge keeps the first target and retires the second", async () => {
     writePref("dup-a", "same-topic", "collect metrics before optimizing the code");
     writePref("dup-b", "same-topic", "collect metrics before optimizing the code base");
-    const report = runHygieneScan(vault, { detectors: ["dedup"], now: NOW });
+    const report = runHygieneScan(vault, {
+      detectors: ["dedup"],
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     const plan = buildHygienePlan(report);
     const result = await applyHygienePlan(vault, plan, {
+      platformDirsEnv: processDirsEnv(),
       resolveDeviceId,
       agent: "tester",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(result.errors).toHaveLength(0);
     expect(result.applied[0]?.action).toBe("merge");
@@ -131,7 +149,11 @@ describe("applyHygienePlan", () => {
       },
       { resolveDeviceId },
     );
-    const report = runHygieneScan(vault, { detectors: ["conflicts"], now: NOW });
+    const report = runHygieneScan(vault, {
+      detectors: ["conflicts"],
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     // The resolver runs through the platform shell (`sh` or `cmd.exe`), so
     // it is a Bun script invoked by double-quoted absolute paths - the one
     // command spelling both shells parse the same way - rather than a
@@ -158,9 +180,11 @@ describe("applyHygienePlan", () => {
     }
     const plan = buildHygienePlan({ ...report, findings: withVerdicts });
     const result = await applyHygienePlan(vault, plan, {
+      platformDirsEnv: processDirsEnv(),
       resolveDeviceId,
       agent: "hygiene",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(result.errors).toHaveLength(0);
     expect(result.applied[0]?.action).toBe("supersede");
@@ -185,7 +209,13 @@ describe("applyHygienePlan", () => {
     const result = await applyHygienePlan(
       vault,
       { selected: [finding], excluded_review: [], unknown_ids: [] },
-      { resolveDeviceId, agent: "tester", now: NOW },
+      {
+        platformDirsEnv: processDirsEnv(),
+        resolveDeviceId,
+        agent: "tester",
+        now: NOW,
+        configPath: defaultConfigPath(),
+      },
     );
     expect(result.applied[0]?.detail).toContain(".snapshots");
     expect(existsSync(page)).toBe(false);

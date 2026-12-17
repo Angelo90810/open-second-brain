@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * A rule's state change reaches the pages, end to end, on a store shaped
  * like a long-lived brain: every rule has a shared version (what the
@@ -11,6 +12,7 @@
  * classified" for good. These tests fail on that release.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { preferencePath } from "../../../src/core/brain/paths.ts";
@@ -110,7 +112,7 @@ test("a retired rule with private history leaves the Rules page, and the page co
       "Ask before widening the scope of a task.",
     ].toSorted(),
   );
-  const status = computeBrainStatus(env.vault).counts;
+  const status = computeBrainStatus(env.vault, defaultConfigPath()).counts;
   expect(status.preferences_by_status["confirmed"]).toBe(shown.length);
 });
 
@@ -162,11 +164,16 @@ test("a rule confirmed with private history reaches the Rules page", () => {
       confirmed_at: "2026-12-12T09:00:00.000Z",
       evidenced_by: [],
     },
-    { overwrite: true, authority: "agent" },
+    {
+      platformDirsEnv: processDirsEnv(),
+      overwrite: true,
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    },
   );
   render(store, env.parent, now);
   expect(pageRules()).toContain("Have a second model review each change.");
-  const status = computeBrainStatus(env.vault).counts;
+  const status = computeBrainStatus(env.vault, defaultConfigPath()).counts;
   expect(status.preferences_by_status["confirmed"]).toBe(pageRules().length);
 });
 
@@ -224,7 +231,12 @@ test("a private edit that changes no state adds nothing to shared, and the page 
       confirmed_at: "2026-11-02T09:00:00.000Z",
       evidenced_by: [],
     },
-    { overwrite: true, authority: "agent" },
+    {
+      platformDirsEnv: processDirsEnv(),
+      overwrite: true,
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    },
   );
   expect(records(store, "shared").length).toBe(before);
   render(store, env.parent, now);

@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * A preference page's prose survives the move to the store (task 2.10,
  * FORMAT.md "Preferences"): a body that holds more than the fields render
@@ -5,6 +6,7 @@
  * preference's `text` field, a page rebuilt from the fold carries it as its
  * body, and a later agent write does not replace prose a human wrote.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
@@ -122,14 +124,23 @@ function pageWithBody(vault: string, slug: string, body: string): string {
 describe("prose once switched", () => {
   test("prose a human wrote survives a later agent rewrite", () => {
     env = switchedEnv();
-    writePreference(env.vault, basePref, { authority: "agent" });
+    writePreference(env.vault, basePref, {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
     writePreferencePageText(env.vault, "rule", pageWithBody(env.vault, "rule", "Human notes."), {
       authority: "human",
     });
     writePreference(
       env.vault,
       { ...basePref, principle: "principle rule, reworded" },
-      { overwrite: true, authority: "agent" },
+      {
+        platformDirsEnv: processDirsEnv(),
+        overwrite: true,
+        authority: "agent",
+        configPath: defaultConfigPath(),
+      },
     );
     // An agent page write with a fields-only body proposes no prose; the
     // human's prose wins by authority.
@@ -143,7 +154,11 @@ describe("prose once switched", () => {
 
   test("a retire keeps the prose and adds the Retired section", () => {
     env = switchedEnv();
-    writePreference(env.vault, basePref, { authority: "agent" });
+    writePreference(env.vault, basePref, {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
     writePreferencePageText(env.vault, "rule", pageWithBody(env.vault, "rule", "Why it held."));
     moveToRetired(env.vault, preferencePath(env.vault, "rule"), "stale-no-evidence", {
       now: FIXTURE_NOW,

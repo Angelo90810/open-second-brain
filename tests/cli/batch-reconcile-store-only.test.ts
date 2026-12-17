@@ -1,9 +1,11 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * `o2b brain batch-plan --reconcile` and `brain_ingest_batch_plan` with
  * `reconcile` hand the reconciliation the read-back census of the content
  * manifest. On a switched machine each must hand over the real one: of the
  * sources a run ingested, the census counts every one that reads back.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,7 +46,7 @@ function ingestedSwitchedVault(): MigrationBench {
   const made = makeMigrationBench("o2b-batch-reconcile-");
   bench = made;
   const { vault } = made;
-  expect(runMigration(vault, { settleMs: 0 }).ok).toBe(true);
+  expect(runMigration(vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   expect(removeLegacy(vault, { force: true }).removed).toBe(true);
   expect(existsSync(join(vault, "Brain"))).toBe(false);
   for (const rel of SOURCES) {
@@ -65,6 +67,7 @@ function ingestedSwitchedVault(): MigrationBench {
         agent: "claude",
         now: NOW,
         planId: plan.planId,
+        platformDirsEnv: processDirsEnv(),
       },
     );
   }

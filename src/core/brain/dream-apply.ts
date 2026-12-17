@@ -24,6 +24,7 @@
  */
 
 import { legacyVaultOf } from "./no-vault.ts";
+import type { PlatformDirsEnv } from "../paths/index.ts";
 import type { Authority } from "../store/constants.ts";
 import { existsSync, mkdirSync } from "node:fs";
 import { basename } from "node:path";
@@ -80,7 +81,11 @@ const DAY_MS = 24 * 3600 * 1000;
 const DEFAULT_DREAM_AGENT = "dream";
 
 export interface DreamApplyInput {
+  /** The machine config path host or entry code resolved. */
+  readonly configPath: string;
   readonly vault: string | null;
+  /** Platform directories of the host, forwarded to preference writes. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** The host heal-enrichment operation this pass was handed. */
   readonly healEnrichment: DreamHealEnrichment;
   readonly cfg: BrainConfig;
@@ -250,7 +255,12 @@ function writePreferences(
           : {}),
       },
       [],
-      { overwrite: false, authority: DREAM_AUTHORITY },
+      {
+        overwrite: false,
+        authority: DREAM_AUTHORITY,
+        platformDirsEnv: input.platformDirsEnv,
+        configPath: input.configPath,
+      },
       historyOpts,
     );
   }
@@ -292,7 +302,12 @@ function writePreferences(
           : {}),
       },
       [],
-      { overwrite: false, authority: DREAM_AUTHORITY },
+      {
+        overwrite: false,
+        authority: DREAM_AUTHORITY,
+        platformDirsEnv: input.platformDirsEnv,
+        configPath: input.configPath,
+      },
       historyOpts,
     );
   }
@@ -354,7 +369,12 @@ function writePreferences(
         lenientScopeTags: true,
       },
       [],
-      { overwrite: true, authority: DREAM_AUTHORITY },
+      {
+        overwrite: true,
+        authority: DREAM_AUTHORITY,
+        platformDirsEnv: input.platformDirsEnv,
+        configPath: input.configPath,
+      },
       historyOpts,
     );
     receipts.of(update.slug);

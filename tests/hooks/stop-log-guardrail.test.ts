@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +19,7 @@ import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
 import { answerAll, startFakeSystemOne } from "../helpers/fake-decision-provider.ts";
 import { deviceHookAuditDir } from "../../src/core/view/auto-render.ts";
 import { makeTestStore, type TestStore } from "../helpers/test-store.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 
 // Tests here spawn processes; see tests/helpers/cli-timeout.ts.
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
@@ -647,6 +648,7 @@ describe("the end-of-turn ask check", () => {
           session: null,
           authority: "agent",
         },
+        configPath: defaultConfigPath(),
       },
       withSpokenText({
         changes: [
@@ -744,6 +746,7 @@ describe("the end-of-turn ask check", () => {
           session: null,
           authority: "agent",
         },
+        configPath: defaultConfigPath(),
       },
       withSpokenText({
         changes: [
@@ -891,6 +894,7 @@ describe("the end-of-turn ask check", () => {
           session: null,
           authority: "agent",
         },
+        configPath: defaultConfigPath(),
       },
       withSpokenText({
         changes: [
@@ -1028,6 +1032,7 @@ describe("the end-of-turn ask check", () => {
           session: null,
           authority: "agent",
         },
+        configPath: defaultConfigPath(),
       },
       withSpokenText({
         changes: [
@@ -1062,7 +1067,11 @@ describe("the end-of-turn ask check", () => {
     });
     // The owner withdraws it from elsewhere (the page or a terminal).
     const withdrawn = pulseWrite(
-      { view: PULSE_VIEW_OPERATIONS, caller: { project: null, session: null, authority: "human" } },
+      {
+        view: PULSE_VIEW_OPERATIONS,
+        caller: { project: null, session: null, authority: "human" },
+        configPath: defaultConfigPath(),
+      },
       withSpokenText({
         changes: [
           { action: "withdraw", number: "al2", change_text: "The question was withdrawn." },

@@ -30,7 +30,8 @@ import { gitStoreDir } from "../../../src/core/brain/git/store.ts";
 import { brainStateDirPath } from "../../../src/core/brain/lineage/ledger.ts";
 import { metricsDir } from "../../../src/core/brain/metrics.ts";
 import { BRAIN_SKILL_PROPOSALS_REL } from "../../../src/core/brain/path-constants.ts";
-import { brainDirs, hookAuditDir, prefAuditDir } from "../../../src/core/brain/paths.ts";
+import { brainDirs, prefAuditDir } from "../../../src/core/brain/paths.ts";
+import { hookAuditDir } from "../../../src/core/state/machine-state-paths.ts";
 import { schemaMutationAuditDir } from "../../../src/core/brain/schema-integrity.ts";
 import { watchdogFallbackAuditDir } from "../../../src/core/brain/watchdog.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
@@ -68,14 +69,18 @@ function plant(dir: string, stem: string): string {
 }
 
 function conflictFindings(): ReadonlyArray<{ message: string; path?: string }> {
-  return runDoctor(vault, {
-    protectToOwner: restrictToOwner,
-    platformDirsEnv: processDirsEnv(),
-    readIndexStamp: attestationIndexStamp,
-    configPath: defaultConfigPath(),
-    env: process.env,
-    readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-  }).warnings.filter((i) => i.code === "sync-conflict-log");
+  return runDoctor(
+    vault,
+    {
+      protectToOwner: restrictToOwner,
+      platformDirsEnv: processDirsEnv(),
+      readIndexStamp: attestationIndexStamp,
+      configPath: defaultConfigPath(),
+      env: process.env,
+      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+    },
+    defaultConfigPath(),
+  ).warnings.filter((i) => i.code === "sync-conflict-log");
 }
 
 describe("sync-conflict sweep across every ledger directory", () => {

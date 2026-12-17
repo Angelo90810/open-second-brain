@@ -8,6 +8,7 @@
  * null result while the surrounding write still succeeds.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -37,17 +38,21 @@ let vault: string;
 const NOW = new Date("2026-07-18T12:00:00Z");
 
 function confirmPref(slug: string, principle: string, scope?: string): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle,
-    created_at: NOW.toISOString(),
-    unconfirmed_until: NOW.toISOString(),
-    confirmed_at: NOW.toISOString(),
-    status: BRAIN_PREFERENCE_STATUS.confirmed,
-    evidenced_by: ["[[sig-2026-07-18-seed]]"],
-    ...(scope !== undefined ? { scope } : {}),
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle,
+      created_at: NOW.toISOString(),
+      unconfirmed_until: NOW.toISOString(),
+      confirmed_at: NOW.toISOString(),
+      status: BRAIN_PREFERENCE_STATUS.confirmed,
+      evidenced_by: ["[[sig-2026-07-18-seed]]"],
+      ...(scope !== undefined ? { scope } : {}),
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 beforeEach(() => {
@@ -151,16 +156,21 @@ describe("adviseIncomingFeedback", () => {
     // but routeExtractedFacts must NOT compute the advisory - it attaches
     // to the operator-facing feedback path only.
     confirmPref("url", "https://techmeat.dev", "coding");
-    routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [{ family: "url", text: "https://techmeat.dev", line: 1 }],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "s#1",
-      dedup: new Map<string, DedupIndexEntry>(),
-    });
+    routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [{ family: "url", text: "https://techmeat.dev", line: 1 }],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "s#1",
+        dedup: new Map<string, DedupIndexEntry>(),
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     const advisoryEvents = readAllLogEntries(vault).filter(
       (e) => e.eventType === BRAIN_LOG_EVENT_KIND.writeConflictAdvisory,
     );

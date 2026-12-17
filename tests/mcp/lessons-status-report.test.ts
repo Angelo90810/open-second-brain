@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Lesson-promotion counts through the EXISTING status plumbing
  * (t_1e952e43, task C3).
@@ -11,6 +12,7 @@
  * add one silently either.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,21 +56,25 @@ afterEach(() => {
 });
 
 function seedPreference(slug: string, principle: string = PRINCIPLE): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle,
-    scope: "backend",
-    created_at: "2026-05-01T00:00:00Z",
-    confirmed_at: "2026-05-02T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: "confirmed",
-    evidenced_by: ["[[sig-1]]"],
-    applied_count: 2,
-    violated_count: 0,
-    last_evidence_at: "2026-05-10T00:00:00Z",
-    confidence: "high",
-  } as Parameters<typeof writePreference>[1]);
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle,
+      scope: "backend",
+      created_at: "2026-05-01T00:00:00Z",
+      confirmed_at: "2026-05-02T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: "confirmed",
+      evidenced_by: ["[[sig-1]]"],
+      applied_count: 2,
+      violated_count: 0,
+      last_evidence_at: "2026-05-10T00:00:00Z",
+      confidence: "high",
+    } as Parameters<typeof writePreference>[1],
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 function approve(prefId: string, principle: string = PRINCIPLE): void {

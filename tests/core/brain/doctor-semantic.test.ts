@@ -43,15 +43,19 @@ afterEach(() => {
 });
 
 function sig(slug: string, sign: BrainSignalSign, principle: string): string {
-  return writeSignal(vault, {
-    topic: "indentation",
-    signal: sign,
-    agent: "tester",
-    principle,
-    created_at: "2026-05-01T00:00:00Z",
-    date: "2026-05-01",
-    slug,
-  }).id;
+  return writeSignal(
+    vault,
+    {
+      topic: "indentation",
+      signal: sign,
+      agent: "tester",
+      principle,
+      created_at: "2026-05-01T00:00:00Z",
+      date: "2026-05-01",
+      slug,
+    },
+    { platformDirsEnv: processDirsEnv() },
+  ).id;
 }
 
 function confirmedPref(
@@ -72,7 +76,7 @@ function confirmedPref(
       status: BRAIN_PREFERENCE_STATUS.confirmed,
       evidenced_by,
     },
-    { overwrite: true },
+    { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
   );
 }
 
@@ -87,15 +91,19 @@ describe("runDoctor semantic health", () => {
       `[[${neg}]]`,
     ]);
 
-    const result = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      now: NOW,
-    });
+    const result = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        now: NOW,
+      },
+      defaultConfigPath(),
+    );
     const codes = result.warnings.map((w) => w.code);
     expect(codes).toContain("contradictory-preferences");
     expect(result.semantic_health?.verdict).toBe("investigate");
@@ -108,15 +116,19 @@ describe("runDoctor semantic health", () => {
       `[[${pos}]]`,
     ]);
 
-    const result = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      now: NOW,
-    });
+    const result = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        now: NOW,
+      },
+      defaultConfigPath(),
+    );
     const semanticCodes = result.warnings
       .map((w) => w.code)
       .filter((c) => ["contradictory-preferences", "concept-gap", "stale-claim"].includes(c));
@@ -126,26 +138,34 @@ describe("runDoctor semantic health", () => {
 
   test("does not throw on a vault and always returns a semantic_health report", () => {
     expect(() =>
-      runDoctor(vault, {
-        protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
-        readIndexStamp: attestationIndexStamp,
-        configPath: defaultConfigPath(),
-        env: process.env,
-        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        now: NOW,
-      }),
+      runDoctor(
+        vault,
+        {
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          now: NOW,
+        },
+        defaultConfigPath(),
+      ),
     ).not.toThrow();
     expect(
-      runDoctor(vault, {
-        protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
-        readIndexStamp: attestationIndexStamp,
-        configPath: defaultConfigPath(),
-        env: process.env,
-        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        now: NOW,
-      }).semantic_health,
+      runDoctor(
+        vault,
+        {
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          now: NOW,
+        },
+        defaultConfigPath(),
+      ).semantic_health,
     ).toBeDefined();
   });
 
@@ -163,16 +183,20 @@ describe("runDoctor semantic health", () => {
       `[[${neg}]]`,
     ]);
 
-    const standalone = computeSemanticHealth(vault, { now: NOW });
-    const viaDoctor = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      now: NOW,
-    }).semantic_health;
+    const standalone = computeSemanticHealth(vault, defaultConfigPath(), { now: NOW });
+    const viaDoctor = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        now: NOW,
+      },
+      defaultConfigPath(),
+    ).semantic_health;
     expect(standalone).toEqual(viaDoctor);
     expect(standalone?.conceptGaps).toEqual(viaDoctor?.conceptGaps);
   });

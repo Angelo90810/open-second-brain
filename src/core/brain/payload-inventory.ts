@@ -67,14 +67,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:f
 import { join, posix } from "node:path";
 
 import { continuityLogDir } from "./continuity/store.ts";
-import {
-  BRAIN_LOG_REL,
-  BRAIN_PAYLOADS_REL,
-  BRAIN_SNAPSHOTS_REL,
-  payloadPath,
-  payloadsDir,
-  vaultRelative,
-} from "./paths.ts";
+import { BRAIN_LOG_REL, BRAIN_PAYLOADS_REL, BRAIN_SNAPSHOTS_REL, vaultRelative } from "./paths.ts";
+import { payloadPath, payloadsDir } from "../state/machine-state-paths.ts";
 import {
   PAYLOAD_GC_GRACE_MS,
   PAYLOAD_REF_RE,
@@ -318,7 +312,11 @@ export function isPayloadRemotelyReadable(vault: string, sha256: string): boolea
  */
 export function collectPayloadGarbage(
   vault: string,
-  opts: { readonly apply: boolean; readonly now?: Date },
+  opts: {
+    readonly apply: boolean;
+    readonly now?: Date;
+    readonly configPath: string;
+  },
 ): PayloadGcResult {
   const nowMs = (opts.now ?? new Date()).getTime();
   if (!opts.apply) {
@@ -363,7 +361,7 @@ export function collectPayloadGarbage(
         // short wait rather than a frozen terminal.
         LOCK_WAIT_INTERACTIVE_MS,
       ),
-    opts.now !== undefined ? { now: opts.now } : {},
+    { ...(opts.now !== undefined ? { now: opts.now } : {}), configPath: opts.configPath },
   );
   return Object.freeze({
     applied: true,

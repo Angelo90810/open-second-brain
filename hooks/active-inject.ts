@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bun
+import { defaultConfigPath } from "../src/core/config.ts";
 /**
  * SessionStart / PostCompact hook: inject the current `Brain/active.md`
  * digest as `additionalContext` so the agent sees the live set of
@@ -76,7 +77,7 @@ import { pendingDreamDigest } from "../src/core/brain/digest-brief.ts";
 import { sessionBoardSource } from "../src/core/board/session-block.ts";
 import { TRANSPORT_REACH } from "../src/core/graph/transport-reach.ts";
 import { renderRuntimeNotices } from "../src/core/brain/runtime-notices.ts";
-import { hookAuditDir } from "../src/core/brain/paths.ts";
+import { hookAuditDir } from "../src/core/state/machine-state-paths.ts";
 import { loadInjectContextFailOpen } from "../src/core/brain/inject-failopen.ts";
 import { armProcessCeiling, decisionWaitMs, resolveHookCeilingMs } from "./lib/process-ceiling.ts";
 import { appendAuditRecord } from "../src/core/reliability/audit.ts";
@@ -310,6 +311,7 @@ async function main(): Promise<void> {
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         background: true,
+        configPath: defaultConfigPath(),
       }).catch(() => {
         // opportunistic; must never disrupt the session
       });
@@ -749,7 +751,7 @@ function ledgerHasConsumer(vault: string): boolean {
   if (resolveRecallInjectEnabled() || resolveRegroundPartsEnabled()) return true;
   if (!resolveQuoteCheckEnabled()) return false;
   try {
-    return resolveAnswerQuoteCheckModes(vault).active !== "off";
+    return resolveAnswerQuoteCheckModes(vault, defaultConfigPath()).active !== "off";
   } catch {
     return true;
   }

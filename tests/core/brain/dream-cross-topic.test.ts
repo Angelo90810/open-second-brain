@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Cross-topic rule promotion (t_642bc2b8): the pure planner plus its
  * ledger helpers.
@@ -20,6 +21,7 @@
  * pure function of its inputs, so most of the suite needs no vault.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,7 +54,8 @@ import { bootstrapBrain } from "../../../src/core/brain/init.ts";
 import { tombstone } from "../../../src/core/brain/lifecycle/tombstone.ts";
 import { buildReviewCandidates } from "../../../src/core/brain/review-candidates.ts";
 import { stageDream, validateDreamBundle } from "../../helpers/dream-stage.ts";
-import { brainConfigPath, crossTopicLedgerPath } from "../../../src/core/brain/paths.ts";
+import { brainConfigPath } from "../../../src/core/brain/paths.ts";
+import { crossTopicLedgerPath } from "../../../src/core/state/machine-state-paths.ts";
 import { parsePreference, writePreference } from "../../../src/core/brain/preference.ts";
 import { isoSecond } from "../../../src/core/brain/time.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
@@ -828,22 +831,26 @@ describe("dream pass wiring (end to end)", () => {
       ["alpha", "Alpha", principleA],
       ["beta", "Beta", principleB],
     ] as const) {
-      writePreference(vault, {
-        slug,
-        topic,
-        principle,
-        created_at: "2026-01-01T00:00:00Z",
-        unconfirmed_until: "2026-01-08T00:00:00Z",
-        // Recent confirmation keeps the stale-no-evidence auto-retire
-        // off both sources (see dream-salience-gate.test.ts).
-        confirmed_at: "2026-07-17T00:00:00Z",
-        status: BRAIN_PREFERENCE_STATUS.confirmed,
-        evidenced_by: [],
-        applied_count: 0,
-        violated_count: 0,
-        last_evidence_at: null,
-        confidence_value: 0,
-      });
+      writePreference(
+        vault,
+        {
+          slug,
+          topic,
+          principle,
+          created_at: "2026-01-01T00:00:00Z",
+          unconfirmed_until: "2026-01-08T00:00:00Z",
+          // Recent confirmation keeps the stale-no-evidence auto-retire
+          // off both sources (see dream-salience-gate.test.ts).
+          confirmed_at: "2026-07-17T00:00:00Z",
+          status: BRAIN_PREFERENCE_STATUS.confirmed,
+          evidenced_by: [],
+          applied_count: 0,
+          violated_count: 0,
+          last_evidence_at: null,
+          confidence_value: 0,
+        },
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     }
   }
 
@@ -858,7 +865,11 @@ describe("dream pass wiring (end to end)", () => {
     const alphaBefore = readFileSync(join(vault, "Brain", "preferences", "pref-alpha.md"));
     const betaBefore = readFileSync(join(vault, "Brain", "preferences", "pref-beta.md"));
 
-    const summary = dream(vault, { now: NOW_E2E });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
 
     // The promotion alone carries the changed gate.
     expect(summary.changed).toBe(true);
@@ -912,37 +923,49 @@ describe("dream pass wiring (end to end)", () => {
     // One source carries `visibility: [private]`; the rule restates its
     // principle verbatim and must land at that visibility, not the
     // default. The copied `owner` token does not substitute.
-    writePreference(vault, {
-      slug: "alpha",
-      topic: "Alpha",
-      principle: P_ALPHA,
-      created_at: "2026-01-01T00:00:00Z",
-      unconfirmed_until: "2026-01-08T00:00:00Z",
-      confirmed_at: "2026-07-17T00:00:00Z",
-      status: BRAIN_PREFERENCE_STATUS.confirmed,
-      evidenced_by: [],
-      applied_count: 0,
-      violated_count: 0,
-      last_evidence_at: null,
-      confidence_value: 0,
-      visibility: ["private"],
-    });
-    writePreference(vault, {
-      slug: "beta",
-      topic: "Beta",
-      principle: P_BETA,
-      created_at: "2026-01-01T00:00:00Z",
-      unconfirmed_until: "2026-01-08T00:00:00Z",
-      confirmed_at: "2026-07-17T00:00:00Z",
-      status: BRAIN_PREFERENCE_STATUS.confirmed,
-      evidenced_by: [],
-      applied_count: 0,
-      violated_count: 0,
-      last_evidence_at: null,
-      confidence_value: 0,
-    });
+    writePreference(
+      vault,
+      {
+        slug: "alpha",
+        topic: "Alpha",
+        principle: P_ALPHA,
+        created_at: "2026-01-01T00:00:00Z",
+        unconfirmed_until: "2026-01-08T00:00:00Z",
+        confirmed_at: "2026-07-17T00:00:00Z",
+        status: BRAIN_PREFERENCE_STATUS.confirmed,
+        evidenced_by: [],
+        applied_count: 0,
+        violated_count: 0,
+        last_evidence_at: null,
+        confidence_value: 0,
+        visibility: ["private"],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
+    writePreference(
+      vault,
+      {
+        slug: "beta",
+        topic: "Beta",
+        principle: P_BETA,
+        created_at: "2026-01-01T00:00:00Z",
+        unconfirmed_until: "2026-01-08T00:00:00Z",
+        confirmed_at: "2026-07-17T00:00:00Z",
+        status: BRAIN_PREFERENCE_STATUS.confirmed,
+        evidenced_by: [],
+        applied_count: 0,
+        violated_count: 0,
+        last_evidence_at: null,
+        confidence_value: 0,
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
-    const summary = dream(vault, { now: NOW_E2E });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
     expect(summary.changed).toBe(true);
 
     const slug = expectedSlug("pref-alpha", "pref-beta");
@@ -968,9 +991,9 @@ describe("dream pass wiring (end to end)", () => {
         result: "applied",
         agent: "test",
       },
-      { now: DAY2 },
+      { platformDirsEnv: processDirsEnv(), now: DAY2 },
     );
-    dream(vault, { now: DAY2 });
+    dream(vault, { platformDirsEnv: processDirsEnv(), now: DAY2, configPath: defaultConfigPath() });
     const changed = parsePreference(rulePath);
     expect(changed.applied_count).toBe(1);
     // The restriction survives the counter-change rewrite.
@@ -979,7 +1002,11 @@ describe("dream pass wiring (end to end)", () => {
     // And the pass after it is a true no-op: same injected now, byte-
     // identical file, nothing counted as changed.
     const before = readFileSync(rulePath);
-    const rerun = dream(vault, { now: DAY2 });
+    const rerun = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: DAY2,
+      configPath: defaultConfigPath(),
+    });
     expect(rerun.changed).toBe(false);
     expect(readFileSync(rulePath)).toEqual(before);
   });
@@ -990,7 +1017,11 @@ describe("dream pass wiring (end to end)", () => {
     const slug = expectedSlug("pref-alpha", "pref-beta");
     const rulePath = join(vault, "Brain", "preferences", `pref-${slug}.md`);
 
-    dream(vault, { now: NOW_E2E });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
     expect(existsSync(rulePath)).toBe(true);
 
     // Tombstone the promoted file in place: the lifecycle keeps the bytes
@@ -1001,12 +1032,17 @@ describe("dream pass wiring (end to end)", () => {
       path: `Brain/preferences/pref-${slug}.md`,
       reason: "superseded by hand",
       now: new Date("2026-07-19T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
 
     // Before the fix this pass re-planned the identical content-derived
     // slug and apply's overwrite:false write threw on the live path,
     // blocking every later dream run.
-    const day2 = dream(vault, { now: new Date("2026-07-20T10:00:00Z") });
+    const day2 = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-07-20T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     expect(day2.cross_topic_rules).toBeUndefined();
     expect(existsSync(rulePath)).toBe(true);
   });
@@ -1014,11 +1050,19 @@ describe("dream pass wiring (end to end)", () => {
   test("a same-day rerun is a no-op: slug dedup below the changed gate", () => {
     const vault = makeVault("rerun", ENABLED);
     seedPair(vault);
-    const first = dream(vault, { now: NOW_E2E });
+    const first = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
     expect(first.changed).toBe(true);
     const ledgerBefore = readFileSync(crossTopicLedgerPath(vault));
 
-    const second = dream(vault, { now: NOW_E2E });
+    const second = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
     expect(second.changed).toBe(false);
     expect(second.cross_topic_rules).toBeUndefined();
     expect(readFileSync(crossTopicLedgerPath(vault))).toEqual(ledgerBefore);
@@ -1028,7 +1072,11 @@ describe("dream pass wiring (end to end)", () => {
     const vault = makeVault("quiet", ENABLED);
     seedPair(vault, P_ALPHA, P_FAR);
 
-    const summary = dream(vault, { now: NOW_E2E });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
 
     expect(summary.changed).toBe(false);
     expect(summary.cross_topic_rules).toBeUndefined();
@@ -1040,7 +1088,11 @@ describe("dream pass wiring (end to end)", () => {
     const vault = makeVault("off", SILENT);
     seedPair(vault);
 
-    const summary = dream(vault, { now: NOW_E2E });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
 
     expect(summary.changed).toBe(false);
     expect(summary.cross_topic_rules).toBeUndefined();
@@ -1054,7 +1106,12 @@ describe("dream pass wiring (end to end)", () => {
     const vault = makeVault("dry", ENABLED);
     seedPair(vault);
 
-    const summary = dream(vault, { now: NOW_E2E, dryRun: true });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      dryRun: true,
+      configPath: defaultConfigPath(),
+    });
 
     expect(summary.changed).toBe(true);
     expect(summary.cross_topic_rules).toEqual([`pref-${expectedSlug("pref-alpha", "pref-beta")}`]);
@@ -1070,7 +1127,11 @@ describe("dream pass wiring (end to end)", () => {
     seedPair(vault);
     const slug = expectedSlug("pref-alpha", "pref-beta");
 
-    const day1 = dream(vault, { now: NOW_E2E });
+    const day1 = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
     expect(day1.cross_topic_rules).toEqual([`pref-${slug}`]);
 
     // One applied event auto-confirms the promoted rule overnight.
@@ -1083,10 +1144,14 @@ describe("dream pass wiring (end to end)", () => {
         result: "applied",
         agent: "test",
       },
-      { now: DAY2 },
+      { platformDirsEnv: processDirsEnv(), now: DAY2 },
     );
 
-    const day2 = dream(vault, { now: DAY2 });
+    const day2 = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: DAY2,
+      configPath: defaultConfigPath(),
+    });
 
     // The rule's own confirmation is the run's change; no second
     // promotion fires on top of it.
@@ -1103,7 +1168,11 @@ describe("dream pass wiring (end to end)", () => {
     seedPair(vault);
     const day1Slug = expectedSlug("pref-alpha", "pref-beta");
 
-    const day1 = dream(vault, { now: NOW_E2E });
+    const day1 = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
     expect(day1.cross_topic_rules).toEqual([`pref-${day1Slug}`]);
 
     // Gamma joins the cluster before the promoted rule ever confirms
@@ -1111,23 +1180,31 @@ describe("dream pass wiring (end to end)", () => {
     // The joined cluster elects under a new content slug; without the
     // guard this pass mints a second live rule with the identical
     // principle while the day-1 rule stays live.
-    writePreference(vault, {
-      slug: "gamma",
-      topic: "Gamma",
-      principle: P_ALPHA,
-      created_at: "2026-01-01T00:00:00Z",
-      unconfirmed_until: "2026-01-08T00:00:00Z",
-      confirmed_at: "2026-07-17T00:00:00Z",
-      status: BRAIN_PREFERENCE_STATUS.confirmed,
-      evidenced_by: [],
-      applied_count: 0,
-      violated_count: 0,
-      last_evidence_at: null,
-      confidence_value: 0,
-    });
+    writePreference(
+      vault,
+      {
+        slug: "gamma",
+        topic: "Gamma",
+        principle: P_ALPHA,
+        created_at: "2026-01-01T00:00:00Z",
+        unconfirmed_until: "2026-01-08T00:00:00Z",
+        confirmed_at: "2026-07-17T00:00:00Z",
+        status: BRAIN_PREFERENCE_STATUS.confirmed,
+        evidenced_by: [],
+        applied_count: 0,
+        violated_count: 0,
+        last_evidence_at: null,
+        confidence_value: 0,
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
     const DAY3 = new Date("2026-07-21T10:00:00Z");
-    const day3 = dream(vault, { now: DAY3 });
+    const day3 = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: DAY3,
+      configPath: defaultConfigPath(),
+    });
 
     // The guard's skip discloses on the run summary exactly the way the
     // daily budget's skip does: as the absence of a promotion -
@@ -1148,7 +1225,11 @@ describe("dream pass wiring (end to end)", () => {
     const slug = expectedSlug("pref-alpha", "pref-beta");
     const rulePath = join(vault, "Brain", "preferences", `pref-${slug}.md`);
 
-    dream(vault, { now: NOW_E2E });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
     const written = parsePreference(rulePath);
     expect(written.provenance).toBe("inferred");
     expect([...(written.related ?? [])]).toEqual(["pref-alpha", "pref-beta"]);
@@ -1164,9 +1245,9 @@ describe("dream pass wiring (end to end)", () => {
         result: "applied",
         agent: "test",
       },
-      { now: DAY2 },
+      { platformDirsEnv: processDirsEnv(), now: DAY2 },
     );
-    dream(vault, { now: DAY2 });
+    dream(vault, { platformDirsEnv: processDirsEnv(), now: DAY2, configPath: defaultConfigPath() });
 
     // The rewrite must carry both fields forward, not wipe them.
     const after = parsePreference(rulePath);
@@ -1180,7 +1261,11 @@ describe("dream pass wiring (end to end)", () => {
     // renders the same bytes and changes nothing. (Before the fix the
     // pre-flight render, built without provenance/related, could never
     // match the written file, so every later pass rewrote the rule.)
-    const rerun = dream(vault, { now: DAY2 });
+    const rerun = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: DAY2,
+      configPath: defaultConfigPath(),
+    });
     expect(rerun.changed).toBe(false);
   });
 
@@ -1191,22 +1276,30 @@ describe("dream pass wiring (end to end)", () => {
     );
     // A single confirmed preference: under the declared knob this elects
     // as a one-bucket "cross-topic" cluster citing one source.
-    writePreference(vault, {
-      slug: "alpha",
-      topic: "Alpha",
-      principle: P_ALPHA,
-      created_at: "2026-01-01T00:00:00Z",
-      unconfirmed_until: "2026-01-08T00:00:00Z",
-      confirmed_at: "2026-07-17T00:00:00Z",
-      status: BRAIN_PREFERENCE_STATUS.confirmed,
-      evidenced_by: [],
-      applied_count: 0,
-      violated_count: 0,
-      last_evidence_at: null,
-      confidence_value: 0,
-    });
+    writePreference(
+      vault,
+      {
+        slug: "alpha",
+        topic: "Alpha",
+        principle: P_ALPHA,
+        created_at: "2026-01-01T00:00:00Z",
+        unconfirmed_until: "2026-01-08T00:00:00Z",
+        confirmed_at: "2026-07-17T00:00:00Z",
+        status: BRAIN_PREFERENCE_STATUS.confirmed,
+        evidenced_by: [],
+        applied_count: 0,
+        violated_count: 0,
+        last_evidence_at: null,
+        confidence_value: 0,
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
-    const summary = dream(vault, { now: NOW_E2E });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_E2E,
+      configPath: defaultConfigPath(),
+    });
 
     expect(summary.changed).toBe(false);
     expect(summary.cross_topic_rules).toBeUndefined();
@@ -1246,32 +1339,12 @@ describe("the staging surfaces see a cross-topic promotion (finding 65)", () => 
   }
 
   function seedThird(vault: string): void {
-    writePreference(vault, {
-      slug: "gamma",
-      topic: "Gamma",
-      principle: P_ALPHA,
-      created_at: "2026-01-01T00:00:00Z",
-      unconfirmed_until: "2026-01-08T00:00:00Z",
-      confirmed_at: "2026-07-17T00:00:00Z",
-      status: BRAIN_PREFERENCE_STATUS.confirmed,
-      evidenced_by: [],
-      applied_count: 0,
-      violated_count: 0,
-      last_evidence_at: null,
-      confidence_value: 0,
-    });
-  }
-
-  test("the projection, proposals and report all name the promoted rule", () => {
-    const vault = makeVault("projected");
-    for (const [slug, topic, principle] of [
-      ["alpha", "Alpha", P_ALPHA],
-      ["beta", "Beta", P_BETA],
-    ] as const) {
-      writePreference(vault, {
-        slug,
-        topic,
-        principle,
+    writePreference(
+      vault,
+      {
+        slug: "gamma",
+        topic: "Gamma",
+        principle: P_ALPHA,
         created_at: "2026-01-01T00:00:00Z",
         unconfirmed_until: "2026-01-08T00:00:00Z",
         confirmed_at: "2026-07-17T00:00:00Z",
@@ -1281,11 +1354,43 @@ describe("the staging surfaces see a cross-topic promotion (finding 65)", () => 
         violated_count: 0,
         last_evidence_at: null,
         confidence_value: 0,
-      });
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
+  }
+
+  test("the projection, proposals and report all name the promoted rule", () => {
+    const vault = makeVault("projected");
+    for (const [slug, topic, principle] of [
+      ["alpha", "Alpha", P_ALPHA],
+      ["beta", "Beta", P_BETA],
+    ] as const) {
+      writePreference(
+        vault,
+        {
+          slug,
+          topic,
+          principle,
+          created_at: "2026-01-01T00:00:00Z",
+          unconfirmed_until: "2026-01-08T00:00:00Z",
+          confirmed_at: "2026-07-17T00:00:00Z",
+          status: BRAIN_PREFERENCE_STATUS.confirmed,
+          evidenced_by: [],
+          applied_count: 0,
+          violated_count: 0,
+          last_evidence_at: null,
+          confidence_value: 0,
+        },
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     }
     const id = `pref-${expectedSlug("pref-alpha", "pref-beta")}`;
 
-    const bundle = stageDream(vault, { now: NOW_STAGED });
+    const bundle = stageDream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_STAGED,
+      configPath: defaultConfigPath(),
+    });
 
     expect(bundle.plan.changed).toBe(true);
     expect(bundle.plan.cross_topic_rules).toEqual([id]);
@@ -1305,22 +1410,30 @@ describe("the staging surfaces see a cross-topic promotion (finding 65)", () => 
       ["alpha", "Alpha", P_ALPHA],
       ["beta", "Beta", P_BETA],
     ] as const) {
-      writePreference(vault, {
-        slug,
-        topic,
-        principle,
-        created_at: "2026-01-01T00:00:00Z",
-        unconfirmed_until: "2026-01-08T00:00:00Z",
-        confirmed_at: "2026-07-17T00:00:00Z",
-        status: BRAIN_PREFERENCE_STATUS.confirmed,
-        evidenced_by: [],
-        applied_count: 0,
-        violated_count: 0,
-        last_evidence_at: null,
-        confidence_value: 0,
-      });
+      writePreference(
+        vault,
+        {
+          slug,
+          topic,
+          principle,
+          created_at: "2026-01-01T00:00:00Z",
+          unconfirmed_until: "2026-01-08T00:00:00Z",
+          confirmed_at: "2026-07-17T00:00:00Z",
+          status: BRAIN_PREFERENCE_STATUS.confirmed,
+          evidenced_by: [],
+          applied_count: 0,
+          violated_count: 0,
+          last_evidence_at: null,
+          confidence_value: 0,
+        },
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     }
-    const bundle = stageDream(vault, { now: NOW_STAGED });
+    const bundle = stageDream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_STAGED,
+      configPath: defaultConfigPath(),
+    });
     expect(bundle.plan.cross_topic_rules).toEqual(
       [expectedSlug("pref-alpha", "pref-beta")].map((s) => `pref-${s}`),
     );
@@ -1329,7 +1442,11 @@ describe("the staging surfaces see a cross-topic promotion (finding 65)", () => 
     // the pass would promote a DIFFERENT rule than the bundle recorded.
     seedThird(vault);
 
-    const validation = validateDreamBundle(vault, bundle.runId, { now: NOW_STAGED });
+    const validation = validateDreamBundle(vault, bundle.runId, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW_STAGED,
+      configPath: defaultConfigPath(),
+    });
     expect(validation.valid).toBe(false);
     expect(validation.drift.some((d) => d.startsWith("cross_topic_rules:"))).toBe(true);
   });
@@ -1340,23 +1457,35 @@ describe("the staging surfaces see a cross-topic promotion (finding 65)", () => 
       ["alpha", "Alpha", P_ALPHA],
       ["beta", "Beta", P_BETA],
     ] as const) {
-      writePreference(vault, {
-        slug,
-        topic,
-        principle,
-        created_at: "2026-01-01T00:00:00Z",
-        unconfirmed_until: "2026-01-08T00:00:00Z",
-        confirmed_at: "2026-07-17T00:00:00Z",
-        status: BRAIN_PREFERENCE_STATUS.confirmed,
-        evidenced_by: [],
-        applied_count: 0,
-        violated_count: 0,
-        last_evidence_at: null,
-        confidence_value: 0,
-      });
+      writePreference(
+        vault,
+        {
+          slug,
+          topic,
+          principle,
+          created_at: "2026-01-01T00:00:00Z",
+          unconfirmed_until: "2026-01-08T00:00:00Z",
+          confirmed_at: "2026-07-17T00:00:00Z",
+          status: BRAIN_PREFERENCE_STATUS.confirmed,
+          evidenced_by: [],
+          applied_count: 0,
+          violated_count: 0,
+          last_evidence_at: null,
+          confidence_value: 0,
+        },
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     }
 
-    const report = await buildReviewCandidates(vault, { now: NOW_STAGED });
+    const report = await buildReviewCandidates(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW_STAGED,
+        configPath: defaultConfigPath(),
+      },
+      defaultConfigPath(),
+    );
 
     expect(report.would_create).toEqual([`pref-${expectedSlug("pref-alpha", "pref-beta")}`]);
     expect(report.would_promote).toEqual([]);

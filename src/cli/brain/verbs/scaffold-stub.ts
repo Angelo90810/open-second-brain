@@ -14,13 +14,12 @@
  */
 
 import { defaultConfigPath } from "../../../core/config.ts";
+import { scaffoldStub, type ScaffoldStubResult } from "../../../core/brain/notes/scaffold-stub.ts";
 import {
   listDanglingTargets,
-  scaffoldStub,
   DANGLING_SCAN,
   type DanglingScanResult,
-  type ScaffoldStubResult,
-} from "../../../core/brain/notes/scaffold-stub.ts";
+} from "../../../core/search/dangling-targets.ts";
 import {
   CREATE_NOTE_IF_EXISTS,
   type CreateNoteIfExists,
@@ -109,6 +108,7 @@ export async function cmdBrainScaffoldStub(argv: string[]): Promise<number> {
         limit === null
           ? { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() }
           : { limit, protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
+        config,
       );
       if (wantsJson) okJson(renderScanJson(scan));
       else ok(renderScanText(scan));
@@ -137,6 +137,8 @@ export async function cmdBrainScaffoldStub(argv: string[]): Promise<number> {
         : [];
 
     const res = scaffoldStub(vault, {
+      configPath: config,
+      platformDirsEnv: processDirsEnv(),
       target,
       ...(path !== null ? { path } : {}),
       sources,

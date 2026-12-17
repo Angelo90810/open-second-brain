@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Root C: a withheld read answers exactly as an absent one
  * (private-is-not-a-suggestion, unit 5).
@@ -18,6 +19,7 @@
  * marker at local reach would be a clean sweep over an empty fixture.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,6 +41,7 @@ import { listRecallTelemetry } from "../../src/core/brain/recall-telemetry.ts";
 import type { ServerContext, ToolDefinition } from "../../src/mcp/tool-contract.ts";
 import { pinHome, tempDirs } from "../helpers/temp-dir.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
+import { hostReindexStartInput } from "../helpers/reindex-start-input.ts";
 
 const mkTemp = tempDirs();
 
@@ -89,15 +92,19 @@ beforeEach(async () => {
     [`${SHARED_TOPIC}-open`, false],
     [`${MARKER}-sig`, true],
   ] as ReadonlyArray<readonly [string, boolean]>) {
-    const res = writeSignal(vault, {
-      topic: SHARED_TOPIC,
-      signal: "positive",
-      agent: "tester",
-      principle: `principle for ${slug}`,
-      created_at: "2026-05-01T00:00:00Z",
-      date: "2026-05-01",
-      slug,
-    });
+    const res = writeSignal(
+      vault,
+      {
+        topic: SHARED_TOPIC,
+        signal: "positive",
+        agent: "tester",
+        principle: `principle for ${slug}`,
+        created_at: "2026-05-01T00:00:00Z",
+        date: "2026-05-01",
+        slug,
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     if (reserved) reserveFile(res.path);
   }
   // A vault page for the chunk-id half, and an ordinary one beside it so
@@ -111,16 +118,20 @@ beforeEach(async () => {
 });
 
 function makePref(slug: string, topic?: string): void {
-  writePreference(vault, {
-    slug,
-    topic: topic ?? slug,
-    principle: `principle for ${slug}`,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: BRAIN_PREFERENCE_STATUS.confirmed,
-    evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
-    confirmed_at: "2026-05-02T00:00:00Z",
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: topic ?? slug,
+      principle: `principle for ${slug}`,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: BRAIN_PREFERENCE_STATUS.confirmed,
+      evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
+      confirmed_at: "2026-05-02T00:00:00Z",
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 /** Add the reserved token to an existing preference's frontmatter. */
@@ -294,6 +305,7 @@ describe("brain_query mode=preference", () => {
 describe("the by-chunk-id drill-down", () => {
   async function reservedChunkId(): Promise<number> {
     const outcome = await search(makeConfig({ vault, dbPath }), {
+      backgroundBuild: hostReindexStartInput(),
       query: QUERY,
       limit: 20,
       // The page declares a visibility token, so the caller's own scope
@@ -342,6 +354,7 @@ describe("the by-chunk-id drill-down", () => {
 
   test("still hydrates an ordinary page at remote reach", async () => {
     const outcome = await search(makeConfig({ vault, dbPath }), {
+      backgroundBuild: hostReindexStartInput(),
       query: QUERY,
       limit: 20,
       transportReach: TRANSPORT_REACH.remote,

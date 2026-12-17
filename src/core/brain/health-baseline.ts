@@ -10,7 +10,7 @@
  *
  * Detection and storage are untouched - the watermark only changes what
  * the reconcile surface shows. Parsing/validation of the instant lives in
- * `health/iso-time.ts`, the single source shared with the detectors.
+ * `core/text/iso-time.ts`, the single source shared with the detectors.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { atomicWriteText } from "../fs-atomic.ts";
 import { withFileLock } from "../reliability/lock.ts";
 import { brainConfigPath } from "./paths.ts";
 import { loadBrainConfig, resolveHealth } from "./policy.ts";
-import { isValidIsoInstant } from "./health/iso-time.ts";
+import { isValidIsoInstant } from "../text/index.ts";
 import { assertVaultIdentityForWrite } from "./vault-identity.ts";
 import { brainSettingsFromStore } from "./policy/load.ts";
 import { setBrainSetting, unsetBrainSetting } from "./policy/settings-write.ts";
@@ -37,8 +37,8 @@ export class HealthBaselineError extends Error {
 }
 
 /** The resolved watermark, or `null` when the feature is off. */
-export function readHealthBaseline(vault: string): string | null {
-  return resolveHealth(loadBrainConfig(vault)).silence_before;
+export function readHealthBaseline(vault: string, configPath: string): string | null {
+  return resolveHealth(loadBrainConfig(vault, configPath)).silence_before;
 }
 
 /**
@@ -54,6 +54,7 @@ export function readHealthBaseline(vault: string): string | null {
  */
 export async function writeHealthBaseline(
   vault: string,
+  configPath: string,
   value: string | null,
   agent = "o2b",
 ): Promise<void> {
@@ -65,9 +66,10 @@ export async function writeHealthBaseline(
   // A vault switched to the store has no `_brain.yaml`: the baseline is the
   // shared setting `health.silence_before`, written as the operator's
   // record by the settings writer, as `o2b brain settings set` does.
-  if (brainSettingsFromStore(vault)) {
+  if (brainSettingsFromStore(vault, configPath)) {
     const ctx = {
       vault,
+      configPath,
       authority: "human" as const,
       agent,
       forgetDreamOwnerCheck: () => forgetDreamOwnerCheck(undefined),

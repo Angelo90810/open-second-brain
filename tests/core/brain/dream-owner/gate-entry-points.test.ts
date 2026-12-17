@@ -249,20 +249,24 @@ describe("a device that is not the owner", () => {
         safeguardFor: () => ({ operation: "dream", timeoutMs: 60_000, checkpoint: () => {} }),
       });
       const dreamTask = set.tasks.find((t) => t.name === LANE_TASK.dream)!;
-      const result = await runMaintenance(vault, {
-        holder: "test",
-        now: new Date(),
-        force: true,
-        tasks: [
-          dreamTask,
-          {
-            name: LANE_TASK.bridges,
-            run: async () => {
-              otherRan = true;
+      const result = await runMaintenance(
+        vault,
+        {
+          holder: "test",
+          now: new Date(),
+          force: true,
+          tasks: [
+            dreamTask,
+            {
+              name: LANE_TASK.bridges,
+              run: async () => {
+                otherRan = true;
+              },
             },
-          },
-        ],
-      });
+          ],
+        },
+        configPath,
+      );
       const row = result.tasks.find((t) => t.name === LANE_TASK.dream)!;
       expect(row.ok).toBe(true);
       expect(row.skipped).toContain("not the dream owner");
@@ -310,12 +314,16 @@ describe("the owner's lane task when the role moves during the verdicts", () => 
         safeguardFor: () => ({ operation: "dream", timeoutMs: 60_000, checkpoint: () => {} }),
       });
       const dreamTask = set.tasks.find((t) => t.name === LANE_TASK.dream)!;
-      const result = await runMaintenance(vault, {
-        holder: "test",
-        now: new Date(),
-        force: true,
-        tasks: [dreamTask],
-      });
+      const result = await runMaintenance(
+        vault,
+        {
+          holder: "test",
+          now: new Date(),
+          force: true,
+          tasks: [dreamTask],
+        },
+        configPath,
+      );
       expect(spy).toHaveBeenCalledTimes(1);
       const row = result.tasks.find((t) => t.name === LANE_TASK.dream)!;
       expect(row.ok).toBe(true);
@@ -373,9 +381,9 @@ describe("the staged dream lifecycle lock", () => {
   test("stage rechecks under the lock before writing its bundle", () => {
     const spy = forceTransferInsideLock();
     try {
-      expect(() => stageDream(vault, { now: new Date(), configPath })).toThrow(
-        expect.objectContaining({ reason: "ownership-changed", code: "dream_not_owner" }),
-      );
+      expect(() =>
+        stageDream(vault, { platformDirsEnv: processDirsEnv(), now: new Date(), configPath }),
+      ).toThrow(expect.objectContaining({ reason: "ownership-changed", code: "dream_not_owner" }));
     } finally {
       spy.mockRestore();
     }
@@ -384,7 +392,7 @@ describe("the staged dream lifecycle lock", () => {
   test("discard rechecks under the lock before deleting a bundle", () => {
     const spy = forceTransferInsideLock();
     try {
-      expect(() => discardDreamBundle(vault, RUN_ID, { configPath })).toThrow(
+      expect(() => discardDreamBundle(vault, defaultConfigPath(), RUN_ID)).toThrow(
         expect.objectContaining({ reason: "ownership-changed", code: "dream_not_owner" }),
       );
     } finally {
@@ -395,9 +403,13 @@ describe("the staged dream lifecycle lock", () => {
   test("retriage rechecks under the lock before reading the bundle", () => {
     const spy = forceTransferInsideLock();
     try {
-      expect(() => retriageDreamBundle(vault, RUN_ID, { now: new Date(), configPath })).toThrow(
-        expect.objectContaining({ reason: "ownership-changed", code: "dream_not_owner" }),
-      );
+      expect(() =>
+        retriageDreamBundle(vault, RUN_ID, {
+          platformDirsEnv: processDirsEnv(),
+          now: new Date(),
+          configPath,
+        }),
+      ).toThrow(expect.objectContaining({ reason: "ownership-changed", code: "dream_not_owner" }));
     } finally {
       spy.mockRestore();
     }
@@ -405,7 +417,11 @@ describe("the staged dream lifecycle lock", () => {
 
   test("apply rechecks under the lock before moving the staged bundle", () => {
     process.env["O2B_DEVICE_ID"] = "dev-a";
-    const staged = stageDream(vault, { now: new Date(), configPath });
+    const staged = stageDream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date(),
+      configPath,
+    });
     const original = ownerModule.withDreamPassLock;
     let locks = 0;
     const spy = spyOn(ownerModule, "withDreamPassLock").mockImplementation((...args) => {
@@ -420,9 +436,13 @@ describe("the staged dream lifecycle lock", () => {
       return original(...args);
     });
     try {
-      expect(() => applyDreamBundle(vault, staged.runId, { now: new Date(), configPath })).toThrow(
-        expect.objectContaining({ reason: "ownership-changed", code: "dream_not_owner" }),
-      );
+      expect(() =>
+        applyDreamBundle(vault, staged.runId, {
+          platformDirsEnv: processDirsEnv(),
+          now: new Date(),
+          configPath,
+        }),
+      ).toThrow(expect.objectContaining({ reason: "ownership-changed", code: "dream_not_owner" }));
     } finally {
       spy.mockRestore();
     }
@@ -465,7 +485,11 @@ describe("previews on a device that is not the owner", () => {
     {
       name: "review-candidates",
       run: async () => {
-        await buildReviewCandidates(vault);
+        await buildReviewCandidates(
+          vault,
+          { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+          defaultConfigPath(),
+        );
       },
     },
     {

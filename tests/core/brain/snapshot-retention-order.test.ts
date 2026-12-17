@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Snapshot retention for every reason, ordered by manifest time.
  *
@@ -11,6 +12,7 @@
  *     manifest sidecar records is the order that matters.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -26,7 +28,8 @@ import { join } from "node:path";
 
 import { bootstrapBrain } from "../../../src/core/brain/init.ts";
 import { manifestSidecarPath } from "../../../src/core/brain/manifest.ts";
-import { brainConfigPath, brainManualPath, snapshotPath } from "../../../src/core/brain/paths.ts";
+import { brainConfigPath, brainManualPath } from "../../../src/core/brain/paths.ts";
+import { snapshotPath } from "../../../src/core/state/machine-state-paths.ts";
 import { createSnapshot, listSnapshots, pruneSnapshots } from "../../../src/core/brain/snapshot.ts";
 import { BRAIN_SNAPSHOT_REASON } from "../../../src/core/brain/types.ts";
 import { importClaudeMemory } from "../../../src/core/brain/import-claude-memory.ts";
@@ -44,7 +47,7 @@ import {
   existingPreferencePageText,
   writePreferencePageText,
 } from "../../../src/core/brain/preference-page-write.ts";
-import { takeSnapshot } from "../../../src/core/brain/snapshot-gate.ts";
+import { takeSnapshot } from "../../helpers/snapshot-gate.ts";
 import { resolveAgentName } from "../../../src/core/config.ts";
 
 let root: string;
@@ -77,7 +80,7 @@ function setRetention(count: number): void {
  * mtime claims `mtime`: the shape a copied or clock-skewed archive has.
  */
 function plantArchive(runId: string, createdAt: string, mtime: string): void {
-  createSnapshot(vault, runId, { reason: BRAIN_SNAPSHOT_REASON.upgrade });
+  createSnapshot(vault, runId, { reason: BRAIN_SNAPSHOT_REASON.upgrade }, defaultConfigPath());
   const sidecar = manifestSidecarPath(vault, runId);
   const manifest = JSON.parse(readFileSync(sidecar, "utf8")) as Record<string, unknown>;
   manifest["generated_at"] = createdAt;
@@ -202,7 +205,7 @@ describe("upgrade snapshots obey retention", () => {
     plantArchive("upgrade-old-3", "2026-01-03T00:00:00Z", "2030-01-01T00:00:00Z");
     atomicWriteFileSync(brainManualPath(vault), "stale operator copy\n");
 
-    const res = applyUpgrade(vault, { agent: "test-agent" });
+    const res = applyUpgrade(vault, { agent: "test-agent", configPath: defaultConfigPath() });
 
     expect(res.run_id.startsWith("upgrade-")).toBe(true);
     const left = runIds();
@@ -218,6 +221,7 @@ describe("upgrade snapshots obey retention", () => {
       const res = applyUpgrade(vault, {
         agent: "test-agent",
         now: new Date(Date.UTC(2026, 10, 6, 12, 0, i)),
+        configPath: defaultConfigPath(),
       });
       expect(runIds()).toContain(res.run_id);
     }
@@ -238,11 +242,13 @@ describe("import snapshots obey retention", () => {
     );
 
     const res = importClaudeMemory({
+      platformDirsEnv: processDirsEnv(),
       vault,
       memoryDir,
       mode: "apply",
       allowArbitraryMemoryPath: true,
       now: new Date("2026-11-06T10:00:00Z"),
+      configPath: defaultConfigPath(),
     });
 
     expect(res.snapshotRunId).not.toBeNull();
@@ -262,20 +268,35 @@ describe("promote snapshots obey retention", () => {
       createdAt: "2026-06-20T10:00:00Z",
     });
 
-    const res = promoteHostMemory({
-      resolveAgent: () => resolveAgentName(),
-      loadManifest: loadPromotionsManifest,
-      saveManifest: savePromotionsManifest,
-      preferencesStoreOnly,
-      preferencePresence,
-      resolvedOwnerFor,
-      existingPreferencePageText,
-      writePreferencePageText,
-      takeSnapshot,
-      vault,
-      mode: "apply",
-      now: new Date("2026-07-01T12:00:00Z"),
-    });
+    const res = promoteHostMemory(
+      {
+        resolveAgent: () => resolveAgentName(),
+        loadManifest: loadPromotionsManifest,
+        saveManifest: savePromotionsManifest,
+        preferencesStoreOnly,
+        preferencePresence,
+        resolvedOwnerFor: (
+          vault: string,
+          path: string,
+          explicit: string | undefined,
+          configPath: string | undefined,
+        ) =>
+          resolvedOwnerFor(
+            vault,
+            path,
+            explicit,
+            configPath ?? defaultConfigPath(),
+            processDirsEnv(),
+          ),
+        existingPreferencePageText,
+        writePreferencePageText,
+        takeSnapshot,
+        vault,
+        mode: "apply",
+        now: new Date("2026-07-01T12:00:00Z"),
+      },
+      defaultConfigPath(),
+    );
 
     expect(res.snapshotRunId).toStartWith("promote-host-memory-");
     expect(runIds()).toEqual([res.snapshotRunId!]);

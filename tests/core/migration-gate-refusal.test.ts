@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * What a writer refused by the migration gate is told, for each run that
  * holds the gate (a migration, its rollback, the removal of the legacy
@@ -5,6 +6,7 @@
  * closed, and how far a running migration is. The rollback and the removal
  * hold the same gate as the migration, so they refuse the same writers.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -96,7 +98,12 @@ function refusalOfNote(): MigrationInProgressError {
   const before = treeSnapshot(vault);
   let caught: unknown = null;
   try {
-    appendBrainNote({ vault, text: "a note during the run", agent: "@census" });
+    appendBrainNote({
+      platformDirsEnv: processDirsEnv(),
+      vault,
+      text: "a note during the run",
+      agent: "@census",
+    });
   } catch (error) {
     caught = error;
   }
@@ -287,7 +294,12 @@ describe("a migration that is running", () => {
       const messages: string[] = [];
       const note = (): void => {
         try {
-          appendBrainNote({ vault: bench.vault, text: "during the run", agent: "@census" });
+          appendBrainNote({
+            platformDirsEnv: processDirsEnv(),
+            vault: bench.vault,
+            text: "during the run",
+            agent: "@census",
+          });
         } catch (error) {
           if (error instanceof MigrationInProgressError) messages.push(error.message);
         }
@@ -295,6 +307,7 @@ describe("a migration that is running", () => {
       const result = runMigration(bench.vault, {
         settleMs: 0,
         hooks: { afterBackup: note, beforeVerify: note },
+        configPath: defaultConfigPath(),
       });
       expect(result.ok).toBe(true);
       expect(messages).toHaveLength(2);

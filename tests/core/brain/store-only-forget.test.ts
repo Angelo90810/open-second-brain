@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Forgetting on a switched vault whose legacy `Brain/` tree was removed:
  * the forget plan and `delete_by_source` find the store records derived
@@ -6,6 +7,7 @@
  * records are gone from every store read afterwards, and nothing is
  * written into the vault's `Brain/`.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,7 +53,7 @@ function switchedBench(): MigrationBench {
     `---\nid: sig-leaked\ntopic: leaked\nprinciple: Leaked rule\n_status: active\n` +
       `source_path: ${SOURCE}\n---\n`,
   );
-  expect(runMigration(vault, { settleMs: 0 }).ok).toBe(true);
+  expect(runMigration(vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   expect(removeLegacy(vault, { force: true }).removed).toBe(true);
   expect(existsSync(join(vault, "Brain"))).toBe(false);
   return made;
@@ -75,7 +77,7 @@ test("a lane entry's plan id is the store page's, not a stale legacy file's", ()
     join(vault, "Brain", "sources", "leaked.md"),
     `---\nid: source-current\nkind: brain-source\nsource_path: ${SOURCE}\n---\n\nSummary.\n`,
   );
-  expect(runMigration(vault, { settleMs: 0 }).ok).toBe(true);
+  expect(runMigration(vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   // The legacy tree is still on disk, with a stale id the store does not hold.
   writeFileSync(
     join(vault, "Brain", "sources", "leaked.md"),
@@ -90,13 +92,20 @@ test("a lane entry's plan id is the store page's, not a stale legacy file's", ()
 test("delete_by_source removes the derived store records and writes no Brain/", () => {
   bench = switchedBench();
   const { vault } = bench;
-  const preview = deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, { now: NOW });
+  const preview = deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+    platformDirsEnv: processDirsEnv(),
+    now: NOW,
+  });
   expect(preview.derived.map((e) => e.path)).toEqual([
     "Brain/inbox/2026-11-10-leaked.md",
     "Brain/sources/leaked.md",
   ]);
 
-  const done = deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, { confirm: true, now: NOW });
+  const done = deleteBySource(vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+    platformDirsEnv: processDirsEnv(),
+    confirm: true,
+    now: NOW,
+  });
   expect(done.failed).toEqual([]);
   expect([...done.deleted].toSorted()).toEqual([
     "Brain/inbox/2026-11-10-leaked.md",
@@ -157,6 +166,7 @@ test.skipIf(CHMOD_CANNOT_DENY)(
       // The records derived from the source sit in the unreadable shard:
       // the trace cannot see them, and the run must say so.
       const done = deleteBySource(bench.vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+        platformDirsEnv: processDirsEnv(),
         confirm: true,
         now: NOW,
       });
@@ -183,6 +193,7 @@ test.skipIf(CHMOD_CANNOT_DENY)(
     // Once the shard reads again, a confirmed run finds and removes what
     // the incomplete one could not, and reports a complete forget.
     const again = deleteBySource(bench.vault, SOURCE, SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       confirm: true,
       now: NOW,
     });

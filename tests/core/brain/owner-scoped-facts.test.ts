@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Owner-scoped canonical facts (Knowledge Provenance suite). A preference may
  * declare an owner; owner-scoped recall keeps each owner's facts separate
@@ -5,6 +6,7 @@
  * owner-visibility model. Default (no scope / flag off) is byte-identical.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,16 +45,20 @@ afterEach(() => {
 });
 
 function writeOwnedPref(slug: string, topic: string, owner?: string): void {
-  writePreference(vault, {
-    slug,
-    topic,
-    principle: `principle for ${topic}`,
-    created_at: "2026-06-13T12:00:00Z",
-    unconfirmed_until: "2026-07-13T12:00:00Z",
-    status: "confirmed",
-    evidenced_by: [],
-    ...(owner !== undefined ? { owner } : {}),
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic,
+      principle: `principle for ${topic}`,
+      created_at: "2026-06-13T12:00:00Z",
+      unconfirmed_until: "2026-07-13T12:00:00Z",
+      status: "confirmed",
+      evidenced_by: [],
+      ...(owner !== undefined ? { owner } : {}),
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 function enableOwnerScoping(): void {

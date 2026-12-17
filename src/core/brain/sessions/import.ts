@@ -96,6 +96,7 @@ import {
 } from "./types.ts";
 import { validateBrainFeedbackInput } from "./validate-feedback.ts";
 import { buildCaptureBoundary, type SessionCaptureDecision } from "../capture-boundary.ts";
+import type { PlatformDirsEnv } from "../../paths/index.ts";
 import { emitIngestDedupReport } from "../dedup-telemetry.ts";
 import { extractFacts, routeExtractedFacts } from "../fact-extract.ts";
 import { mineAndRecordTurn } from "../link-graph/session-mining.ts";
@@ -112,6 +113,8 @@ export interface ImportSessionOptions {
    */
   readonly configPath: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** Platform directories of the host, for the capture boundary and host reads. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** Force a specific adapter, bypassing autodetect. */
   readonly format?: SessionAdapterId;
   /** ISO timestamp — process only turns at or after this. */
@@ -486,38 +489,45 @@ export async function importSession(
       opts.preserveEventTime === true,
     );
     try {
-      const res = writeSignal(vault, {
-        topic: input.topic,
-        signal: input.signal,
-        agent: input.agent,
-        principle: input.principle,
-        created_at: isoSecondAt({ nowMs: instant.getTime() }),
-        date: isoDateAt({ nowMs: instant.getTime() }),
-        slug: input.topic,
-        ...(fromTurn
-          ? {
-              recorded_at: isoSecondAt({ nowMs: instant.getTime() }),
-              valid_from: isoSecondAt({ nowMs: instant.getTime() }),
-              // Conversation chronology (S1): carry the turn instant as
-              // the authoring time so the search layer can expose it and
-              // break exact hybrid-score ties toward more recent turns.
-              authored_at: isoSecondAt({ nowMs: instant.getTime() }),
-            }
-          : {}),
-        ...(input.scope ? { scope: input.scope } : {}),
-        source: [`[[${sessionRef}]]`],
-        source_type: BRAIN_SIGNAL_SOURCE_TYPE.session,
-        dedup_hash: input.dedupHash,
-        session_ref: sessionRef,
-        ...(input.note || opts.ingestScope
-          ? {
-              raw: [opts.ingestScope ? `[ingest_scope:${opts.ingestScope}]` : "", input.note ?? ""]
-                .filter((chunk) => chunk.length > 0)
-                .join("\n"),
-            }
-          : {}),
-        ...(opts.rawCodec === true ? { rawCodec: true } : {}),
-      });
+      const res = writeSignal(
+        vault,
+        {
+          topic: input.topic,
+          signal: input.signal,
+          agent: input.agent,
+          principle: input.principle,
+          created_at: isoSecondAt({ nowMs: instant.getTime() }),
+          date: isoDateAt({ nowMs: instant.getTime() }),
+          slug: input.topic,
+          ...(fromTurn
+            ? {
+                recorded_at: isoSecondAt({ nowMs: instant.getTime() }),
+                valid_from: isoSecondAt({ nowMs: instant.getTime() }),
+                // Conversation chronology (S1): carry the turn instant as
+                // the authoring time so the search layer can expose it and
+                // break exact hybrid-score ties toward more recent turns.
+                authored_at: isoSecondAt({ nowMs: instant.getTime() }),
+              }
+            : {}),
+          ...(input.scope ? { scope: input.scope } : {}),
+          source: [`[[${sessionRef}]]`],
+          source_type: BRAIN_SIGNAL_SOURCE_TYPE.session,
+          dedup_hash: input.dedupHash,
+          session_ref: sessionRef,
+          ...(input.note || opts.ingestScope
+            ? {
+                raw: [
+                  opts.ingestScope ? `[ingest_scope:${opts.ingestScope}]` : "",
+                  input.note ?? "",
+                ]
+                  .filter((chunk) => chunk.length > 0)
+                  .join("\n"),
+              }
+            : {}),
+          ...(opts.rawCodec === true ? { rawCodec: true } : {}),
+        },
+        { platformDirsEnv: opts.platformDirsEnv },
+      );
       // A session-replayed signal is prompt-derived material by
       // definition - it is a turn of an agent conversation - so the
       // content-class stamp rides the same run that wrote it (F5). The
@@ -556,7 +566,11 @@ export async function importSession(
   // Capture boundary (Memory Integrity Suite): classify the session
   // FIRST. An ignored file imports nothing; a stateless file is
   // scanned read-only (no signals, no recall records, no facts).
-  const boundary = buildCaptureBoundary(vault);
+  const boundary = buildCaptureBoundary(
+    vault,
+    { platformDirsEnv: opts.platformDirsEnv },
+    opts.configPath,
+  );
   // A dream session's transcript (its first user message is the session
   // line) is never captured, whatever the patterns say.
   const boundaryDecision = (await isDreamSessionTranscript(absPath, adapter.id as SessionAdapterId))
@@ -695,17 +709,22 @@ export async function importSession(
     // Facts from USER turns only (the HANDOFF carve-out's conservative
     // core: bare assistant output is never auto-extracted).
     if (mayWrite && turn.text && turn.role === "user") {
-      const routed = routeExtractedFacts(vault, {
-        host: FACT_ROUTE_HOST,
-        facts: extractFacts(turn.text),
-        agent: agentLabelForTurn(turn, opts.agent),
-        now,
-        sessionRef: `${sessionKey}#${turn.turnId}`,
-        dedup,
-        configPath: opts.configPath,
-        env: opts.env,
-        ...(opts.dryRun === true ? { dryRun: true } : {}),
-      });
+      const routed = routeExtractedFacts(
+        vault,
+        {
+          host: FACT_ROUTE_HOST,
+          platformDirsEnv: opts.platformDirsEnv,
+          facts: extractFacts(turn.text),
+          agent: agentLabelForTurn(turn, opts.agent),
+          now,
+          sessionRef: `${sessionKey}#${turn.turnId}`,
+          dedup,
+          configPath: opts.configPath,
+          env: opts.env,
+          ...(opts.dryRun === true ? { dryRun: true } : {}),
+        },
+        opts.configPath,
+      );
       factsExtracted += routed.created;
       factsWithheld += routed.withheld;
       factsDeduped += routed.deduped;
@@ -848,6 +867,7 @@ export async function importSession(
           ? { summaryGroupSize: opts.recallSummaryGroupSize }
           : {}),
         ...(lineage.source !== "flat" ? { lineage } : {}),
+        configPath: opts.configPath,
       });
       recallTurnsImported = recalled.rawTurns.length;
       recallSummaryNodes = recalled.summaryNodes.length;

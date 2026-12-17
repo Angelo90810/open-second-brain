@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * The fixture every file of the migration-gate census shares
  * (`table.ts` holds the census itself).
@@ -20,6 +21,7 @@
  * (the legacy tree, the per-vault state and the user's own files) that is
  * not byte-identical afterwards.
  */
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -99,22 +101,26 @@ export interface CensusTemplate {
 }
 
 function makePref(vault: string, slug: string, owner?: string, topic?: string): void {
-  writePreference(vault, {
-    slug,
-    topic: topic ?? (slug === "shared" ? SHARED_TOPIC : slug),
-    principle: slug === "shared" ? SHARED_TITLE : `principle for ${slug}`,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: BRAIN_PREFERENCE_STATUS.confirmed,
-    evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
-    confirmed_at: "2026-05-02T00:00:00Z",
-    applied_count: 1,
-    violated_count: 0,
-    last_evidence_at: "2026-05-02T00:00:00Z",
-    confidence: BRAIN_CONFIDENCE.high,
-    confidence_value: 0.8,
-    ...(owner !== undefined ? { owner } : {}),
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: topic ?? (slug === "shared" ? SHARED_TOPIC : slug),
+      principle: slug === "shared" ? SHARED_TITLE : `principle for ${slug}`,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: BRAIN_PREFERENCE_STATUS.confirmed,
+      evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
+      confirmed_at: "2026-05-02T00:00:00Z",
+      applied_count: 1,
+      violated_count: 0,
+      last_evidence_at: "2026-05-02T00:00:00Z",
+      confidence: BRAIN_CONFIDENCE.high,
+      confidence_value: 0.8,
+      ...(owner !== undefined ? { owner } : {}),
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 /** Seed the template vault through the real writers, with no gate. */
@@ -142,16 +148,20 @@ function seed(vault: string): void {
   makePref(vault, "shared");
   makePref(vault, "owned-by-a", OWNER_A);
   makePref(vault, HUB_ID.replace(/^pref-/, ""));
-  writeSignal(vault, {
-    topic: SHARED_TOPIC,
-    signal: "positive",
-    agent: OWNER_B,
-    principle: "A neutral probe signal",
-    created_at: "2026-05-03T10:00:00Z",
-    date: "2026-05-03",
-    slug: NEUTRAL_SIGNAL_SLUG,
-  });
-  regenerateActive(vault);
+  writeSignal(
+    vault,
+    {
+      topic: SHARED_TOPIC,
+      signal: "positive",
+      agent: OWNER_B,
+      principle: "A neutral probe signal",
+      created_at: "2026-05-03T10:00:00Z",
+      date: "2026-05-03",
+      slug: NEUTRAL_SIGNAL_SLUG,
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
+  regenerateActive(vault, { configPath: defaultConfigPath() });
   void SHARED_ID;
 }
 

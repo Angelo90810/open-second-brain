@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Re-imports on a store-only machine (task 2.10): the import and the
  * host-memory promotion plan against the store's fold, not the absent
@@ -6,6 +7,7 @@
  * promotion history lives in the device-local state, never under
  * `Brain/`.
  */
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +30,7 @@ import {
   existingPreferencePageText,
   writePreferencePageText,
 } from "../../../../src/core/brain/preference-page-write.ts";
-import { takeSnapshot } from "../../../../src/core/brain/snapshot-gate.ts";
+import { takeSnapshot } from "../../../helpers/snapshot-gate.ts";
 import { resolveAgentName } from "../../../../src/core/config.ts";
 
 let env: StoreEnv | undefined;
@@ -58,11 +60,13 @@ describe("claude memory re-import once switched", () => {
     writeFileSync(join(memDir, "feedback_x.md"), memory("Body v1."), "utf8");
     const run = (at: Date) =>
       importClaudeMemory({
+        platformDirsEnv: processDirsEnv(),
         vault: env!.vault,
         memoryDir: memDir!,
         mode: "apply",
         allowArbitraryMemoryPath: true,
         now: at,
+        configPath: defaultConfigPath(),
       });
     expect(run(NOW).plans.map((p) => p.action)).toEqual(["CREATE"]);
     expect(run(new Date("2026-11-06T12:00:01Z")).plans.map((p) => p.action)).toEqual([
@@ -78,11 +82,13 @@ describe("claude memory re-import once switched", () => {
     writeFileSync(join(memDir, "feedback_x.md"), memory("Body v1."), "utf8");
     const run = (at: Date) =>
       importClaudeMemory({
+        platformDirsEnv: processDirsEnv(),
         vault: env!.vault,
         memoryDir: memDir!,
         mode: "apply",
         allowArbitraryMemoryPath: true,
         now: at,
+        configPath: defaultConfigPath(),
       });
     const slug = run(NOW).plans[0]!.prefId.slice("pref-".length);
     moveToRetired(env.vault, preferencePath(env.vault, slug), "stale-no-evidence", {
@@ -111,35 +117,65 @@ describe("host memory promotion once switched", () => {
       createdAt: "2026-11-05T10:00:00Z",
     });
     const before = digestVaultTree(join(env.vault, "Brain"));
-    const first = promoteHostMemory({
-      resolveAgent: () => resolveAgentName(),
-      loadManifest: loadPromotionsManifest,
-      saveManifest: savePromotionsManifest,
-      preferencesStoreOnly,
-      preferencePresence,
-      resolvedOwnerFor,
-      existingPreferencePageText,
-      writePreferencePageText,
-      takeSnapshot,
-      vault: env.vault,
-      mode: "apply",
-      now: NOW,
-    });
+    const first = promoteHostMemory(
+      {
+        resolveAgent: () => resolveAgentName(),
+        loadManifest: loadPromotionsManifest,
+        saveManifest: savePromotionsManifest,
+        preferencesStoreOnly,
+        preferencePresence,
+        resolvedOwnerFor: (
+          vault: string,
+          path: string,
+          explicit: string | undefined,
+          configPath: string | undefined,
+        ) =>
+          resolvedOwnerFor(
+            vault,
+            path,
+            explicit,
+            configPath ?? defaultConfigPath(),
+            processDirsEnv(),
+          ),
+        existingPreferencePageText,
+        writePreferencePageText,
+        takeSnapshot,
+        vault: env.vault,
+        mode: "apply",
+        now: NOW,
+      },
+      defaultConfigPath(),
+    );
     expect(first.applied).toHaveLength(1);
-    const second = promoteHostMemory({
-      resolveAgent: () => resolveAgentName(),
-      loadManifest: loadPromotionsManifest,
-      saveManifest: savePromotionsManifest,
-      preferencesStoreOnly,
-      preferencePresence,
-      resolvedOwnerFor,
-      existingPreferencePageText,
-      writePreferencePageText,
-      takeSnapshot,
-      vault: env.vault,
-      mode: "dry-run",
-      now: NOW,
-    });
+    const second = promoteHostMemory(
+      {
+        resolveAgent: () => resolveAgentName(),
+        loadManifest: loadPromotionsManifest,
+        saveManifest: savePromotionsManifest,
+        preferencesStoreOnly,
+        preferencePresence,
+        resolvedOwnerFor: (
+          vault: string,
+          path: string,
+          explicit: string | undefined,
+          configPath: string | undefined,
+        ) =>
+          resolvedOwnerFor(
+            vault,
+            path,
+            explicit,
+            configPath ?? defaultConfigPath(),
+            processDirsEnv(),
+          ),
+        existingPreferencePageText,
+        writePreferencePageText,
+        takeSnapshot,
+        vault: env.vault,
+        mode: "dry-run",
+        now: NOW,
+      },
+      defaultConfigPath(),
+    );
     expect(second.plans.map((p) => p.action)).toEqual(["SKIP_UNCHANGED"]);
     expect(digestVaultTree(join(env.vault, "Brain"))).toEqual(before);
   });
@@ -152,40 +188,70 @@ describe("host memory promotion once switched", () => {
       content: "Prefer small commits",
       createdAt: "2026-11-05T10:00:00Z",
     });
-    const first = promoteHostMemory({
-      resolveAgent: () => resolveAgentName(),
-      loadManifest: loadPromotionsManifest,
-      saveManifest: savePromotionsManifest,
-      preferencesStoreOnly,
-      preferencePresence,
-      resolvedOwnerFor,
-      existingPreferencePageText,
-      writePreferencePageText,
-      takeSnapshot,
-      vault: env.vault,
-      mode: "apply",
-      now: NOW,
-    });
+    const first = promoteHostMemory(
+      {
+        resolveAgent: () => resolveAgentName(),
+        loadManifest: loadPromotionsManifest,
+        saveManifest: savePromotionsManifest,
+        preferencesStoreOnly,
+        preferencePresence,
+        resolvedOwnerFor: (
+          vault: string,
+          path: string,
+          explicit: string | undefined,
+          configPath: string | undefined,
+        ) =>
+          resolvedOwnerFor(
+            vault,
+            path,
+            explicit,
+            configPath ?? defaultConfigPath(),
+            processDirsEnv(),
+          ),
+        existingPreferencePageText,
+        writePreferencePageText,
+        takeSnapshot,
+        vault: env.vault,
+        mode: "apply",
+        now: NOW,
+      },
+      defaultConfigPath(),
+    );
     const slug = first.plans[0]!.prefId.slice("pref-".length);
     moveToRetired(env.vault, preferencePath(env.vault, slug), "stale-no-evidence", {
       now: NOW,
       retired_by: "[[Brain/log/2026-11-06]]",
       authority: "agent",
     });
-    const again = promoteHostMemory({
-      resolveAgent: () => resolveAgentName(),
-      loadManifest: loadPromotionsManifest,
-      saveManifest: savePromotionsManifest,
-      preferencesStoreOnly,
-      preferencePresence,
-      resolvedOwnerFor,
-      existingPreferencePageText,
-      writePreferencePageText,
-      takeSnapshot,
-      vault: env.vault,
-      mode: "dry-run",
-      now: NOW,
-    });
+    const again = promoteHostMemory(
+      {
+        resolveAgent: () => resolveAgentName(),
+        loadManifest: loadPromotionsManifest,
+        saveManifest: savePromotionsManifest,
+        preferencesStoreOnly,
+        preferencePresence,
+        resolvedOwnerFor: (
+          vault: string,
+          path: string,
+          explicit: string | undefined,
+          configPath: string | undefined,
+        ) =>
+          resolvedOwnerFor(
+            vault,
+            path,
+            explicit,
+            configPath ?? defaultConfigPath(),
+            processDirsEnv(),
+          ),
+        existingPreferencePageText,
+        writePreferencePageText,
+        takeSnapshot,
+        vault: env.vault,
+        mode: "dry-run",
+        now: NOW,
+      },
+      defaultConfigPath(),
+    );
     expect(again.plans).toEqual([]);
     expect(again.skipped.map((s) => s.reason)).toEqual([
       `a retired copy exists (ret-${slug}); restore or delete it first`,

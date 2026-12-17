@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../core/config.ts";
 /**
  * The note write tools (`brain_create_note`, `brain_update_note`,
  * `brain_append_note`) with the single-write runner, the audit and
@@ -7,6 +8,7 @@
  * the public NOTES_TOOLS surface.
  */
 
+import { claimNoteWriteRefresh } from "../../core/search/post-write-refresh.ts";
 import {
   createNote,
   CreateNoteError,
@@ -42,10 +44,7 @@ import { resolveNearDuplicateWriteWideningEnabled } from "../../core/config.ts";
 import { ROUTE_STAGE, timeStage, timeStageSync } from "../../core/route-scope.ts";
 import { resolveSearchConfig } from "../../core/search/index.ts";
 import type { ResolvedSearchConfig } from "../../core/search/types.ts";
-import {
-  claimNoteWriteRefresh,
-  type PostWriteRefreshClaim,
-} from "../../core/brain/notes/index-refresh.ts";
+import { type PostWriteRefreshClaim } from "../../core/brain/notes/index-refresh.ts";
 import {
   WRITE_PATH_ADVISORY_KEY,
   type WritePathAdvisoryField,
@@ -66,6 +65,12 @@ import {
 } from "./notes-shared.ts";
 import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../core/platform-dirs.ts";
+
+/** Starts the detached stale-index refresh through the host launch module. */
+async function spawnFreshen(args: string[]): Promise<void> {
+  const { spawnFreshenChild } = await import("../../core/maintenance/o2b-command.ts");
+  spawnFreshenChild(args);
+}
 
 /**
  * Read the occupied-target policy. An unrecognised value is refused
@@ -105,6 +110,8 @@ export async function toolBrainCreateNote(
 
   try {
     const res = createNote(ctx.vault, {
+      configPath: ctx.configPath ?? defaultConfigPath(),
+      platformDirsEnv: processDirsEnv(),
       path,
       ...(frontmatter !== undefined ? { frontmatter } : {}),
       ...(content !== null && content !== undefined ? { content } : {}),
@@ -153,9 +160,8 @@ export async function toolBrainCreateNote(
           ctx.vault,
           ctx.protectToOwner,
           processDirsEnv(),
-          undefined,
-          undefined,
-          ctx.configPath ?? undefined,
+          spawnFreshen,
+          ctx.configPath ?? defaultConfigPath(),
         )
       : null;
     return await noteWriteResult(ctx, res.created ? [res.path] : [], {
@@ -284,9 +290,8 @@ export async function toolBrainUpdateNote(
         ctx.vault,
         ctx.protectToOwner,
         processDirsEnv(),
-        undefined,
-        undefined,
-        ctx.configPath ?? undefined,
+        spawnFreshen,
+        ctx.configPath ?? defaultConfigPath(),
       )
     : null;
   return noteWriteResult(ctx, result.updated ? [result.path] : [], {
@@ -324,9 +329,8 @@ export async function toolBrainAppendNote(
         ctx.vault,
         ctx.protectToOwner,
         processDirsEnv(),
-        undefined,
-        undefined,
-        ctx.configPath ?? undefined,
+        spawnFreshen,
+        ctx.configPath ?? defaultConfigPath(),
       )
     : null;
   return noteWriteResult(ctx, result.appended ? [result.path] : [], {
@@ -415,8 +419,9 @@ export function runSingleWrite<K extends SingleNoteOperation["kind"]>(
     // append answers for the token's agent, in the owner gate and the
     // deny-only document consult alike.
     batch = applyWriteBatch(ctx.vault, [op], {
+      platformDirsEnv: processDirsEnv(),
       readable: readableAtContextReach(ctx),
-      ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
+      configPath: ctx.configPath ?? defaultConfigPath(),
       ...(ctx.requestIdentity !== undefined ? { subject: ctx.requestIdentity } : {}),
     });
   } catch (err) {
@@ -499,7 +504,7 @@ export async function widenNearDuplicates(
   pages: ReadonlyArray<string>,
   readable: ReadableRef,
 ): Promise<WideningResult | undefined> {
-  const configPath = ctx.configPath ?? undefined;
+  const configPath = ctx.configPath ?? defaultConfigPath();
   if (!resolveNearDuplicateWriteWideningEnabled(configPath)) return undefined;
   let config: ResolvedSearchConfig;
   try {

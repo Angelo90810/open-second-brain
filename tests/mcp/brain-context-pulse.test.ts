@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * `brain_context` carries the pulse block of the server's group
  * (design D11; spec `pulse-session` "Hosts without hooks get the block
@@ -18,7 +19,7 @@ import type { ServerContext } from "../../src/mcp/tool-contract.ts";
 import { makeStoreEnv, type StoreEnv } from "../core/store/fixtures/store-env.ts";
 import { repoProject } from "../core/pulse/fixtures/project.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 
 let env: StoreEnv;
 let alpha: string;
@@ -47,6 +48,7 @@ function raise(summary: string): void {
         session: null,
         authority: "agent",
       },
+      configPath: defaultConfigPath(),
     },
     withChangeText({
       changes: [{ action: "raise", kind: "question", summary, waiting: "blocked" }],

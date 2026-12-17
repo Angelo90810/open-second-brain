@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * The lanes whose records a topic names by a looser identity than the
  * exact title (preferences, by `topicKey`; captured ideas, by keying
@@ -11,6 +12,7 @@
  *    its own record is under its old slug.
  */
 
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import {
@@ -42,16 +44,20 @@ afterEach(() => {
 });
 
 function rule(vault: string | null, slug: string, topic: string) {
-  return writePreference(vault, {
-    slug,
-    topic,
-    principle: `Follow ${topic}.`,
-    created_at: "2026-11-01T00:00:00Z",
-    unconfirmed_until: "2026-11-02T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-11-02T00:00:00Z",
-    evidenced_by: ["[[sig-x]]"],
-  });
+  return writePreference(
+    vault,
+    {
+      slug,
+      topic,
+      principle: `Follow ${topic}.`,
+      created_at: "2026-11-01T00:00:00Z",
+      unconfirmed_until: "2026-11-02T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-11-02T00:00:00Z",
+      evidenced_by: ["[[sig-x]]"],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 const SETUPS = [

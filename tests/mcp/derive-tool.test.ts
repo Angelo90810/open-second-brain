@@ -1,9 +1,11 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * MCP integration test for `brain_derive_fact` (Knowledge Provenance suite).
  * Opt-in behind the derived_fact_synthesis guardrail; the agent supplies the
  * conclusion and premises, O2B validates and commits with provenance.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,15 +48,19 @@ function enableDerivation(): void {
 }
 
 function seedPremise(slug: string): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle: `premise ${slug}`,
-    created_at: "2026-06-01T00:00:00Z",
-    unconfirmed_until: "2026-07-01T00:00:00Z",
-    status: "confirmed",
-    evidenced_by: [],
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle: `premise ${slug}`,
+      created_at: "2026-06-01T00:00:00Z",
+      unconfirmed_until: "2026-07-01T00:00:00Z",
+      status: "confirmed",
+      evidenced_by: [],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 const ARGS = {

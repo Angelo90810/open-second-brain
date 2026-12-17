@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * CLI tests for `o2b brain merge`.
  *
@@ -8,6 +9,7 @@
  * failures.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,23 +48,27 @@ async function bootstrap(): Promise<void> {
 }
 
 function makePref(slug: string, overrides: Record<string, unknown> = {}): void {
-  writePreference(vault, {
-    slug,
-    topic: "commits",
-    principle: `Principle for ${slug}`,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: "confirmed",
-    evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
-    confirmed_at: "2026-05-02T00:00:00Z",
-    applied_count: 1,
-    violated_count: 0,
-    last_evidence_at: "2026-05-02T00:00:00Z",
-    confidence: "high",
-    confidence_value: 0.8,
-    pinned: false,
-    ...overrides,
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: "commits",
+      principle: `Principle for ${slug}`,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: "confirmed",
+      evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
+      confirmed_at: "2026-05-02T00:00:00Z",
+      applied_count: 1,
+      violated_count: 0,
+      last_evidence_at: "2026-05-02T00:00:00Z",
+      confidence: "high",
+      confidence_value: 0.8,
+      pinned: false,
+      ...overrides,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 describe("o2b brain merge — surface", () => {
@@ -150,7 +156,7 @@ describe("o2b brain merge — happy paths", () => {
     await bootstrap();
     makePref("keep");
     makePref("drop");
-    const digestPath = regenerateActive(vault).path;
+    const digestPath = regenerateActive(vault, { configPath: defaultConfigPath() }).path;
     expect(readFileSync(digestPath, "utf8")).toContain("## Confirmed (2)");
     const r = await runCli(
       ["brain", "merge", "pref-keep", "pref-drop", "--vault", vault, "--force"],

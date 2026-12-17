@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * The defect: the import path writes whatever a bank bundle says straight
  * into the vault, including a value that is the redactor's placeholder.
@@ -36,6 +37,7 @@
  *     records which kept their identity still land.
  */
 
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -90,7 +92,10 @@ function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 
 describe("a preference row that lost an identity is refused, not written", () => {
   test("a redacted id is refused with the reason that names the cause", () => {
-    const result = restorePreferences(dest, [row({ id: `pref-${REDACTION_PLACEHOLDER}` })]);
+    const result = restorePreferences(dest, [row({ id: `pref-${REDACTION_PLACEHOLDER}` })], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     expect(result.restored).toEqual([]);
     expect(result.failed.length).toBe(1);
@@ -101,7 +106,10 @@ describe("a preference row that lost an identity is refused, not written", () =>
   });
 
   test("a redacted topic is refused - the topic is the dream pass's key", () => {
-    const result = restorePreferences(dest, [row({ topic: REDACTION_PLACEHOLDER })]);
+    const result = restorePreferences(dest, [row({ topic: REDACTION_PLACEHOLDER })], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     expect(result.restored).toEqual([]);
     expect(result.failed[0]!.reason).toBe(PREFERENCE_RESTORE_FAILURE.redactedIdentifier);
@@ -111,7 +119,11 @@ describe("a preference row that lost an identity is refused, not written", () =>
   });
 
   test("a redacted alias is refused - an alias is an inbound wikilink target", () => {
-    const result = restorePreferences(dest, [row({ aliases: ["keep-me", REDACTION_PLACEHOLDER] })]);
+    const result = restorePreferences(
+      dest,
+      [row({ aliases: ["keep-me", REDACTION_PLACEHOLDER] })],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
     expect(result.restored).toEqual([]);
     expect(result.failed[0]!.reason).toBe(PREFERENCE_RESTORE_FAILURE.redactedIdentifier);
@@ -121,7 +133,10 @@ describe("a preference row that lost an identity is refused, not written", () =>
   test("a placeholder EMBEDDED in an identifier is refused too", () => {
     // Half an identity is still a lost identity, and two rows redacted at
     // the same position collide exactly as two bare placeholders do.
-    const result = restorePreferences(dest, [row({ topic: `api-${REDACTION_PLACEHOLDER}-key` })]);
+    const result = restorePreferences(dest, [row({ topic: `api-${REDACTION_PLACEHOLDER}-key` })], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     expect(result.failed[0]!.reason).toBe(PREFERENCE_RESTORE_FAILURE.redactedIdentifier);
   });
@@ -130,7 +145,10 @@ describe("a preference row that lost an identity is refused, not written", () =>
 describe("a placeholder in payload text is an honest redaction and still restores", () => {
   test("a redacted principle restores verbatim", () => {
     const principle = `paste ${REDACTION_PLACEHOLDER} into the deploy step`;
-    const result = restorePreferences(dest, [row({ principle })]);
+    const result = restorePreferences(dest, [row({ principle })], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     expect(result.restored).toEqual(["pref-carried-rule"]);
     expect(result.failed).toEqual([]);
@@ -138,7 +156,10 @@ describe("a placeholder in payload text is an honest redaction and still restore
   });
 
   test("a redacted body carries no refusal - the body is not restored at all", () => {
-    const result = restorePreferences(dest, [row({ body: REDACTION_PLACEHOLDER })]);
+    const result = restorePreferences(dest, [row({ body: REDACTION_PLACEHOLDER })], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     expect(result.restored).toEqual(["pref-carried-rule"]);
     expect(result.failed).toEqual([]);
@@ -149,11 +170,15 @@ describe("the refusal is per record, and the rest of the bundle lands", () => {
   test("two rows that lost their id are BOTH refused instead of colliding", () => {
     // The placeholder is a constant: restoring both would write one file
     // twice and report two restored rules.
-    const result = restorePreferences(dest, [
-      row({ id: `pref-${REDACTION_PLACEHOLDER}`, topic: "writing" }),
-      row({ id: `pref-${REDACTION_PLACEHOLDER}`, topic: "coding" }),
-      row({ id: "pref-intact-rule" }),
-    ]);
+    const result = restorePreferences(
+      dest,
+      [
+        row({ id: `pref-${REDACTION_PLACEHOLDER}`, topic: "writing" }),
+        row({ id: `pref-${REDACTION_PLACEHOLDER}`, topic: "coding" }),
+        row({ id: "pref-intact-rule" }),
+      ],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
     expect(result.restored).toEqual(["pref-intact-rule"]);
     expect(result.failed.length).toBe(2);
@@ -167,11 +192,16 @@ describe("the refusal is per record, and the rest of the bundle lands", () => {
   });
 
   test("the bundle importer reports it through the same preferences channel", () => {
-    const result = importBankBundle(dest, {
-      schema: "1",
-      graph: { nodes: [] },
-      preferences: [row({ topic: REDACTION_PLACEHOLDER }), row({ id: "pref-intact-rule" })],
-    });
+    const result = importBankBundle(
+      dest,
+      {
+        schema: "1",
+        graph: { nodes: [] },
+        preferences: [row({ topic: REDACTION_PLACEHOLDER }), row({ id: "pref-intact-rule" })],
+      },
+      { platformDirsEnv: processDirsEnv() },
+      defaultConfigPath(),
+    );
 
     expect(result.preferences.restored).toEqual(["pref-intact-rule"]);
     expect(result.preferences.failed.length).toBe(1);
@@ -196,9 +226,13 @@ describe("the reason is a member of the closed vocabulary", () => {
 
 describe("the page-graph half answers the same question", () => {
   test("a node whose path is the placeholder is rejected, not written", () => {
-    const result = importVaultGraph(dest, {
-      nodes: [{ id: "X", path: `${REDACTION_PLACEHOLDER}.md`, title: "X", links: [] }],
-    });
+    const result = importVaultGraph(
+      dest,
+      {
+        nodes: [{ id: "X", path: `${REDACTION_PLACEHOLDER}.md`, title: "X", links: [] }],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
     expect(result.created).toEqual([]);
     expect(result.rejected).toEqual([`${REDACTION_PLACEHOLDER}.md`]);
@@ -206,9 +240,13 @@ describe("the page-graph half answers the same question", () => {
   });
 
   test("a node whose title is the placeholder is rejected too", () => {
-    const result = importVaultGraph(dest, {
-      nodes: [{ id: "X", path: "Notes/Alpha.md", title: REDACTION_PLACEHOLDER, links: [] }],
-    });
+    const result = importVaultGraph(
+      dest,
+      {
+        nodes: [{ id: "X", path: "Notes/Alpha.md", title: REDACTION_PLACEHOLDER, links: [] }],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
     expect(result.created).toEqual([]);
     expect(result.rejected).toEqual(["Notes/Alpha.md"]);
@@ -216,13 +254,17 @@ describe("the page-graph half answers the same question", () => {
   });
 
   test("two nodes that lost their path are both rejected instead of colliding", () => {
-    const result = importVaultGraph(dest, {
-      nodes: [
-        { id: "A", path: `Notes/${REDACTION_PLACEHOLDER}.md`, title: "A", links: [] },
-        { id: "B", path: `Notes/${REDACTION_PLACEHOLDER}.md`, title: "B", links: [] },
-        { id: "C", path: "Notes/Intact.md", title: "Intact", links: [] },
-      ],
-    });
+    const result = importVaultGraph(
+      dest,
+      {
+        nodes: [
+          { id: "A", path: `Notes/${REDACTION_PLACEHOLDER}.md`, title: "A", links: [] },
+          { id: "B", path: `Notes/${REDACTION_PLACEHOLDER}.md`, title: "B", links: [] },
+          { id: "C", path: "Notes/Intact.md", title: "Intact", links: [] },
+        ],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
     expect(result.created).toEqual(["Notes/Intact.md"]);
     expect(result.rejected.length).toBe(2);
@@ -230,9 +272,13 @@ describe("the page-graph half answers the same question", () => {
   });
 
   test("a node that kept its identity still imports", () => {
-    const result = importVaultGraph(dest, {
-      nodes: [{ id: "A", path: "Notes/Alpha.md", title: "Alpha", links: ["Beta"] }],
-    });
+    const result = importVaultGraph(
+      dest,
+      {
+        nodes: [{ id: "A", path: "Notes/Alpha.md", title: "Alpha", links: ["Beta"] }],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
 
     expect(result.created).toEqual(["Notes/Alpha.md"]);
     expect(result.rejected).toEqual([]);

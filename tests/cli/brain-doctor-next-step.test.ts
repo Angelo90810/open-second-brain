@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * `o2b brain doctor` names its exits (no-dead-ends, task 4).
  *
@@ -16,6 +17,7 @@
  * be chrome, not a next step.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,15 +69,19 @@ function seedRegisteredIssues(): void {
       "\n",
     "utf8",
   );
-  writePreference(vault, {
-    slug: "dead-pointer",
-    topic: "dead-pointer",
-    principle: "a rule whose evidence pointer went missing",
-    created_at: "2026-05-14T10:00:00Z",
-    unconfirmed_until: "2026-05-28T10:00:00Z",
-    status: "unconfirmed",
-    evidenced_by: ["[[sig-does-not-exist]]"],
-  });
+  writePreference(
+    vault,
+    {
+      slug: "dead-pointer",
+      topic: "dead-pointer",
+      principle: "a rule whose evidence pointer went missing",
+      created_at: "2026-05-14T10:00:00Z",
+      unconfirmed_until: "2026-05-28T10:00:00Z",
+      status: "unconfirmed",
+      evidenced_by: ["[[sig-does-not-exist]]"],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 /**
@@ -85,15 +91,19 @@ function seedRegisteredIssues(): void {
  * one - which is the point of the lint.
  */
 function seedUnregisteredIssue(): void {
-  writePreference(vault, {
-    slug: "mismatch",
-    topic: "mismatch",
-    principle: "a rule filed under the wrong folder",
-    created_at: "2026-05-14T10:00:00Z",
-    unconfirmed_until: "2026-05-28T10:00:00Z",
-    status: "unconfirmed",
-    evidenced_by: [],
-  });
+  writePreference(
+    vault,
+    {
+      slug: "mismatch",
+      topic: "mismatch",
+      principle: "a rule filed under the wrong folder",
+      created_at: "2026-05-14T10:00:00Z",
+      unconfirmed_until: "2026-05-28T10:00:00Z",
+      status: "unconfirmed",
+      evidenced_by: [],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   const path = join(vault, "Brain", "preferences", "pref-mismatch.md");
   writeFileSync(
     path,

@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * `writePreferenceTxn` - the single chokepoint that wraps every
  * preference write. Acquires the sync lock, re-reads the current
@@ -5,6 +6,7 @@
  * `BrainCollisionError`, then mutates via `writeFrontmatterAtomic`.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,7 +72,10 @@ describe("BrainCollisionError", () => {
 
 describe("writePreferenceTxn", () => {
   test("with empty expectations writes a preference identical to writePreference", () => {
-    const result = writePreferenceTxn(vault, baseInput(), [], {});
+    const result = writePreferenceTxn(vault, baseInput(), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     expect(result.id).toBe("pref-test-rule");
     expect(existsSync(result.path)).toBe(true);
     // Lock file must be cleaned up after the txn returns.
@@ -86,7 +91,10 @@ describe("writePreferenceTxn", () => {
     try {
       let caught: unknown;
       try {
-        writePreferenceTxn(vault, baseInput({ slug: "held-rule" }), [], {});
+        writePreferenceTxn(vault, baseInput({ slug: "held-rule" }), [], {
+          platformDirsEnv: processDirsEnv(),
+          configPath: defaultConfigPath(),
+        });
       } catch (err) {
         caught = err;
       }
@@ -99,7 +107,10 @@ describe("writePreferenceTxn", () => {
 
   test("runs expectations chain in order; first failure short-circuits", () => {
     // First write to seed the on-disk state.
-    writePreferenceTxn(vault, baseInput({ slug: "chain-rule" }), [], {});
+    writePreferenceTxn(vault, baseInput({ slug: "chain-rule" }), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     const calls: string[] = [];
     const ok: WritePreferenceExpectation = () => {
@@ -122,7 +133,7 @@ describe("writePreferenceTxn", () => {
           principle: "updated principle text",
         }),
         [ok, fail, never],
-        { overwrite: true },
+        { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
       );
     } catch (err) {
       caught = err;
@@ -133,7 +144,10 @@ describe("writePreferenceTxn", () => {
   });
 
   test("releases the lock even when an expectation throws", () => {
-    writePreferenceTxn(vault, baseInput({ slug: "release-rule" }), [], {});
+    writePreferenceTxn(vault, baseInput({ slug: "release-rule" }), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const failingExpectation: WritePreferenceExpectation = () => {
       throw new BrainCollisionError(BRAIN_COLLISION_KIND.duplicateWrite, "blocked");
     };
@@ -141,7 +155,9 @@ describe("writePreferenceTxn", () => {
     let caught: unknown;
     try {
       writePreferenceTxn(vault, baseInput({ slug: "release-rule" }), [failingExpectation], {
+        platformDirsEnv: processDirsEnv(),
         overwrite: true,
+        configPath: defaultConfigPath(),
       });
     } catch (err) {
       caught = err;
@@ -154,7 +170,9 @@ describe("writePreferenceTxn", () => {
 
     // A follow-up write with empty expectations must succeed.
     const ok = writePreferenceTxn(vault, baseInput({ slug: "release-rule" }), [], {
+      platformDirsEnv: processDirsEnv(),
       overwrite: true,
+      configPath: defaultConfigPath(),
     });
     expect(existsSync(ok.path)).toBe(true);
   });
@@ -164,7 +182,7 @@ describe("writePreferenceTxn", () => {
       vault,
       baseInput({ slug: "ctx-rule", principle: "original principle text" }),
       [],
-      {},
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
 
     const observed: { principle: string | null } = { principle: null };
@@ -176,7 +194,7 @@ describe("writePreferenceTxn", () => {
       vault,
       baseInput({ slug: "ctx-rule", principle: "replacement principle text" }),
       [inspect],
-      { overwrite: true },
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
     );
     expect(observed.principle).toBe("original principle text");
   });
@@ -186,7 +204,10 @@ describe("writePreferenceTxn", () => {
     const inspect: WritePreferenceExpectation = (ctx) => {
       observed.existing = ctx.existing;
     };
-    writePreferenceTxn(vault, baseInput({ slug: "first-rule" }), [inspect], {});
+    writePreferenceTxn(vault, baseInput({ slug: "first-rule" }), [inspect], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     expect(observed.existing).toBeNull();
   });
 
@@ -195,7 +216,7 @@ describe("writePreferenceTxn", () => {
       vault,
       baseInput({ slug: "bytewise-rule", principle: "exact bytes please" }),
       [],
-      {},
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     const text = readFileSync(result.path, "utf8");
     expect(text).toContain("principle: exact bytes please");
@@ -214,33 +235,42 @@ describe("writePreferenceTxn", () => {
 describe("noRevisionRewind", () => {
   test("allows a first write, whatever revision the incoming record carries", () => {
     expect(() =>
-      writePreferenceTxn(vault, baseInput({ slug: "fresh-rule", revision: 5 }), [
-        noRevisionRewind(5),
-      ]),
+      writePreferenceTxn(
+        vault,
+        baseInput({ slug: "fresh-rule", revision: 5 }),
+        [noRevisionRewind(5)],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      ),
     ).not.toThrow();
     expect(parsePreference(preferencePath(vault, "fresh-rule")).revision).toBe(5);
   });
 
   test("allows an incoming record that is ahead of the on-disk one", () => {
-    writePreferenceTxn(vault, baseInput({ slug: "ahead-rule", revision: 2 }), []);
+    writePreferenceTxn(vault, baseInput({ slug: "ahead-rule", revision: 2 }), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writePreferenceTxn(
       vault,
       baseInput({ slug: "ahead-rule", revision: 8, principle: "the newer text of the rule" }),
       [noRevisionRewind(8)],
-      { overwrite: true },
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
     );
     expect(parsePreference(preferencePath(vault, "ahead-rule")).revision).toBe(8);
   });
 
   test("refuses a rewind with the StaleUpdate discriminant", () => {
-    writePreferenceTxn(vault, baseInput({ slug: "rewind-rule", revision: 9 }), []);
+    writePreferenceTxn(vault, baseInput({ slug: "rewind-rule", revision: 9 }), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     let caught: unknown;
     try {
       writePreferenceTxn(
         vault,
         baseInput({ slug: "rewind-rule", revision: 4, principle: "an older text of the rule" }),
         [noRevisionRewind(4)],
-        { overwrite: true },
+        { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
       );
     } catch (exc) {
       caught = exc;
@@ -253,25 +283,31 @@ describe("noRevisionRewind", () => {
   });
 
   test("refuses divergent content at an equal revision", () => {
-    writePreferenceTxn(vault, baseInput({ slug: "diverged-rule", revision: 3 }), []);
+    writePreferenceTxn(vault, baseInput({ slug: "diverged-rule", revision: 3 }), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     expect(() =>
       writePreferenceTxn(
         vault,
         baseInput({ slug: "diverged-rule", revision: 3, principle: "a different text entirely" }),
         [noRevisionRewind(3)],
-        { overwrite: true },
+        { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
       ),
     ).toThrow(BrainCollisionError);
   });
 
   test("accepts an identical record at an equal revision (a replayed restore)", () => {
-    writePreferenceTxn(vault, baseInput({ slug: "replay-rule", revision: 3 }), []);
+    writePreferenceTxn(vault, baseInput({ slug: "replay-rule", revision: 3 }), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     expect(() =>
       writePreferenceTxn(
         vault,
         baseInput({ slug: "replay-rule", revision: 3 }),
         [noRevisionRewind(3)],
-        { overwrite: true },
+        { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
       ),
     ).not.toThrow();
   });

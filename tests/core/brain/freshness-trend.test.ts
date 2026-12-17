@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Freshness-trend classification (Time-Aware Recall & Activation
  * Suite, t_ee09a6ce): pure classifier over evidence-event time
@@ -5,6 +6,7 @@
  * into preference frontmatter by the dream refresh pass.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -165,18 +167,26 @@ describe("dream refresh stamps freshness_trend", () => {
   test("a refreshed preference carries the computed trend in frontmatter", () => {
     const topic = "trend-stamp";
     for (let i = 0; i < 3; i++) {
-      writeSignal(vault, {
-        topic,
-        signal: "positive",
-        agent: "claude",
-        principle: "Stamp freshness trends on refresh.",
-        created_at: `2026-05-12T0${i + 1}:00:00Z`,
-        date: "2026-05-12",
-        slug: `seed-${i}`,
-        scope: "coding",
-      });
+      writeSignal(
+        vault,
+        {
+          topic,
+          signal: "positive",
+          agent: "claude",
+          principle: "Stamp freshness trends on refresh.",
+          created_at: `2026-05-12T0${i + 1}:00:00Z`,
+          date: "2026-05-12",
+          slug: `seed-${i}`,
+          scope: "coding",
+        },
+        { platformDirsEnv: processDirsEnv() },
+      );
     }
-    dream(vault, { now: new Date("2026-05-12T10:00:00Z") });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-05-12T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     appendApplyEvidence(
       vault,
       {
@@ -185,16 +195,24 @@ describe("dream refresh stamps freshness_trend", () => {
         result: "applied",
         agent: "claude",
       },
-      { now: new Date("2026-05-20T10:00:00Z") },
+      { platformDirsEnv: processDirsEnv(), now: new Date("2026-05-20T10:00:00Z") },
     );
-    dream(vault, { now: new Date("2026-05-21T10:00:00Z") });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-05-21T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const raw = readFileSync(preferencePath(vault, topic), "utf8");
     expect(raw).toMatch(/freshness_trend: (new|strengthening|stable|weakening|stale)/);
 
     // No-op rerun stays a no-op: the trend is classified at PLAN time,
     // so the pre-flight render matches the stamped bytes and a rerun
     // with identical state reports changed=false (CodeRabbit PR #73).
-    const rerun = dream(vault, { now: new Date("2026-05-21T10:00:00Z") });
+    const rerun = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-05-21T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     expect(rerun.changed).toBe(false);
     expect(readFileSync(preferencePath(vault, topic), "utf8")).toBe(raw);
   });

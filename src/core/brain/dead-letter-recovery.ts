@@ -66,8 +66,9 @@ import {
   EXTRACTED_SIGNALS_SURFACE,
   assertResponseShape,
 } from "./response-shape.ts";
-import { listSessionRawTurns } from "./session-recall.ts";
+import { listSessionRawTurns } from "./continuity/session-turns.ts";
 import { parseFrontmatterText } from "../vault.ts";
+import type { PlatformDirsEnv } from "../paths/index.ts";
 
 // ----- Vocabulary -----------------------------------------------------------
 
@@ -400,6 +401,8 @@ function measureDelivery(
 export function classifyDeadLetter(
   vault: string,
   record: DeadLetterRecord,
+  opts: { readonly platformDirsEnv: PlatformDirsEnv },
+  configPath: string,
 ): DeadLetterClassification {
   if (!isDeadLetterLane(record.lane)) {
     return Object.freeze({
@@ -474,7 +477,11 @@ export function classifyDeadLetter(
     });
   }
 
-  const boundary = buildCaptureBoundary(vault);
+  const boundary = buildCaptureBoundary(
+    vault,
+    { platformDirsEnv: opts.platformDirsEnv },
+    configPath,
+  );
   const decision = boundary.sessionDecision(record.reference);
   if (decision !== "capture") {
     return Object.freeze({
@@ -516,7 +523,7 @@ export function classifyDeadLetter(
     // the module refuses. The same gate, over the same items, is run here
     // so the state is named before a command promises a re-run.
     if (undelivered.length > 0) {
-      const denylist = resolveDurabilityDenylist();
+      const denylist = resolveDurabilityDenylist(opts.platformDirsEnv);
       const refusals = undelivered
         .map((item) => classifyDurability(item.principle, { denylist }))
         .filter((verdict) => !verdict.durable);
@@ -609,6 +616,8 @@ export interface PlanRecoveryOptions {
    */
   readonly configPath: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** Platform directories of the host, for the capture boundary and denylist reads. */
+  readonly platformDirsEnv: PlatformDirsEnv;
 }
 
 /**
@@ -622,8 +631,9 @@ export function planRecovery(
   vault: string,
   record: DeadLetterRecord,
   opts: PlanRecoveryOptions,
+  configPath: string,
 ): DeadLetterRecoveryPlan {
-  const classification = classifyDeadLetter(vault, record);
+  const classification = classifyDeadLetter(vault, record, opts, configPath);
   if (classification.category !== DEAD_LETTER_RECOVERY_CATEGORY.recover) {
     // Worded without assuming why: a resolved or not_recoverable v2
     // letter still carries its frozen payload, so "carries no payload"
@@ -643,7 +653,7 @@ export function planRecovery(
     );
   }
   const dedup = buildDedupIndex(vault);
-  const denylist = opts.durabilityDenylist ?? resolveDurabilityDenylist();
+  const denylist = opts.durabilityDenylist ?? resolveDurabilityDenylist(opts.platformDirsEnv);
   const staged =
     opts.writeApprovalEnabled ?? resolveWriteApprovalEnabled(opts.configPath, opts.env);
   // The plan previews exactly what the apply would re-run: the MISSING
@@ -690,6 +700,8 @@ export interface ApplyRecoveryOptions {
   /** Config file and environment the toggle resolves against; forwarded to the commit. */
   readonly configPath: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** Platform directories of the host, forwarded to the re-run commit. */
+  readonly platformDirsEnv: PlatformDirsEnv;
 }
 
 /**
@@ -703,8 +715,9 @@ export function applyRecovery(
   vault: string,
   record: DeadLetterRecord,
   opts: ApplyRecoveryOptions,
+  configPath: string,
 ): CommitExtractedSignalsResult {
-  const classification = classifyDeadLetter(vault, record);
+  const classification = classifyDeadLetter(vault, record, opts, configPath);
   if (classification.category !== DEAD_LETTER_RECOVERY_CATEGORY.recover) {
     throw new DeadLetterRecoveryError(
       `dead letter ${record.id} cannot be recovered by re-running a payload: classified ` +
@@ -747,6 +760,8 @@ export function applyRecovery(
         : {}),
       configPath: opts.configPath,
       env: opts.env,
+      platformDirsEnv: opts.platformDirsEnv,
     },
+    configPath,
   );
 }

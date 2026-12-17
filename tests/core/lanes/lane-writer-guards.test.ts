@@ -1,9 +1,11 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The write guard and the one-operation shape of record-lane writers on a
  * store-only machine: every writer of one lane family passes the same
  * guard, and a writer whose records belong together writes them as one
  * operation in one partition.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -124,15 +126,19 @@ describe("a staged signal's reject on a store-only machine", () => {
   test("passes the lane guard apply passes: a leftover legacy gate refuses neither", () => {
     lane = makeLaneEnv("store");
     const { vault } = lane;
-    const staged = stagePendingSignal(vault, {
-      topic: "reject-me",
-      signal: "positive",
-      agent: "claude",
-      principle: "Principle of reject-me",
-      created_at: "2026-11-06T10:00:00Z",
-      date: "2026-11-06",
-      slug: "reject-me",
-    });
+    const staged = stagePendingSignal(
+      vault,
+      {
+        topic: "reject-me",
+        signal: "positive",
+        agent: "claude",
+        principle: "Principle of reject-me",
+        created_at: "2026-11-06T10:00:00Z",
+        date: "2026-11-06",
+        slug: "reject-me",
+      },
+      processDirsEnv(),
+    );
     holdMigrationGate(vault, "leftover");
     rejectPending(vault, staged.id, "not a rule");
     const states = readSignals({ vault }, { states: "all" }).map((s) => [s.id, s.state]);
@@ -287,9 +293,9 @@ describe("the profile page on a store-only machine", () => {
         status: "confirmed",
         evidenced_by: [],
       },
-      { authority: "agent" },
+      { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
     );
-    const result = writeProfileDoc(vault, { now: NOW });
+    const result = writeProfileDoc(vault, { now: NOW }, defaultConfigPath());
     expect(result.path).toBe(PROFILE_STORE_NAME);
     expect(result.markerPath).toBeNull();
     const profile = (partition: "shared" | "private") =>

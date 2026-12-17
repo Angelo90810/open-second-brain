@@ -61,18 +61,22 @@ afterEach(() => {
 });
 
 function writeObservation(sessionRef: string | undefined): string {
-  const result = writeSignal(vault, {
-    topic: "orphan-lane",
-    signal: "positive",
-    agent: "tester",
-    principle: "observations keep their provenance",
-    created_at: "2026-06-01T00:00:00Z",
-    date: "2026-06-01",
-    slug: "orphan-lane",
-    source_type: "session",
-    ...(sessionRef !== undefined ? { session_ref: sessionRef } : {}),
-    raw: "the observation body survives any repair",
-  });
+  const result = writeSignal(
+    vault,
+    {
+      topic: "orphan-lane",
+      signal: "positive",
+      agent: "tester",
+      principle: "observations keep their provenance",
+      created_at: "2026-06-01T00:00:00Z",
+      date: "2026-06-01",
+      slug: "orphan-lane",
+      source_type: "session",
+      ...(sessionRef !== undefined ? { session_ref: sessionRef } : {}),
+      raw: "the observation body survives any repair",
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
   return result.path;
 }
 
@@ -241,14 +245,18 @@ describe("an unreadable log day is uncertainty, not an orphan", () => {
         chmodSync(shard, 0o000);
         locked.push(shard);
       }
-      const result = runDoctor(vault, {
-        protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
-        readIndexStamp: attestationIndexStamp,
-        configPath: defaultConfigPath(),
-        env: process.env,
-        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      });
+      const result = runDoctor(
+        vault,
+        {
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        },
+        defaultConfigPath(),
+      );
       expect((result.warnings ?? []).filter((i) => i.code === ORPHAN_SESSION_REF_CODE)).toEqual([]);
       expect((result.uncertain ?? []).some((u) => u.message.includes("2026-06-01"))).toBe(true);
       const universe = collectKnownSessionIds(vault);
@@ -308,14 +316,18 @@ describe("the check is wired honestly", () => {
     const path = writeObservation("session:sess-gone#turn-1");
     const before = issuesFor();
     expect(before.length).toBe(1);
-    const result = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-    });
+    const result = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+      },
+      defaultConfigPath(),
+    );
     const orphan = (result.warnings ?? []).filter((i) => i.code === ORPHAN_SESSION_REF_CODE);
     expect(orphan.length).toBe(1);
     expect(orphan[0]!.fix).toBe(ORPHAN_SESSION_REPAIR_COMMAND);

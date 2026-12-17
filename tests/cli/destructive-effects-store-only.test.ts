@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The command line and the transport hand the destructive note and source
  * operations their effects: the snapshot gate that takes the recovery
@@ -7,6 +8,7 @@
  * holds, a cascade plan names the page that derives from the note, and a
  * note-write revert restores the earlier bytes behind its recovery point.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,7 +59,7 @@ function switchedVault(): MigrationBench {
     join(vault, DERIVED),
     `---\nkind: brain-source\nsource_path: ${NOTE}\nsource: ["[[leaked]]"]\n---\n\nSummary of the leaked note.\n`,
   );
-  expect(runMigration(vault, { settleMs: 0 }).ok).toBe(true);
+  expect(runMigration(vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   expect(removeLegacy(vault, { force: true }).removed).toBe(true);
   expect(existsSync(join(vault, "Brain"))).toBe(false);
   return made;
@@ -163,16 +165,20 @@ function teamPack(parent: string): string {
   mkdirSync(brainDirs(src).log, { recursive: true });
   mkdirSync(join(src, "Notes"), { recursive: true });
   writeFileSync(join(src, "Notes", "team-note.md"), "---\ntitle: Team note\n---\nA note.\n");
-  writePreference(src, {
-    slug: "team-rule",
-    topic: "team",
-    principle: "Principle for team-rule",
-    created_at: "2026-11-01T00:00:00Z",
-    unconfirmed_until: "2026-11-08T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-11-02T00:00:00Z",
-    evidenced_by: [],
-  });
+  writePreference(
+    src,
+    {
+      slug: "team-rule",
+      topic: "team",
+      principle: "Principle for team-rule",
+      created_at: "2026-11-01T00:00:00Z",
+      unconfirmed_until: "2026-11-08T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-11-02T00:00:00Z",
+      evidenced_by: [],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   const selected = selectKnowledgePack(src, ["topic:team", "Notes/team-note.md"]);
   const packDir = join(parent, "pack");
   const sealed = sealKnowledgePack({
@@ -232,6 +238,7 @@ function seedNoteWrite(
   if (before !== null) storeBeforeImage(vault, before);
   writeFileSync(abs, opts.bytes);
   recordNoteWrite(vault, {
+    platformDirsEnv: processDirsEnv(),
     op: before === null ? "create" : "update",
     target: REVERT_TARGET,
     before: before === null ? null : { bytes: before },
@@ -249,7 +256,7 @@ test("o2b brain writes revert --apply on a migrated vault restores the bytes beh
   // on disk, and the migration imports those images into the store, so
   // removing the legacy tree (or seeding before the migration) would
   // refuse every target as image-missing before the gate runs.
-  expect(runMigration(vault, { settleMs: 0 }).ok).toBe(true);
+  expect(runMigration(vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   seedNoteWrite(vault, { bytes: "v0", agent: "seed", at: "2026-03-04T01:00:00Z" });
   seedNoteWrite(vault, { bytes: "v1", agent: "claude", at: "2026-03-04T02:00:00Z" });
   seedNoteWrite(vault, { bytes: "v2", agent: "claude", at: "2026-03-04T03:00:00Z" });

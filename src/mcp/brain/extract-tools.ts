@@ -54,29 +54,36 @@ async function toolBrainExtractSignals(
     // Absent `items` is the plan phase. An empty array is NOT: it is an
     // answer claiming the session states nothing, and it goes through the
     // validators like any other so the caller gets one contract.
+    const host = processDirsEnv();
     const decisionModel = resolveExtractPrefilterConfig(
       ctx.vault,
-      ctx.configPath ?? undefined,
+      ctx.configPath ?? defaultConfigPath(),
       ctx.protectToOwner,
-      processDirsEnv(),
+      host,
+      host.env,
     );
     // Below local reach a store failure is named without its raised
     // message, which carries the absolute host path.
     const closeHostErrors = contextReach(ctx) !== TRANSPORT_REACH.local;
     if (args["items"] === undefined) {
-      const plan = await planExtractSignalsPrefiltered(ctx.vault, session, {
-        platformDirsEnv: processDirsEnv(),
-        protectToOwner: restrictToOwner,
-        now: new Date(),
-        decisionModel,
-        tokenImpactEnabled:
-          decisionModel !== null && resolveTokenImpactLedgerEnabled(ctx.configPath ?? undefined),
-        // The re-mine escape: bypass the zero-yield tombstone for this one
-        // plan call, for "I removed the downstream item and want it
-        // re-proposed".
-        force: args["force"] === true,
-        closeHostErrors,
-      });
+      const plan = await planExtractSignalsPrefiltered(
+        ctx.vault,
+        session,
+        {
+          platformDirsEnv: host,
+          protectToOwner: restrictToOwner,
+          now: new Date(),
+          decisionModel,
+          tokenImpactEnabled:
+            decisionModel !== null && resolveTokenImpactLedgerEnabled(ctx.configPath ?? undefined),
+          // The re-mine escape: bypass the zero-yield tombstone for this one
+          // plan call, for "I removed the downstream item and want it
+          // re-proposed".
+          force: args["force"] === true,
+          closeHostErrors,
+        },
+        defaultConfigPath(),
+      );
       return {
         phase: "plan",
         session_id: plan.sessionId,
@@ -146,6 +153,7 @@ async function toolBrainExtractSignals(
         agent,
         configPath: ctx.configPath ?? defaultConfigPath(),
         env: callerEnv(),
+        platformDirsEnv: host,
         now,
         dedup: await loadDedupIndex(ctx.vault),
         // The answered plan's surveyed hash, when the caller echoes it: a
@@ -154,6 +162,7 @@ async function toolBrainExtractSignals(
         ...(surveyedTurnsHash !== undefined ? { surveyedTurnsHash } : {}),
         closeHostErrors,
       },
+      defaultConfigPath(),
     );
     recordExtractPrefilterCommit(ctx.vault, decisionModel, res, now);
     return {

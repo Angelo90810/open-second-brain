@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Materialising an unresolved wikilink target (B3).
  *
@@ -33,14 +34,13 @@ import { bootstrapBrain } from "../../../../src/core/brain/init.ts";
 import { atomicWriteFileSync } from "../../../../src/core/fs-atomic.ts";
 import { indexVault } from "../../../../src/core/search/indexer.ts";
 import { resolveSearchConfig } from "../../../../src/core/search/index.ts";
+import { scaffoldStub, ScaffoldStubError } from "../../../../src/core/brain/notes/scaffold-stub.ts";
 import {
   DANGLING_SCAN,
   DANGLING_SCANS,
   isDanglingScan,
   listDanglingTargets,
-  scaffoldStub,
-  ScaffoldStubError,
-} from "../../../../src/core/brain/notes/scaffold-stub.ts";
+} from "../../../../src/core/search/dangling-targets.ts";
 import {
   IDENTITY_STRENGTH,
   REPAIR_CONFIRM_PHRASE,
@@ -100,10 +100,14 @@ describe("the scan-state vocabulary", () => {
 describe("listing dangling targets", () => {
   test("refuses when no index exists rather than reporting zero", async () => {
     note("Projects/A.md", "[[Projects/Ghost]]\n");
-    const scan = await listDanglingTargets(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-    });
+    const scan = await listDanglingTargets(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(scan.state).toBe(DANGLING_SCAN.indexMissing);
     expect(scan.targets).toEqual([]);
     expect(scan.detail).not.toBeNull();
@@ -113,6 +117,7 @@ describe("listing dangling targets", () => {
   test("refuses a partially-resolved index rather than reporting zero", async () => {
     note("Projects/A.md", "[[Projects/Ghost]]\n");
     const config = resolveSearchConfig({
+      configPath: defaultConfigPath(),
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
       vault,
@@ -121,10 +126,14 @@ describe("listing dangling targets", () => {
     // `last_indexed_at`, which is precisely the state whose counts are
     // not reproducible.
     await indexVault(config, { force: false });
-    const scan = await listDanglingTargets(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-    });
+    const scan = await listDanglingTargets(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(scan.state).toBe(DANGLING_SCAN.partialResolution);
     expect(scan.targets).toEqual([]);
   });
@@ -133,16 +142,21 @@ describe("listing dangling targets", () => {
     note("Projects/A.md", "[[Projects/Ghost]]\n");
     await indexVault(
       resolveSearchConfig({
+        configPath: defaultConfigPath(),
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         vault,
       }),
       { force: true },
     );
-    const scan = await listDanglingTargets(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-    });
+    const scan = await listDanglingTargets(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(scan.state).toBe(DANGLING_SCAN.measured);
     expect(scan.targets.map((t) => t.target)).toContain("Projects/Ghost");
   });
@@ -157,6 +171,7 @@ describe("listing dangling targets", () => {
     note("Projects/Shared.md", "[[Projects/SharedGhost]]\n");
     await indexVault(
       resolveSearchConfig({
+        configPath: defaultConfigPath(),
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         vault,
@@ -164,31 +179,43 @@ describe("listing dangling targets", () => {
       { force: true },
     );
 
-    const unscoped = await listDanglingTargets(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-    });
+    const unscoped = await listDanglingTargets(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(unscoped.targets.map((t) => t.target).toSorted()).toEqual([
       "Projects/PrivateGhost",
       "Projects/SharedGhost",
     ]);
 
-    const scoped = await listDanglingTargets(vault, {
-      platformDirsEnv: processDirsEnv(),
-      protectToOwner: restrictToOwner,
-      ownerScope: "agent-b",
-    });
+    const scoped = await listDanglingTargets(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        protectToOwner: restrictToOwner,
+        ownerScope: "agent-b",
+      },
+      defaultConfigPath(),
+    );
     expect(scoped.state).toBe(DANGLING_SCAN.measured);
     // Not a target with an empty `sources` array - the target string is
     // itself the private note's outbound link, so it goes with it.
     expect(scoped.targets.map((t) => t.target)).toEqual(["Projects/SharedGhost"]);
     expect(JSON.stringify(scoped.targets)).not.toContain("Private");
 
-    const asOwner = await listDanglingTargets(vault, {
-      platformDirsEnv: processDirsEnv(),
-      protectToOwner: restrictToOwner,
-      ownerScope: "agent-a",
-    });
+    const asOwner = await listDanglingTargets(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        protectToOwner: restrictToOwner,
+        ownerScope: "agent-a",
+      },
+      defaultConfigPath(),
+    );
     expect(asOwner.targets.map((t) => t.target).toSorted()).toEqual([
       "Projects/PrivateGhost",
       "Projects/SharedGhost",
@@ -200,6 +227,7 @@ describe("listing dangling targets", () => {
     note("Projects/Shared.md", "[[Projects/Ghost]]\n");
     await indexVault(
       resolveSearchConfig({
+        configPath: defaultConfigPath(),
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         vault,
@@ -207,11 +235,15 @@ describe("listing dangling targets", () => {
       { force: true },
     );
 
-    const scoped = await listDanglingTargets(vault, {
-      platformDirsEnv: processDirsEnv(),
-      protectToOwner: restrictToOwner,
-      ownerScope: "agent-b",
-    });
+    const scoped = await listDanglingTargets(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        protectToOwner: restrictToOwner,
+        ownerScope: "agent-b",
+      },
+      defaultConfigPath(),
+    );
     const ghost = scoped.targets.find((t) => t.target === "Projects/Ghost");
     expect(ghost).toBeDefined();
     expect([...ghost!.sources]).toEqual(["Projects/Shared.md"]);
@@ -222,9 +254,11 @@ describe("scaffolding a stub", () => {
   test("writes a real note with real frontmatter at the target's own path", () => {
     note("Projects/A.md", "[[Projects/Ghost]]\n");
     const res = scaffoldStub(vault, {
+      platformDirsEnv: processDirsEnv(),
       target: "Projects/Ghost",
       sources: ["Projects/A.md"],
       apply: true,
+      configPath: defaultConfigPath(),
     });
     expect(res.applied).toBe(true);
     expect(res.path).toBe("Projects/Ghost.md");
@@ -238,7 +272,11 @@ describe("scaffolding a stub", () => {
 
   test("dry run is the default and puts no file on disk", () => {
     note("Projects/A.md", "[[Projects/Ghost]]\n");
-    const res = scaffoldStub(vault, { target: "Projects/Ghost" });
+    const res = scaffoldStub(vault, {
+      platformDirsEnv: processDirsEnv(),
+      target: "Projects/Ghost",
+      configPath: defaultConfigPath(),
+    });
     expect(res.applied).toBe(false);
     expect(res.outcome).toBeNull();
     expect(existsSync(join(vault, "Projects/Ghost.md"))).toBe(false);
@@ -246,9 +284,14 @@ describe("scaffolding a stub", () => {
 
   test("refuses a target that already resolves - there is nothing missing", () => {
     note("Projects/Real.md", "x\n");
-    expect(() => scaffoldStub(vault, { target: "Projects/Real", apply: true })).toThrow(
-      ScaffoldStubError,
-    );
+    expect(() =>
+      scaffoldStub(vault, {
+        platformDirsEnv: processDirsEnv(),
+        target: "Projects/Real",
+        apply: true,
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow(ScaffoldStubError);
   });
 
   test("refuses an ambiguous bare target and lists the candidates", () => {
@@ -257,7 +300,12 @@ describe("scaffolding a stub", () => {
     note("Inbox/Dup.md", "x\n");
     let caught: unknown;
     try {
-      scaffoldStub(vault, { target: "Dup", apply: true });
+      scaffoldStub(vault, {
+        platformDirsEnv: processDirsEnv(),
+        target: "Dup",
+        apply: true,
+        configPath: defaultConfigPath(),
+      });
     } catch (err) {
       caught = err;
     }
@@ -275,7 +323,13 @@ describe("scaffolding a stub", () => {
     // never as a create.
     declareNoteRoots(["Projects"]);
     note("Ghost.md", "already here\n");
-    const res = scaffoldStub(vault, { target: "Ghost", ifExists: "skip", apply: true });
+    const res = scaffoldStub(vault, {
+      platformDirsEnv: processDirsEnv(),
+      target: "Ghost",
+      ifExists: "skip",
+      apply: true,
+      configPath: defaultConfigPath(),
+    });
     expect(res.outcome).toBe("skipped");
     expect(read("Ghost.md")).toBe("already here\n");
   });
@@ -283,13 +337,26 @@ describe("scaffolding a stub", () => {
   test("refuses an occupied destination by default rather than clobbering it", () => {
     declareNoteRoots(["Projects"]);
     note("Ghost.md", "already here\n");
-    expect(() => scaffoldStub(vault, { target: "Ghost", apply: true })).toThrow();
+    expect(() =>
+      scaffoldStub(vault, {
+        platformDirsEnv: processDirsEnv(),
+        target: "Ghost",
+        apply: true,
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow();
     expect(read("Ghost.md")).toBe("already here\n");
   });
 
   test("puts the destination through the create-note path envelope", () => {
     expect(() =>
-      scaffoldStub(vault, { target: "Ghost", path: "Brain/Sneaky.md", apply: true }),
+      scaffoldStub(vault, {
+        platformDirsEnv: processDirsEnv(),
+        target: "Ghost",
+        path: "Brain/Sneaky.md",
+        apply: true,
+        configPath: defaultConfigPath(),
+      }),
     ).toThrow();
   });
 });
@@ -306,8 +373,10 @@ describe("the repair lane does not scaffold as a side effect", () => {
   test("a missing target is still skip-missing-target by default", () => {
     note("Projects/A.md", "x\n");
     const res = runRepairLane(vault, [candidate], {
+      platformDirsEnv: processDirsEnv(),
       apply: true,
       confirm: REPAIR_CONFIRM_PHRASE,
+      configPath: defaultConfigPath(),
     });
     expect(res.decisions[0]!.action).toBe("skip-missing-target");
     expect(res.scaffolded).toEqual([]);
@@ -317,9 +386,11 @@ describe("the repair lane does not scaffold as a side effect", () => {
   test("scaffolding is opt-in, and then the edge is written", () => {
     note("Projects/A.md", "x\n");
     const res = runRepairLane(vault, [candidate], {
+      platformDirsEnv: processDirsEnv(),
       apply: true,
       confirm: REPAIR_CONFIRM_PHRASE,
       scaffoldMissingTargets: true,
+      configPath: defaultConfigPath(),
     });
     expect(res.scaffolded).toEqual(["Projects/Ghost.md"]);
     expect(res.decisions[0]!.action).toBe("write");
@@ -328,7 +399,11 @@ describe("the repair lane does not scaffold as a side effect", () => {
 
   test("a dry run never scaffolds, whatever the opt-in says", () => {
     note("Projects/A.md", "x\n");
-    const res = runRepairLane(vault, [candidate], { scaffoldMissingTargets: true });
+    const res = runRepairLane(vault, [candidate], {
+      platformDirsEnv: processDirsEnv(),
+      scaffoldMissingTargets: true,
+      configPath: defaultConfigPath(),
+    });
     expect(res.scaffolded).toEqual([]);
     expect(existsSync(join(vault, "Projects/Ghost.md"))).toBe(false);
   });

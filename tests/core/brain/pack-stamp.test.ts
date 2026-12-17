@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Pack provenance stamp and validity window (context-integrity-gates,
  * Unit B / Task 9).
@@ -17,10 +18,9 @@ import { packContext } from "../../../src/core/brain/context-pack.ts";
 import {
   CORPUS_GENERATION_UNREADABLE,
   PACK_STAMP_FIELD,
-  buildPackStamp,
   packStampRefusal,
-  packStampTokens,
 } from "../../../src/core/brain/pack-stamp.ts";
+import { buildPackStamp, packStampTokens } from "../../../src/core/search/pack-stamp.ts";
 import { PACK_VALIDITY_SECONDS_DEFAULT } from "../../../src/core/brain/policy.ts";
 import { compareStamps, formatStampMismatch } from "../../../src/core/integrity/stamp.ts";
 import { indexVault } from "../../../src/core/search/indexer.ts";
@@ -259,22 +259,30 @@ describe("packStampRefusal", () => {
 describe("packContext stamp option", () => {
   test("a pack that did not ask for a stamp carries no stamp key", () => {
     writePref("a", "alpha body", 1_700_000_000);
-    const report = packContext(vault, {
-      platformDirsEnv: processDirsEnv(),
-      protectToOwner: restrictToOwner,
-      maxTokens: 1_000,
-    });
+    const report = packContext(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        protectToOwner: restrictToOwner,
+        maxTokens: 1_000,
+      },
+      defaultConfigPath(),
+    );
     expect("stamp" in report).toBe(false);
   });
 
   test("the stamp rides the pack when requested", () => {
     writePref("a", "alpha body", 1_700_000_000);
-    const report = packContext(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      maxTokens: 1_000,
-      stamp: { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv(), now: T0 },
-    });
+    const report = packContext(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        maxTokens: 1_000,
+        stamp: { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv(), now: T0 },
+      },
+      defaultConfigPath(),
+    );
     expect(report.stamp).toBeDefined();
     expect(report.stamp!.generatedAt).toBe(T0.toISOString());
     expect(report.stamp!.tokens[PACK_STAMP_FIELD.brainTree]).toBe(
@@ -286,12 +294,16 @@ describe("packContext stamp option", () => {
   });
 
   test("a stamped empty-budget pack still carries its stamp", () => {
-    const report = packContext(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      maxTokens: 0,
-      stamp: { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv(), now: T0 },
-    });
+    const report = packContext(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        maxTokens: 0,
+        stamp: { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv(), now: T0 },
+      },
+      defaultConfigPath(),
+    );
     expect(report.stamp).toBeDefined();
   });
 });

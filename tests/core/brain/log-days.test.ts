@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The per-pass cache of store log reads (task 2.10): on a switched machine
  * a reader that walks the log once per preference (the dream pass's
@@ -9,6 +10,7 @@
  * capture appends beside the hook, and chasing it read the whole log a
  * second time.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 
@@ -66,12 +68,12 @@ function switchedWithEvidence(): StoreEnv {
         status: "unconfirmed",
         evidenced_by: [],
       },
-      { authority: "agent" },
+      { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
     );
     appendApplyEvidence(
       e.vault,
       { pref_id: `pref-${slug}`, artifact: "[[notes/a]]", agent: "claude", result: "applied" },
-      { now: new Date("2026-11-05T09:00:00Z") },
+      { platformDirsEnv: processDirsEnv(), now: new Date("2026-11-05T09:00:00Z") },
     );
   }
   return e;
@@ -108,7 +110,7 @@ describe("store log reads per pass", () => {
       appendApplyEvidence(
         vault,
         { pref_id: "pref-one", artifact: "[[notes/b]]", agent: "claude", result: "applied" },
-        { now: new Date("2026-11-05T10:00:00Z") },
+        { platformDirsEnv: processDirsEnv(), now: new Date("2026-11-05T10:00:00Z") },
       );
       expect(evidenceOf(vault, "one").applied).toHaveLength(2);
     });
@@ -141,7 +143,12 @@ describe("store log reads per pass", () => {
   test("a dream pass reads the log fewer times than it has preferences", () => {
     env = switchedWithEvidence();
     const before = logReadStats().storeReads;
-    dream(env.vault, { now: new Date("2026-11-06T12:00:00Z"), dryRun: true });
+    dream(env.vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-11-06T12:00:00Z"),
+      dryRun: true,
+      configPath: defaultConfigPath(),
+    });
     expect(logReadStats().storeReads - before).toBeLessThan(SLUGS.length);
   });
 });
@@ -199,7 +206,7 @@ describe("a pass that reads the whole log", () => {
       appendApplyEvidence(
         vault,
         { pref_id: "pref-one", artifact: "[[notes/b]]", agent: "claude", result: "applied" },
-        { now: new Date("2026-11-05T10:00:00Z") },
+        { platformDirsEnv: processDirsEnv(), now: new Date("2026-11-05T10:00:00Z") },
       );
       expect(evidenceOf(vault, "one").applied).toHaveLength(2);
     });

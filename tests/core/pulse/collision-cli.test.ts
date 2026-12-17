@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Replies by a token that named two items (design D2 "Seven days after a
  * renumber", D5.3; spec `pulse-board` "A renumbered item is marked for
@@ -19,7 +20,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { pulseRead, pulseWrite, type PulseCaller } from "../../../src/core/pulse/handler.ts";
-import { PULSE_VIEW_OPERATIONS, renderPulsePage } from "../../../src/core/view/pulse-page.ts";
+import { renderPulsePage } from "../../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
 import { lingerGuardEnv } from "../../helpers/hook-linger.ts";
 import { homeEnv } from "../../helpers/platform.ts";
@@ -194,7 +196,7 @@ describe("within seven days of a renumber", () => {
     const before = recordsOn(c.b).length;
     const answer = on(c.b.root, c.b.device, () =>
       pulseWrite(
-        { view: PULSE_VIEW_OPERATIONS, caller },
+        { view: PULSE_VIEW_OPERATIONS, caller, configPath: defaultConfigPath() },
         withChangeText({ changes: [{ action: "close", number: "snb4" }] }),
       ),
     );
@@ -205,7 +207,10 @@ describe("within seven days of a renumber", () => {
     });
     expect(recordsOn(c.b).length).toBe(before);
     const read = on(c.b.root, c.b.device, () =>
-      pulseRead({ view: PULSE_VIEW_OPERATIONS, caller }, { tokens: ["snb4"] }),
+      pulseRead(
+        { view: PULSE_VIEW_OPERATIONS, caller, configPath: defaultConfigPath() },
+        { tokens: ["snb4"] },
+      ),
     );
     expect(read.status).toBe("ok");
     // Both are open notices, listed from the newest number to the oldest (change pulse-notices).

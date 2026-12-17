@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The change command's configuration, queue and payload (design D7; spec
  * `pulse-trigger` "The change command is set only by the operator of
@@ -88,7 +89,7 @@ import {
 import { putRecords } from "./fixtures/machines.ts";
 import { commandCalls, commandLine, writeMachineConfig } from "./fixtures/trigger.ts";
 import { repoProject } from "./fixtures/project.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -389,7 +390,11 @@ describe("the queue", () => {
     try {
       const answer = withDeviceId("dev-b", () =>
         pulseWrite(
-          { view: PULSE_VIEW_OPERATIONS, caller: { ...caller, agent: "agent-b" } },
+          {
+            view: PULSE_VIEW_OPERATIONS,
+            caller: { ...caller, agent: "agent-b" },
+            configPath: defaultConfigPath(),
+          },
           withChangeText({ changes: [{ action: "raise", kind: "notice", summary: "from dev-b" }] }),
         ),
       );
@@ -494,7 +499,11 @@ describe("a machine config that cannot be read", () => {
     try {
       const answer = withDeviceId("dev-b", () =>
         pulseWrite(
-          { view: PULSE_VIEW_OPERATIONS, caller: { ...caller, agent: "agent-b" } },
+          {
+            view: PULSE_VIEW_OPERATIONS,
+            caller: { ...caller, agent: "agent-b" },
+            configPath: defaultConfigPath(),
+          },
           withChangeText({ changes: [{ action: "raise", kind: "notice", summary: "from dev-b" }] }),
         ),
       );

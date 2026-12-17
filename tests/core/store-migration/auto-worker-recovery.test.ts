@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * How the automatic worker finishes what an attempt left: a pass that
  * finds the work already done by another one changes nothing, finishing
@@ -8,6 +9,7 @@
  * between two reads is a wait, and conversion that meets an unparseable
  * item refuses the automatic switch.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -70,9 +72,13 @@ afterEach(() => {
 });
 
 /** The worker with no settle wait: nothing writes while it runs. */
-function autoRun(opts: RunAutoStoreMigrationOptions = {}) {
+function autoRun(opts: Partial<RunAutoStoreMigrationOptions> = {}) {
   forgetMachineStateCache();
-  return runAutoStoreMigration(bench.vault, { settleMs: 0, ...opts });
+  return runAutoStoreMigration(bench.vault, {
+    settleMs: 0,
+    configPath: defaultConfigPath(),
+    ...opts,
+  });
 }
 
 /** An attempt that switched this machine and stopped right after. */
@@ -83,6 +89,7 @@ function stopAfterSwitch(): void {
         if (step === MIGRATION_STEP.deviceSwitched) throw new Error("fault injection");
       },
     },
+    configPath: defaultConfigPath(),
   });
   expect(run.outcome).toBe(AUTO_MIGRATION_OUTCOME.failed);
   expect(deviceSwitchedHere(bench.store(), BENCH_DEVICE)).toBe(true);
@@ -103,10 +110,11 @@ describe("a pass that finds the switch already finished", () => {
         atStep: (step) => {
           if (step !== AUTO_MIGRATION_STEP.lockClaimed) return;
           // Another pass finished the switch and its records meanwhile.
-          migrateStore(bench.vault, {});
+          migrateStore(bench.vault, { configPath: defaultConfigPath() });
           clearAutoMigrationState(bench.vault);
         },
       },
+      configPath: defaultConfigPath(),
     });
     expect(run.outcome).toBe(AUTO_MIGRATION_OUTCOME.notNeeded);
     expect(readAutoMigrationNotice(bench.vault)).toBeNull();
@@ -118,22 +126,26 @@ describe("finishing an interrupted switch", () => {
     // Another vault with legacy data of its own, which this switch never touched.
     const other = join(bench.fx.parent, "vault-b");
     bootstrapBrain(other, {});
-    writeSignal(other, {
-      topic: "b",
-      signal: "positive",
-      agent: "@b",
-      principle: "A legacy signal of vault B",
-      created_at: "2026-11-17T09:00:00.000Z",
-      date: "2026-11-17",
-      slug: "b-signal",
-    });
+    writeSignal(
+      other,
+      {
+        topic: "b",
+        signal: "positive",
+        agent: "@b",
+        principle: "A legacy signal of vault B",
+        created_at: "2026-11-17T09:00:00.000Z",
+        date: "2026-11-17",
+        slug: "b-signal",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     stopAfterSwitch();
     // It is configured now, and the automatic migration is off.
     const configPath = bench.env["OPEN_SECOND_BRAIN_CONFIG"]!;
     writeFileSync(configPath, `vault: ${other}\n`);
     process.env[AUTO_ENV] = "false";
     forgetMachineStateCache();
-    runAutoStoreMigration(other, { settleMs: 0 });
+    runAutoStoreMigration(other, { settleMs: 0, configPath: defaultConfigPath() });
     expect(vaultBindingStatus(bench.vault, { configPath }).state).toBe("match");
     expect(vaultBindingStatus(other, { configPath }).state).not.toBe("match");
     // Nothing of vault B was imported: its transition is the manual command's.
@@ -179,6 +191,7 @@ describe("the success outputs", () => {
           throw new Error("fault injection: stopped after the notice");
         },
       },
+      configPath: defaultConfigPath(),
     });
     expect(run.outcome).toBe(AUTO_MIGRATION_OUTCOME.failed);
     expect(autoRun().outcome).toBe(AUTO_MIGRATION_OUTCOME.applied);
@@ -233,6 +246,7 @@ describe("an unparseable item that conversion meets", () => {
           writeFileSync(join(bench.vault, "Brain", "log", "2026-11-02.dev-c.jsonl"), "{torn\n");
         },
       },
+      configPath: defaultConfigPath(),
     });
     expect(run.outcome).toBe(AUTO_MIGRATION_OUTCOME.refused);
     expect(run.error).toContain("cannot be parsed");
@@ -254,6 +268,7 @@ describe("a worker whose claim was taken over", () => {
           );
         },
       },
+      configPath: defaultConfigPath(),
     });
     expect(run.outcome).toBe(AUTO_MIGRATION_OUTCOME.running);
     expect(deviceSwitchedHere(bench.store(), BENCH_DEVICE)).toBe(false);

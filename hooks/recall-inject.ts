@@ -63,7 +63,7 @@ import { decisionTokenImpactSource } from "../src/core/decision-model/contract.t
 import { appendAuditRecord } from "../src/core/reliability/audit.ts";
 import { emitGatedTelemetry } from "../src/core/brain/continuity/emit.ts";
 
-import { hookAuditDir } from "../src/core/brain/paths.ts";
+import { hookAuditDir } from "../src/core/state/machine-state-paths.ts";
 import { brainConfigExists, loadBrainConfig } from "../src/core/brain/policy/load.ts";
 import type { RecallSliceSpec } from "../src/core/brain/types.ts";
 import {
@@ -204,12 +204,15 @@ async function decisionFilterFor(
   vault: string,
 ): Promise<RecallInjectFilter | undefined> {
   try {
-    const cfg = resolveDecisionModelConfig({
-      platformDirsEnv: processDirsEnv(),
-      protectToOwner: restrictToOwner,
-      config: discoverConfig(configPath).data,
-      vault,
-    });
+    const cfg = resolveDecisionModelConfig(
+      {
+        platformDirsEnv: processDirsEnv(),
+        protectToOwner: restrictToOwner,
+        config: discoverConfig(configPath).data,
+        vault,
+      },
+      defaultConfigPath(),
+    );
     if (decisionModelModeFor(cfg, "recall_inject") === "off") return undefined;
     const { createRecallInjectDecisionFilter } =
       await import("../src/core/brain/recall-inject-decision.ts");
@@ -299,8 +302,11 @@ function slicesFor(vault: string): {
   try {
     // On a vault switched to the store the settings are store records,
     // never absent; only an unswitched vault without `_brain.yaml` has none.
-    if (!brainConfigExists(vault)) return { slices: [], invalid: false };
-    return { slices: loadBrainConfig(vault).recall_inject?.slices ?? [], invalid: false };
+    if (!brainConfigExists(vault, defaultConfigPath())) return { slices: [], invalid: false };
+    return {
+      slices: loadBrainConfig(vault, defaultConfigPath()).recall_inject?.slices ?? [],
+      invalid: false,
+    };
   } catch {
     return { slices: [], invalid: true };
   }
@@ -317,12 +323,12 @@ function sliceRetrieverFor(
       vault,
       restrictToOwner,
       processDirsEnv(),
+      reindexStartInput(),
       {
         limit,
         ...(slice.pathPrefix !== null ? { pathPrefix: slice.pathPrefix } : {}),
         types: slice.types,
       },
-      reindexStartInput(),
     );
 }
 
@@ -400,8 +406,8 @@ async function main(): Promise<void> {
         vault,
         restrictToOwner,
         processDirsEnv(),
-        caps.maxNotes,
         reindexStartInput(),
+        caps.maxNotes,
       ),
       {
         ...caps,

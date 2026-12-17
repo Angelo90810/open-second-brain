@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * B1: the four operations with the largest unprotected blast radius.
  *
@@ -36,6 +37,7 @@
  *     writes.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -60,7 +62,7 @@ import {
   SNAPSHOT_PRUNE_REFUSAL,
   SNAPSHOT_RETENTION_FLOOR,
 } from "../../../src/core/brain/snapshot.ts";
-import { restoreSnapshotWithRecoveryPoint } from "../../../src/core/brain/snapshot-gate.ts";
+import { restoreSnapshotWithRecoveryPoint } from "../../helpers/snapshot-gate.ts";
 import { deleteBySource } from "../../../src/core/brain/source-cleanup.ts";
 import { ingestSource } from "../../../src/core/brain/ingest/ingest.ts";
 import {
@@ -182,14 +184,22 @@ function seedSignal(slug: string): void {
 
 describe("a rollback keeps what it discards", () => {
   test("the live tree is archived before it is deleted, and survives the restore", () => {
-    createSnapshot(vault, "manual-baseline", { reason: BRAIN_SNAPSHOT_REASON.manual, now: NOW });
+    createSnapshot(
+      vault,
+      "manual-baseline",
+      { reason: BRAIN_SNAPSHOT_REASON.manual, now: NOW },
+      defaultConfigPath(),
+    );
 
     // Diverge the live tree from the archive. This file exists ONLY in
     // the live tree, so it is exactly what a rollback destroys.
     const doomed = join(brainDirs(vault).inbox, "sig-2026-05-20-only-live.md");
     writeFileSync(doomed, "---\nkind: brain-signal\n---\n\n## Raw\n\nlive only\n", "utf8");
 
-    const out = restoreSnapshotWithRecoveryPoint(vault, "manual-baseline", { now: NOW });
+    const out = restoreSnapshotWithRecoveryPoint(vault, "manual-baseline", {
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
 
     expect(existsSync(doomed)).toBe(false);
     expect(out.recoverability.state).toBe(RECOVERABILITY_STATE.covered);
@@ -207,12 +217,22 @@ describe("a rollback keeps what it discards", () => {
     // Ordering matters: a rollback that cannot read its target must not
     // leave an archive of a tree it never touched.
     const before = listSnapshots(vault).snapshots.length;
-    expect(() => restoreSnapshotWithRecoveryPoint(vault, "manual-absent", { now: NOW })).toThrow();
+    expect(() =>
+      restoreSnapshotWithRecoveryPoint(vault, "manual-absent", {
+        now: NOW,
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow();
     expect(listSnapshots(vault).snapshots.length).toBe(before);
   });
 
   test("a direct restore says it proved nothing rather than staying silent", () => {
-    createSnapshot(vault, "manual-direct", { reason: BRAIN_SNAPSHOT_REASON.manual, now: NOW });
+    createSnapshot(
+      vault,
+      "manual-direct",
+      { reason: BRAIN_SNAPSHOT_REASON.manual, now: NOW },
+      defaultConfigPath(),
+    );
     const result = restoreSnapshot(vault, "manual-direct");
     expect(result.recoverability.state).toBe(RECOVERABILITY_STATE.unproven);
     expect(result.recoverability.blockers).toContain(RECOVERABILITY_BLOCKER.noRecoveryPoint);
@@ -270,7 +290,12 @@ describe("the dream pass runs behind the gate, not beside it", () => {
     // before updating: with that one template line removed, this branch
     // reproduces the previous literal exactly.
     seedSignal("tidy");
-    dream(vault, { now: NOW, agentName: "tester" });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      agentName: "tester",
+      configPath: defaultConfigPath(),
+    });
     expect(dreamOutputDigest(join(vault, "Brain"))).toBe(
       "044a18bcd0538c768e0c5d98e071125683805ceb6579f2acbadc96916a126210",
     );
@@ -282,7 +307,12 @@ describe("the dream pass runs behind the gate, not beside it", () => {
     // crashed pass is reconstructed from, and moving the snapshot onto
     // the gate moved the point at which the journal opens.
     seedSignal("tidy");
-    const summary = dream(vault, { now: NOW, agentName: "tester" });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      agentName: "tester",
+      configPath: defaultConfigPath(),
+    });
     const journal = readFileSync(dreamWorkrunPath(vault, summary.run_id), "utf8")
       .split("\n")
       .filter((line) => line.trim().length > 0)
@@ -302,7 +332,12 @@ describe("the dream pass runs behind the gate, not beside it", () => {
 
   test("the archive still carries the dream run id, not a second id of its own", () => {
     seedSignal("tidy");
-    const summary = dream(vault, { now: NOW, agentName: "tester" });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      agentName: "tester",
+      configPath: defaultConfigPath(),
+    });
     const ids = listSnapshots(vault).snapshots.map((s) => s.run_id);
     expect(ids).toContain(summary.run_id);
     // Exactly one archive per run. A gate that minted its own id beside
@@ -318,13 +353,24 @@ describe("the dream pass runs behind the gate, not beside it", () => {
     mkdirSync(dirname(taken), { recursive: true });
     writeFileSync(taken, "", "utf8");
 
-    const summary = dream(vault, { now: NOW, agentName: "tester" });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      agentName: "tester",
+      configPath: defaultConfigPath(),
+    });
     expect(summary.run_id).toBe(`${BRAIN_SNAPSHOT_REASON.dream}-2026-06-01-000000-2`);
   });
 
   test("a dry run still takes no snapshot at all", () => {
     seedSignal("tidy");
-    dream(vault, { now: NOW, dryRun: true, agentName: "tester" });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      dryRun: true,
+      agentName: "tester",
+      configPath: defaultConfigPath(),
+    });
     expect(listSnapshots(vault).snapshots).toEqual([]);
   });
 });
@@ -334,10 +380,15 @@ describe("the dream pass runs behind the gate, not beside it", () => {
 describe("the prune has a floor and says what it did", () => {
   function seedArchives(count: number): void {
     for (let i = 1; i <= count; i++) {
-      createSnapshot(vault, `manual-seed-${i}`, {
-        reason: BRAIN_SNAPSHOT_REASON.manual,
-        now: new Date(NOW.getTime() + i * 1000),
-      });
+      createSnapshot(
+        vault,
+        `manual-seed-${i}`,
+        {
+          reason: BRAIN_SNAPSHOT_REASON.manual,
+          now: new Date(NOW.getTime() + i * 1000),
+        },
+        defaultConfigPath(),
+      );
     }
   }
 
@@ -391,6 +442,7 @@ describe("delete-by-source stops overclaiming its recovery point", () => {
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         agent: "tester",
         now: NOW,
+        platformDirsEnv: processDirsEnv(),
       },
     );
   }
@@ -398,6 +450,7 @@ describe("delete-by-source stops overclaiming its recovery point", () => {
   test("without --include-originals the archive really does cover the deletion", () => {
     seedSource();
     const plan = deleteBySource(vault, "imports/benchmark.md", SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       confirm: true,
       now: NOW,
     });
@@ -409,6 +462,7 @@ describe("delete-by-source stops overclaiming its recovery point", () => {
   test("with --include-originals it names the bytes no archive holds", () => {
     seedSource();
     const plan = deleteBySource(vault, "imports/benchmark.md", SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       confirm: true,
       includeOriginals: true,
       now: NOW,
@@ -426,6 +480,7 @@ describe("delete-by-source stops overclaiming its recovery point", () => {
   test("a dry run promises nothing, because it destroys nothing", () => {
     seedSource();
     const plan = deleteBySource(vault, "imports/benchmark.md", SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       includeOriginals: true,
     });
     expect(plan.recoverability.state).toBe(RECOVERABILITY_STATE.nothingAtRisk);
@@ -434,6 +489,7 @@ describe("delete-by-source stops overclaiming its recovery point", () => {
 
   test("a confirmed run with no work reports nothing at risk, not a lost archive", () => {
     const plan = deleteBySource(vault, "imports/absent.md", SOURCE_CLEANUP_EFFECTS, {
+      platformDirsEnv: processDirsEnv(),
       confirm: true,
       now: NOW,
     });

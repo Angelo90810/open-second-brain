@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * `o2b brain pulse adopt` (change pulse-project-names, design D10; spec
  * `pulse-board` "The owner binds a 2.2.0 key with adopt", "Adopt refuses
@@ -29,7 +30,8 @@ import { readStreamRecords } from "../../src/core/store/read/stream-read.ts";
 import { listShards } from "../../src/core/store/shard-list.ts";
 import { openStore } from "../../src/core/store/store-open.ts";
 import { partitionDir } from "../../src/core/store/store-paths.ts";
-import { PULSE_VIEW_OPERATIONS, renderPulsePage } from "../../src/core/view/pulse-page.ts";
+import { renderPulsePage } from "../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
 import { runCli } from "../helpers/run-cli.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
@@ -113,7 +115,10 @@ const owner: PulseCaller = { project: null, session: null, authority: "human" };
 
 function write(caller: PulseCaller, input: PulseWriteInput) {
   return onMachine(() =>
-    pulseWrite({ view: PULSE_VIEW_OPERATIONS, caller }, withChangeText(input)),
+    pulseWrite(
+      { view: PULSE_VIEW_OPERATIONS, caller, configPath: defaultConfigPath() },
+      withChangeText(input),
+    ),
   );
 }
 

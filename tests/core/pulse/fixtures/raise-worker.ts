@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * A second process for the allocation tests: it waits for the go file,
  * raises `count` notices through the shared handler, one call each, in
@@ -10,7 +11,7 @@ import { existsSync, writeFileSync } from "node:fs";
 
 import { pulseWrite } from "../../../../src/core/pulse/handler.ts";
 import { withChangeText } from "./change-text.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../../../src/core/maintenance/pulse-operations.ts";
 
 const [count, label, ready, go] = process.argv.slice(2) as [string, string, string, string];
 writeFileSync(ready, "ready\n");
@@ -29,6 +30,7 @@ for (let i = 0; i < Number(count); i++) {
         session: null,
         authority: "agent",
       },
+      configPath: defaultConfigPath(),
     },
     withChangeText({
       changes: [{ action: "raise", kind: "notice", summary: `${label} raise ${i}` }],

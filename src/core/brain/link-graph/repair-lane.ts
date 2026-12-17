@@ -24,6 +24,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { requirePlatformDirsEnv, type PlatformDirsEnv } from "../../paths/index.ts";
 import { join, relative } from "node:path";
 
 import type { FrontmatterMap } from "../../types.ts";
@@ -151,6 +152,10 @@ export interface RepairReport {
 }
 
 export interface RepairLaneOptions {
+  /** The machine config path host or entry code resolved. */
+  readonly configPath: string;
+  /** Platform directories of the host, forwarded to a missing-target scaffold. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** Apply the writes. Default false (dry-run). */
   readonly apply?: boolean;
   /** Exact confirmation phrase; required when `apply` is true. */
@@ -249,8 +254,9 @@ function appendEdge(abs: string, target: string): void {
 export function runRepairLane(
   vault: string,
   candidates: readonly RepairCandidate[],
-  opts: RepairLaneOptions = {},
+  opts: RepairLaneOptions,
 ): RepairReport {
+  requirePlatformDirsEnv(opts?.platformDirsEnv, "runRepairLane");
   const apply = opts.apply === true;
   if (apply && opts.confirm !== REPAIR_CONFIRM_PHRASE) {
     throw new RepairConfirmationError();
@@ -306,7 +312,16 @@ export function runRepairLane(
       // a materialisation, and a scaffold that could not run falls back
       // to the skip rather than writing an edge to a note that still does
       // not exist.
-      if (!scaffold || !scaffoldMissingTarget(vault, candidate.target, candidate.source)) {
+      if (
+        !scaffold ||
+        !scaffoldMissingTarget(
+          vault,
+          candidate.target,
+          candidate.source,
+          opts.platformDirsEnv,
+          opts.configPath,
+        )
+      ) {
         decide("skip-missing-target");
         continue;
       }
@@ -363,10 +378,23 @@ export function runRepairLane(
  * back is the same `skip-missing-target` it would have got with the
  * option off, and the path is absent from `scaffolded`.
  */
-function scaffoldMissingTarget(vault: string, target: string, source: string): boolean {
+function scaffoldMissingTarget(
+  vault: string,
+  target: string,
+  source: string,
+  platformDirsEnv: PlatformDirsEnv,
+  configPath: string,
+): boolean {
   try {
     return (
-      scaffoldStub(vault, { target, path: target, sources: [source], apply: true }).outcome !== null
+      scaffoldStub(vault, {
+        configPath: configPath,
+        target,
+        path: target,
+        sources: [source],
+        apply: true,
+        platformDirsEnv,
+      }).outcome !== null
     );
   } catch {
     return false;

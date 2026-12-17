@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Kernel 2 (atomic multi-operation write core) unit tests, note-op
  * vocabulary (W1, t_3ff3fe77).
@@ -25,6 +26,7 @@
  *      is not an update and is unaffected.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
@@ -65,7 +67,7 @@ import {
   NOTE_WRITE_NO_PRIOR,
   pruneWriteImages,
 } from "../../../src/core/brain/notes/write-record.ts";
-import { writeImagePath } from "../../../src/core/brain/paths.ts";
+import { writeImagePath } from "../../../src/core/state/machine-state-paths.ts";
 import { applyPendingLane } from "../../../src/core/brain/pending/pending-lanes.ts";
 import { sha256Hex } from "../../../src/core/integrity/digest.ts";
 import { CHMOD_CANNOT_DENY, IS_WINDOWS } from "../../helpers/platform.ts";
@@ -90,14 +92,18 @@ function seedNote(rel: string, body: string, frontmatter = ""): string {
 
 describe("applyWriteBatch note operations", () => {
   test("a single create_note op writes the file and reports applied:1", () => {
-    const res = applyWriteBatch(vault, [
-      {
-        kind: "create_note",
-        path: "Notes/New.md",
-        frontmatter: { title: "New", tags: ["a", "b"] },
-        content: "Hello body.",
-      },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [
+        {
+          kind: "create_note",
+          path: "Notes/New.md",
+          frontmatter: { title: "New", tags: ["a", "b"] },
+          content: "Hello body.",
+        },
+      ],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(res.applied).toBe(1);
     expect(res.done).toBe(true);
     const md = readFileSync(join(vault, "Notes/New.md"), "utf8");
@@ -108,14 +114,18 @@ describe("applyWriteBatch note operations", () => {
 
   test("update_note merges frontmatter keys and replaces the body", () => {
     seedNote("Notes/Doc.md", "old body", "title: Doc\nstatus: draft");
-    applyWriteBatch(vault, [
-      {
-        kind: "update_note",
-        path: "Notes/Doc.md",
-        frontmatter: { status: "final", owner: "me" },
-        body: "new body",
-      },
-    ]);
+    applyWriteBatch(
+      vault,
+      [
+        {
+          kind: "update_note",
+          path: "Notes/Doc.md",
+          frontmatter: { status: "final", owner: "me" },
+          body: "new body",
+        },
+      ],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const md = readFileSync(join(vault, "Notes/Doc.md"), "utf8");
     // Merged: existing title preserved, status overridden, owner added.
     expect(md).toContain("title: Doc");
@@ -127,9 +137,11 @@ describe("applyWriteBatch note operations", () => {
 
   test("update_note with only frontmatter keeps the existing body", () => {
     seedNote("Notes/Doc.md", "keep me", "title: Doc");
-    applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/Doc.md", frontmatter: { status: "final" } },
-    ]);
+    applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/Doc.md", frontmatter: { status: "final" } }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const md = readFileSync(join(vault, "Notes/Doc.md"), "utf8");
     expect(md).toContain("keep me");
     expect(md).toContain("status: final");
@@ -137,7 +149,11 @@ describe("applyWriteBatch note operations", () => {
 
   test("append_note appends to the existing body without touching frontmatter", () => {
     seedNote("Notes/Doc.md", "first line", "title: Doc");
-    applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Doc.md", content: "second line" }]);
+    applyWriteBatch(
+      vault,
+      [{ kind: "append_note", path: "Notes/Doc.md", content: "second line" }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const md = readFileSync(join(vault, "Notes/Doc.md"), "utf8");
     expect(md).toContain("title: Doc");
     expect(md).toContain("first line");
@@ -148,7 +164,10 @@ describe("applyWriteBatch note operations", () => {
   test("update_note on a missing target is a typed error and writes nothing", () => {
     let thrown: unknown;
     try {
-      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Ghost.md", body: "x" }]);
+      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Ghost.md", body: "x" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
     } catch (err) {
       thrown = err;
     }
@@ -160,14 +179,20 @@ describe("applyWriteBatch note operations", () => {
 
   test("append_note on a missing target is a typed error", () => {
     expect(() =>
-      applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Ghost.md", content: "x" }]),
+      applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Ghost.md", content: "x" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      }),
     ).toThrow(WriteBatchError);
   });
 
   test("update_note requires at least frontmatter or a body", () => {
     seedNote("Notes/Doc.md", "body", "title: Doc");
     try {
-      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md" }]);
+      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -180,9 +205,11 @@ describe("applyWriteBatch note operations", () => {
     // demote a private page out of the boundary without ever reading it.
     seedNote("Notes/Private.md", "secret body", "title: Private\nvisibility: private");
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Private.md", frontmatter: { visibility: "team" } },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Private.md", frontmatter: { visibility: "team" } }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -199,9 +226,11 @@ describe("applyWriteBatch note operations", () => {
     // would forge the channel a note did not arrive through.
     seedNote("Notes/Sourced.md", "body", "title: S\norigin_channel: mcp");
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Sourced.md", frontmatter: { origin_channel: "cli" } },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Sourced.md", frontmatter: { origin_channel: "cli" } }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -213,10 +242,14 @@ describe("applyWriteBatch note operations", () => {
     // in one op leaves the other op's file untouched too.
     seedNote("Notes/Other.md", "body", "title: O");
     expect(() =>
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Other.md", frontmatter: { status: "final" } },
-        { kind: "update_note", path: "Notes/Private.md", frontmatter: { visibility: "team" } },
-      ]),
+      applyWriteBatch(
+        vault,
+        [
+          { kind: "update_note", path: "Notes/Other.md", frontmatter: { status: "final" } },
+          { kind: "update_note", path: "Notes/Private.md", frontmatter: { visibility: "team" } },
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      ),
     ).toThrow(WriteBatchError);
     expect(readFileSync(join(vault, "Notes/Other.md"), "utf8")).not.toContain("status: final");
   });
@@ -225,9 +258,11 @@ describe("applyWriteBatch note operations", () => {
     seedNote("Notes/Operator.md", "operator body", "title: O\norigin_channel: cli");
     setOriginChannel(ORIGIN_CHANNEL.mcpTool);
     try {
-      const res = applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Operator.md", body: "agent-authored body" },
-      ]);
+      const res = applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Operator.md", body: "agent-authored body" }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       expect(res.results[0]).toMatchObject({ kind: "update_note", updated: true });
     } finally {
       clearOriginChannel();
@@ -245,9 +280,11 @@ describe("applyWriteBatch note operations", () => {
     seedNote("Notes/Operator.md", "operator body", "title: O\norigin_channel: cli");
     setOriginChannel(ORIGIN_CHANNEL.mcpTool);
     try {
-      const res = applyWriteBatch(vault, [
-        { kind: "append_note", path: "Notes/Operator.md", content: "appended by agent" },
-      ]);
+      const res = applyWriteBatch(
+        vault,
+        [{ kind: "append_note", path: "Notes/Operator.md", content: "appended by agent" }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       expect(res.results[0]).toMatchObject({ kind: "append_note", appended: true });
     } finally {
       clearOriginChannel();
@@ -268,9 +305,11 @@ describe("applyWriteBatch note operations", () => {
     // plain text, which words an unclaimed process wrote are not.
     clearOriginChannel();
     try {
-      applyWriteBatch(vault, [
-        { kind: "append_note", path: "Notes/Operator.md", content: "unclaimed text" },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "append_note", path: "Notes/Operator.md", content: "unclaimed text" }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     } finally {
       clearOriginChannel();
     }
@@ -284,9 +323,11 @@ describe("applyWriteBatch note operations", () => {
     seedNote("Notes/Operator.md", "operator body", "title: O\norigin_channel: cli");
     setOriginChannel(ORIGIN_CHANNEL.cli);
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Operator.md", body: "operator's own edit" },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Operator.md", body: "operator's own edit" }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     } finally {
       clearOriginChannel();
     }
@@ -299,9 +340,11 @@ describe("applyWriteBatch note operations", () => {
     seedNote("Notes/Legacy.md", "legacy body", "title: L");
     setOriginChannel(ORIGIN_CHANNEL.mcpTool);
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Legacy.md", body: "agent-authored body" },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Legacy.md", body: "agent-authored body" }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     } finally {
       clearOriginChannel();
     }
@@ -321,9 +364,11 @@ describe("applyWriteBatch note operations", () => {
       seedNote(rel, "body", `title: M\n${markerKey}: private`);
       let thrown: unknown;
       try {
-        applyWriteBatch(vault, [
-          { kind: "update_note", path: rel, frontmatter: { [markerKey]: "" } },
-        ]);
+        applyWriteBatch(
+          vault,
+          [{ kind: "update_note", path: rel, frontmatter: { [markerKey]: "" } }],
+          { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+        );
         throw new Error("expected throw");
       } catch (err) {
         thrown = err;
@@ -340,14 +385,18 @@ describe("applyWriteBatch note operations", () => {
 
     // Creation is not restricted: the guard lives at the update merge, so
     // a caller may still author a marker through create_note.
-    const res = applyWriteBatch(vault, [
-      {
-        kind: "create_note",
-        path: "Notes/Authored.md",
-        frontmatter: { title: "A", access: "private" },
-        content: "body",
-      },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [
+        {
+          kind: "create_note",
+          path: "Notes/Authored.md",
+          frontmatter: { title: "A", access: "private" },
+          content: "body",
+        },
+      ],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(res.applied).toBe(1);
     expect(readFileSync(join(vault, "Notes/Authored.md"), "utf8")).toContain("access: private");
   });
@@ -357,25 +406,31 @@ describe("applyWriteBatch note operations", () => {
     // a value that denies nothing (`read-only`), or a move between two
     // non-deny values, is note content like any other key's.
     seedNote("Notes/ReadOnly.md", "body", "title: R\naccess: read-only");
-    const res = applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/ReadOnly.md", frontmatter: { access: "read-only" } },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/ReadOnly.md", frontmatter: { access: "read-only" } }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(res.applied).toBe(1);
     expect(readFileSync(join(vault, "Notes/ReadOnly.md"), "utf8")).toContain("access: read-only");
 
     seedNote("Notes/Move.md", "body", "title: M\naccess: public");
-    const moved = applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/Move.md", frontmatter: { access: "team" } },
-    ]);
+    const moved = applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/Move.md", frontmatter: { access: "team" } }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(moved.applied).toBe(1);
     expect(readFileSync(join(vault, "Notes/Move.md"), "utf8")).toContain("access: team");
 
     // A marker note is otherwise a normal note: an update that leaves the
     // deny status standing still writes its other content keys as usual.
     seedNote("Notes/Marked.md", "body", "title: K\naccess: private");
-    const sideBySide = applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/Marked.md", frontmatter: { status: "final" } },
-    ]);
+    const sideBySide = applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/Marked.md", frontmatter: { status: "final" } }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(sideBySide.applied).toBe(1);
     const marked = readFileSync(join(vault, "Notes/Marked.md"), "utf8");
     expect(marked).toContain("access: private");
@@ -387,9 +442,11 @@ describe("applyWriteBatch note operations", () => {
     // the reservation without the caller ever naming the boundary.
     seedNote("Notes/Clear.md", "body", "title: C\naccess: private");
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Clear.md", frontmatter: { access: "public" } },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Clear.md", frontmatter: { access: "public" } }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -407,13 +464,17 @@ describe("applyWriteBatch note operations", () => {
     // silently, through the same merge.
     seedNote("Notes/Forge.md", "body", "title: F\nsensitivity: internal");
     try {
-      applyWriteBatch(vault, [
-        {
-          kind: "update_note",
-          path: "Notes/Forge.md",
-          frontmatter: { sensitivity: "confidential" },
-        },
-      ]);
+      applyWriteBatch(
+        vault,
+        [
+          {
+            kind: "update_note",
+            path: "Notes/Forge.md",
+            frontmatter: { sensitivity: "confidential" },
+          },
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -433,9 +494,11 @@ describe("applyWriteBatch note operations", () => {
     // through the merge.
     seedNote("Notes/Cased.md", "body", "title: X");
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Cased.md", frontmatter: { Access: "private" } },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Cased.md", frontmatter: { Access: "private" } }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -448,9 +511,11 @@ describe("applyWriteBatch note operations", () => {
 
     seedNote("Notes/Privately.md", "body", "title: P\nvisibility: private");
     expect(() =>
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Privately.md", frontmatter: { Visibility: "team" } },
-      ]),
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Privately.md", frontmatter: { Visibility: "team" } }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      ),
     ).toThrow(WriteBatchError);
     expect(readFileSync(join(vault, "Notes/Privately.md"), "utf8")).toContain(
       "visibility: private",
@@ -460,7 +525,10 @@ describe("applyWriteBatch note operations", () => {
   test("create_note refuses to clobber an existing note", () => {
     seedNote("Notes/Dup.md", "original");
     try {
-      applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Dup.md", content: "new" }]);
+      applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Dup.md", content: "new" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -471,7 +539,10 @@ describe("applyWriteBatch note operations", () => {
 
   test("path traversal is refused via the create-note safety envelope", () => {
     try {
-      applyWriteBatch(vault, [{ kind: "update_note", path: "../escape.md", body: "x" }]);
+      applyWriteBatch(vault, [{ kind: "update_note", path: "../escape.md", body: "x" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -482,7 +553,10 @@ describe("applyWriteBatch note operations", () => {
 
   test("the Brain machinery root is refused", () => {
     try {
-      applyWriteBatch(vault, [{ kind: "create_note", path: "Brain/sneaky.md", content: "x" }]);
+      applyWriteBatch(vault, [{ kind: "create_note", path: "Brain/sneaky.md", content: "x" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -491,17 +565,26 @@ describe("applyWriteBatch note operations", () => {
   });
 
   test("an empty operations list is a typed error", () => {
-    expect(() => applyWriteBatch(vault, [])).toThrow(WriteBatchError);
+    expect(() =>
+      applyWriteBatch(vault, [], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow(WriteBatchError);
   });
 
   test("an unknown op kind aborts with the operation index", () => {
     seedNote("Notes/Doc.md", "body", "title: Doc");
     try {
-      applyWriteBatch(vault, [
-        { kind: "append_note", path: "Notes/Doc.md", content: "x" },
-        // deliberately malformed op at index 1
-        { kind: "frobnicate" } as never,
-      ]);
+      applyWriteBatch(
+        vault,
+        [
+          { kind: "append_note", path: "Notes/Doc.md", content: "x" },
+          // deliberately malformed op at index 1
+          { kind: "frobnicate" } as never,
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -514,12 +597,16 @@ describe("applyWriteBatch note operations", () => {
     const abs = seedNote("Notes/A.md", "unchanged", "title: A");
     const before = readFileSync(abs, "utf8");
     expect(() =>
-      applyWriteBatch(vault, [
-        // op 0: a valid update to an existing note.
-        { kind: "update_note", path: "Notes/A.md", body: "would change" },
-        // op 1: invalid - target does not exist. Must abort before commit.
-        { kind: "update_note", path: "Notes/Missing.md", body: "y" },
-      ]),
+      applyWriteBatch(
+        vault,
+        [
+          // op 0: a valid update to an existing note.
+          { kind: "update_note", path: "Notes/A.md", body: "would change" },
+          // op 1: invalid - target does not exist. Must abort before commit.
+          { kind: "update_note", path: "Notes/Missing.md", body: "y" },
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      ),
     ).toThrow(WriteBatchError);
     // Op 0 must NOT have landed because op 1 failed validation first.
     expect(readFileSync(abs, "utf8")).toBe(before);
@@ -528,10 +615,14 @@ describe("applyWriteBatch note operations", () => {
   test("two operations targeting the same note in one batch are refused", () => {
     seedNote("Notes/A.md", "body", "title: A");
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/A.md", body: "one" },
-        { kind: "append_note", path: "Notes/A.md", content: "two" },
-      ]);
+      applyWriteBatch(
+        vault,
+        [
+          { kind: "update_note", path: "Notes/A.md", body: "one" },
+          { kind: "append_note", path: "Notes/A.md", content: "two" },
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -544,7 +635,10 @@ describe("applyWriteBatch note operations", () => {
     const abs = seedNote("Notes/Doc.md", "worth keeping", "title: Doc");
     const before = readFileSync(abs, "utf8");
     try {
-      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "" }]);
+      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -561,16 +655,21 @@ describe("applyWriteBatch note operations", () => {
     const abs = seedNote("Notes/Doc.md", "worth keeping", "title: Doc");
     const before = readFileSync(abs, "utf8");
     expect(() =>
-      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "  \n\t\n" }]),
+      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "  \n\t\n" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      }),
     ).toThrow(WriteBatchError);
     expect(readFileSync(abs, "utf8")).toBe(before);
   });
 
   test("allowEmpty clears the body deliberately, keeping the frontmatter", () => {
     const abs = seedNote("Notes/Doc.md", "worth keeping", "title: Doc");
-    applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/Doc.md", body: "", allowEmpty: true },
-    ]);
+    applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/Doc.md", body: "", allowEmpty: true }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const md = readFileSync(abs, "utf8");
     expect(md).toContain("title: Doc");
     expect(md).not.toContain("worth keeping");
@@ -578,18 +677,22 @@ describe("applyWriteBatch note operations", () => {
 
   test("a frontmatter-only update never trips the blank guard", () => {
     seedNote("Notes/Doc.md", "worth keeping", "title: Doc");
-    applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/Doc.md", frontmatter: { status: "final" } },
-    ]);
+    applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/Doc.md", frontmatter: { status: "final" } }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const md = readFileSync(join(vault, "Notes/Doc.md"), "utf8");
     expect(md).toContain("worth keeping");
     expect(md).toContain("status: final");
   });
 
   test("creating a genuinely new empty note is untouched by the guard", () => {
-    const res = applyWriteBatch(vault, [
-      { kind: "create_note", path: "Notes/Empty.md", frontmatter: { title: "Empty" } },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [{ kind: "create_note", path: "Notes/Empty.md", frontmatter: { title: "Empty" } }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(res.applied).toBe(1);
     const md = readFileSync(join(vault, "Notes/Empty.md"), "utf8");
     expect(md).toContain("title: Empty");
@@ -602,7 +705,10 @@ describe("applyWriteBatch note operations", () => {
     const abs = join(vault, "Notes/Doc.md");
     mkdirSync(abs, { recursive: true });
     try {
-      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "replacement" }]);
+      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "replacement" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -620,7 +726,10 @@ describe("applyWriteBatch note operations", () => {
     const abs = join(vault, "Notes/Doc.md");
     mkdirSync(abs, { recursive: true });
     try {
-      applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Doc.md", content: "more" }]);
+      applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Doc.md", content: "more" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -636,9 +745,11 @@ describe("applyWriteBatch note operations", () => {
     const abs = seedNote("Notes/Odd.md", "body", "title: Odd\n  continued indent line");
     const before = readFileSync(abs, "utf8");
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Odd.md", frontmatter: { reviewed: "2026-08-23" } },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Odd.md", frontmatter: { reviewed: "2026-08-23" } }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
       throw new Error("expected throw");
     } catch (err) {
       expect(err).toBeInstanceOf(WriteBatchError);
@@ -653,7 +764,10 @@ describe("applyWriteBatch note operations", () => {
     const abs = seedNote("Notes/Odd.md", "body", "title: Odd\n  continued indent line");
     const before = readFileSync(abs, "utf8");
     expect(() =>
-      applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Odd.md", content: "more" }]),
+      applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Odd.md", content: "more" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      }),
     ).toThrow(WriteBatchError);
     expect(readFileSync(abs, "utf8")).toBe(before);
   });
@@ -662,9 +776,11 @@ describe("applyWriteBatch note operations", () => {
     // The refusal is scoped to a line the parser reported dropping: a
     // comment and a block list are both consumed, not dropped.
     const abs = seedNote("Notes/Fine.md", "body", "# a comment\ntags:\n  - one\ntitle: Fine");
-    applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/Fine.md", frontmatter: { status: "final" } },
-    ]);
+    applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/Fine.md", frontmatter: { status: "final" } }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const md = readFileSync(abs, "utf8");
     expect(md).toContain("status: final");
     expect(md).toContain("title: Fine");
@@ -680,7 +796,10 @@ describe("applyWriteBatch note operations", () => {
       chmodSync(abs, 0o000);
       try {
         expect(() =>
-          applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Secret.md", body: "new" }]),
+          applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Secret.md", body: "new" }], {
+            platformDirsEnv: processDirsEnv(),
+            configPath: defaultConfigPath(),
+          }),
         ).toThrow(WriteBatchError);
       } finally {
         chmodSync(abs, 0o600);
@@ -694,10 +813,14 @@ describe("applyWriteBatch note operations", () => {
     const before = readFileSync(kept, "utf8");
     mkdirSync(join(vault, "Notes/B.md"), { recursive: true });
     expect(() =>
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/A.md", body: "would change" },
-        { kind: "update_note", path: "Notes/B.md", body: "y" },
-      ]),
+      applyWriteBatch(
+        vault,
+        [
+          { kind: "update_note", path: "Notes/A.md", body: "would change" },
+          { kind: "update_note", path: "Notes/B.md", body: "y" },
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      ),
     ).toThrow(WriteBatchError);
     expect(readFileSync(kept, "utf8")).toBe(before);
   });
@@ -719,7 +842,10 @@ describe("applyWriteBatch note operations", () => {
         ] as const) {
           let caught: unknown;
           try {
-            applyWriteBatch(vault, [op]);
+            applyWriteBatch(vault, [op], {
+              platformDirsEnv: processDirsEnv(),
+              configPath: defaultConfigPath(),
+            });
           } catch (err) {
             caught = err;
           }
@@ -745,7 +871,10 @@ describe("applyWriteBatch note operations", () => {
     chmodSync(dir, 0o500); // r-x: readable for the projection, not writable for the commit
     try {
       expect(() =>
-        applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "new body" }]),
+        applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "new body" }], {
+          platformDirsEnv: processDirsEnv(),
+          configPath: defaultConfigPath(),
+        }),
       ).toThrow();
     } finally {
       chmodSync(dir, 0o700);
@@ -770,9 +899,18 @@ describe("applyWriteBatch note-write attribution", () => {
 
   test("each of the three note operations appends exactly one event", () => {
     seedNote("Notes/Doc.md", "original body", "title: Doc");
-    applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Fresh.md", content: "fresh" }]);
-    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "next body" }]);
-    applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Doc.md", content: "more" }]);
+    applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Fresh.md", content: "fresh" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "next body" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Doc.md", content: "more" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     const writes = noteWrites();
     expect(writes).toHaveLength(3);
@@ -785,10 +923,14 @@ describe("applyWriteBatch note-write attribution", () => {
 
   test("every note result carries the id of the event that attributes it", () => {
     seedNote("Notes/Doc.md", "original body", "title: Doc");
-    const res = applyWriteBatch(vault, [
-      { kind: "create_note", path: "Notes/Fresh.md", content: "fresh" },
-      { kind: "update_note", path: "Notes/Doc.md", body: "next body" },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [
+        { kind: "create_note", path: "Notes/Fresh.md", content: "fresh" },
+        { kind: "update_note", path: "Notes/Doc.md", body: "next body" },
+      ],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const ids = res.results.map((r) => ("write_id" in r ? r.write_id : null));
     for (const id of ids) expect(id).toMatch(/^nw_\d{14}_[0-9a-f]{16}$/);
     expect(new Set(noteWrites().map((w) => w.write_id))).toEqual(new Set(ids as string[]));
@@ -799,7 +941,10 @@ describe("applyWriteBatch note-write attribution", () => {
   test("an update records the bytes it replaced and the bytes it wrote", () => {
     const abs = seedNote("Notes/Doc.md", "original body", "title: Doc");
     const before = readFileSync(abs, "utf8");
-    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "next body" }]);
+    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "next body" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const after = readFileSync(abs, "utf8");
 
     const write = noteWrites()[0]!;
@@ -812,7 +957,10 @@ describe("applyWriteBatch note-write attribution", () => {
   });
 
   test("a create records no prior content and stores no image", () => {
-    applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Fresh.md", content: "fresh" }]);
+    applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Fresh.md", content: "fresh" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const write = noteWrites()[0]!;
     expect(write.hash_before).toBe(NOTE_WRITE_NO_PRIOR);
     expect(write.bytes_before).toBe(0);
@@ -822,10 +970,19 @@ describe("applyWriteBatch note-write attribution", () => {
   test("returning a note to a former state re-uses the image already stored", () => {
     const abs = seedNote("Notes/Doc.md", "one", "title: Doc");
     const first = readFileSync(abs, "utf8");
-    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "two" }]);
+    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "two" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const second = readFileSync(abs, "utf8");
-    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "one" }]);
-    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "two" }]);
+    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "one" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "two" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     // Three rewrites, two distinct prior contents, two image files.
     expect(noteWrites()).toHaveLength(3);
@@ -843,7 +1000,10 @@ describe("applyWriteBatch note-write attribution", () => {
     writeFileSync(imagesDir, "not a directory");
 
     expect(() =>
-      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "next body" }]),
+      applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Doc.md", body: "next body" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      }),
     ).toThrow();
     // The prior bytes were never replaced without their image, so a retry
     // is not mistaken for a byte-identical re-apply.
@@ -854,10 +1014,14 @@ describe("applyWriteBatch note-write attribution", () => {
   test("a refused batch records nothing, because no bytes were written", () => {
     seedNote("Notes/Doc.md", "original body", "title: Doc");
     expect(() =>
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Doc.md", body: "next body" },
-        { kind: "update_note", path: "Notes/Missing.md", body: "never" },
-      ]),
+      applyWriteBatch(
+        vault,
+        [
+          { kind: "update_note", path: "Notes/Doc.md", body: "next body" },
+          { kind: "update_note", path: "Notes/Missing.md", body: "never" },
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      ),
     ).toThrow(WriteBatchError);
     expect(noteWrites()).toEqual([]);
   });
@@ -874,21 +1038,36 @@ describe("applyWriteBatch client request receipts (t_b34439d9)", () => {
   ];
 
   test("without a request id the result carries no receipt and behavior is unchanged", () => {
-    const res = applyWriteBatch(vault, OPS);
+    const res = applyWriteBatch(vault, OPS, {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     expect(res.applied).toBe(1);
     expect(Object.hasOwn(res, "receipt")).toBe(false);
   });
 
   test("a fresh request id applies once with an applied receipt", () => {
-    const res = applyWriteBatch(vault, OPS, { requestId: "req-1" });
+    const res = applyWriteBatch(vault, OPS, {
+      platformDirsEnv: processDirsEnv(),
+      requestId: "req-1",
+      configPath: defaultConfigPath(),
+    });
     expect(res.receipt).toEqual({ requestId: "req-1", status: WRITE_BATCH_RECEIPT_STATUS.applied });
     expect(readFileSync(join(vault, "Notes/Receipt.md"), "utf8")).toContain("written once");
   });
 
   test("a repeated id with the same payload returns the retained result as a duplicate", () => {
-    applyWriteBatch(vault, OPS, { requestId: "req-2" });
+    applyWriteBatch(vault, OPS, {
+      platformDirsEnv: processDirsEnv(),
+      requestId: "req-2",
+      configPath: defaultConfigPath(),
+    });
     const before = readFileSync(join(vault, "Notes/Receipt.md"), "utf8");
-    const retry = applyWriteBatch(vault, OPS, { requestId: "req-2" });
+    const retry = applyWriteBatch(vault, OPS, {
+      platformDirsEnv: processDirsEnv(),
+      requestId: "req-2",
+      configPath: defaultConfigPath(),
+    });
     expect(retry.receipt).toEqual({
       requestId: "req-2",
       status: WRITE_BATCH_RECEIPT_STATUS.duplicate,
@@ -900,11 +1079,17 @@ describe("applyWriteBatch client request receipts (t_b34439d9)", () => {
   });
 
   test("a repeated id with a different payload throws and writes nothing", () => {
-    applyWriteBatch(vault, OPS, { requestId: "req-3" });
+    applyWriteBatch(vault, OPS, {
+      platformDirsEnv: processDirsEnv(),
+      requestId: "req-3",
+      configPath: defaultConfigPath(),
+    });
     const before = readFileSync(join(vault, "Notes/Receipt.md"), "utf8");
     expect(() =>
       applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Other.md", content: "x" }], {
+        platformDirsEnv: processDirsEnv(),
         requestId: "req-3",
+        configPath: defaultConfigPath(),
       }),
     ).toThrow(IdempotencyPayloadMismatchError);
     expect(existsSync(join(vault, "Notes/Other.md"))).toBe(false);
@@ -913,7 +1098,13 @@ describe("applyWriteBatch client request receipts (t_b34439d9)", () => {
 
   test("an invalid request id surfaces the ledger's named key error before any write", () => {
     for (const bad of ["", "   ", "x".repeat(257)]) {
-      expect(() => applyWriteBatch(vault, OPS, { requestId: bad })).toThrow(IdempotencyKeyError);
+      expect(() =>
+        applyWriteBatch(vault, OPS, {
+          platformDirsEnv: processDirsEnv(),
+          requestId: bad,
+          configPath: defaultConfigPath(),
+        }),
+      ).toThrow(IdempotencyKeyError);
     }
     expect(existsSync(join(vault, "Notes/Receipt.md"))).toBe(false);
   });
@@ -925,7 +1116,11 @@ describe("applyWriteBatch request receipt integrity (t_b34439d9 audit)", () => {
   ];
 
   test("a rival that records the same id with a different payload mid-batch: this call's writes landed and the receipt says so", () => {
-    applyWriteBatch(vault, LOG_OP, { requestId: "race-1" });
+    applyWriteBatch(vault, LOG_OP, {
+      platformDirsEnv: processDirsEnv(),
+      requestId: "race-1",
+      configPath: defaultConfigPath(),
+    });
     // The unlocked pre-write consult misses the rival's record, as it does
     // when a concurrent process records between the consult and the commit.
     const spy = spyOn(ledger, "lookupKey").mockReturnValueOnce(null);
@@ -933,7 +1128,7 @@ describe("applyWriteBatch request receipt integrity (t_b34439d9 audit)", () => {
       const res = applyWriteBatch(
         vault,
         [{ kind: "append_log_line", input: { text: "a different line" } }],
-        { requestId: "race-1" },
+        { platformDirsEnv: processDirsEnv(), requestId: "race-1", configPath: defaultConfigPath() },
       );
       expect(res.receipt).toEqual({
         requestId: "race-1",
@@ -952,16 +1147,26 @@ describe("applyWriteBatch request receipt integrity (t_b34439d9 audit)", () => {
     // operations under it is refused, and writes nothing more.
     expect(() =>
       applyWriteBatch(vault, [{ kind: "append_log_line", input: { text: "a different line" } }], {
+        platformDirsEnv: processDirsEnv(),
         requestId: "race-1",
+        configPath: defaultConfigPath(),
       }),
     ).toThrow(IdempotencyPayloadMismatchError);
   });
 
   test("a rival that records the same id and payload mid-batch is named, never reported as applied", () => {
-    applyWriteBatch(vault, LOG_OP, { requestId: "race-2" });
+    applyWriteBatch(vault, LOG_OP, {
+      platformDirsEnv: processDirsEnv(),
+      requestId: "race-2",
+      configPath: defaultConfigPath(),
+    });
     const spy = spyOn(ledger, "lookupKey").mockReturnValueOnce(null);
     try {
-      const res = applyWriteBatch(vault, LOG_OP, { requestId: "race-2" });
+      const res = applyWriteBatch(vault, LOG_OP, {
+        platformDirsEnv: processDirsEnv(),
+        requestId: "race-2",
+        configPath: defaultConfigPath(),
+      });
       expect(res.receipt).toEqual({
         requestId: "race-2",
         status: WRITE_BATCH_RECEIPT_STATUS.concurrent_duplicate,
@@ -972,17 +1177,25 @@ describe("applyWriteBatch request receipt integrity (t_b34439d9 audit)", () => {
   });
 
   test("a request id does not collide with a brain_feedback idempotency key of the same text", () => {
-    writeSignal(vault, {
-      topic: "shared-key-topic",
-      signal: "positive",
-      agent: "claude",
-      principle: "Keep keys apart.",
-      created_at: "2026-05-01T10:00:00Z",
-      date: "2026-05-01",
-      slug: "shared-key-topic",
-      idempotency_key: "shared-key",
+    writeSignal(
+      vault,
+      {
+        topic: "shared-key-topic",
+        signal: "positive",
+        agent: "claude",
+        principle: "Keep keys apart.",
+        created_at: "2026-05-01T10:00:00Z",
+        date: "2026-05-01",
+        slug: "shared-key-topic",
+        idempotency_key: "shared-key",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
+    const res = applyWriteBatch(vault, LOG_OP, {
+      platformDirsEnv: processDirsEnv(),
+      requestId: "shared-key",
+      configPath: defaultConfigPath(),
     });
-    const res = applyWriteBatch(vault, LOG_OP, { requestId: "shared-key" });
     expect(res.receipt).toEqual({
       requestId: "shared-key",
       status: WRITE_BATCH_RECEIPT_STATUS.applied,
@@ -993,7 +1206,9 @@ describe("applyWriteBatch request receipt integrity (t_b34439d9 audit)", () => {
     for (const bad of [null, 42, {}]) {
       expect(() =>
         applyWriteBatch(vault, bad as unknown as ReadonlyArray<WriteOperation>, {
+          platformDirsEnv: processDirsEnv(),
           requestId: "shape-1",
+          configPath: defaultConfigPath(),
         }),
       ).toThrow(WriteBatchError);
     }
@@ -1024,9 +1239,11 @@ describe("applyWriteBatch staged creates (review gate)", () => {
 
   test("a create op stages and reports receipt status staged with the pending id", () => {
     gateOn();
-    const res = applyWriteBatch(vault, [
-      { kind: "create_note", path: "Notes/Staged.md", content: "reviewed bytes" },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [{ kind: "create_note", path: "Notes/Staged.md", content: "reviewed bytes" }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(res.applied).toBe(1);
     const only = res.results[0]!;
     expect(only).toMatchObject({
@@ -1045,10 +1262,14 @@ describe("applyWriteBatch staged creates (review gate)", () => {
   test("update and append ops against published notes stay direct under the gate", () => {
     gateOn();
     seedNote("Notes/Direct.md", "existing body");
-    const res = applyWriteBatch(vault, [
-      { kind: "create_note", path: "Notes/Staged.md", content: "staged" },
-      { kind: "append_note", path: "Notes/Direct.md", content: "appended text" },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [
+        { kind: "create_note", path: "Notes/Staged.md", content: "staged" },
+        { kind: "append_note", path: "Notes/Direct.md", content: "appended text" },
+      ],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const staged = res.results[0]!;
     const appended = res.results[1]!;
     expect(
@@ -1060,14 +1281,18 @@ describe("applyWriteBatch staged creates (review gate)", () => {
 
   test("an apply of the staged create publishes the exact bytes the batch staged", () => {
     gateOn();
-    const res = applyWriteBatch(vault, [
-      {
-        kind: "create_note",
-        path: "Notes/Round.md",
-        frontmatter: { title: "Round" },
-        content: "round trip",
-      },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [
+        {
+          kind: "create_note",
+          path: "Notes/Round.md",
+          frontmatter: { title: "Round" },
+          content: "round trip",
+        },
+      ],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const only = res.results[0]!;
     if (only.kind !== "create_note" || only.created !== false) throw new Error("unreachable");
     const stagedBytes = readFileSync(
@@ -1083,7 +1308,10 @@ describe("applyWriteBatch staged creates (review gate)", () => {
     gateOn();
     seedNote("Notes/Taken.md", "already here");
     expect(() =>
-      applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Taken.md", content: "x" }]),
+      applyWriteBatch(vault, [{ kind: "create_note", path: "Notes/Taken.md", content: "x" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      }),
     ).toThrow(WriteBatchError);
   });
 });
@@ -1101,9 +1329,11 @@ describe("applyWriteBatch under a permissions document", () => {
     writeDoc("version: 1\ndefault_action: deny\n");
     let refused: WriteRefusedError | undefined;
     try {
-      applyWriteBatch(vault, [
-        { kind: "update_note", path: "Notes/Admitted.md", body: "rewritten" },
-      ]);
+      applyWriteBatch(
+        vault,
+        [{ kind: "update_note", path: "Notes/Admitted.md", body: "rewritten" }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     } catch (err) {
       refused = err instanceof WriteRefusedError ? err : undefined;
     }
@@ -1123,7 +1353,11 @@ describe("applyWriteBatch under a permissions document", () => {
     seedNote("Notes/Appended.md", "first line");
     writeDoc("version: 1\ndefault_action: deny\n");
     expect(() =>
-      applyWriteBatch(vault, [{ kind: "append_note", path: "Notes/Appended.md", content: "more" }]),
+      applyWriteBatch(
+        vault,
+        [{ kind: "append_note", path: "Notes/Appended.md", content: "more" }],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      ),
     ).toThrow(WriteRefusedError);
     expect(readFileSync(join(vault, "Notes/Appended.md"), "utf8")).not.toContain("more");
     expect(queryDecisionLedger(vault, { verdict: "deny" })).toHaveLength(1);
@@ -1132,9 +1366,11 @@ describe("applyWriteBatch under a permissions document", () => {
   test("an ask mutates without staging and without a row", () => {
     seedNote("Notes/Asked.md", "before");
     writeDoc("version: 1\ndefault_action: ask\n");
-    const res = applyWriteBatch(vault, [
-      { kind: "update_note", path: "Notes/Asked.md", body: "after" },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [{ kind: "update_note", path: "Notes/Asked.md", body: "after" }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(res.results[0]).toMatchObject({ kind: "update_note", updated: true });
     expect(readFileSync(join(vault, "Notes/Asked.md"), "utf8")).toContain("after");
     // The review boundary is ENTRY: a mutation never re-stages and the
@@ -1145,9 +1381,11 @@ describe("applyWriteBatch under a permissions document", () => {
   test("an allow mutates exactly as it did before the consult existed", () => {
     seedNote("Notes/Allowed.md", "before");
     writeDoc("version: 1\ndefault_action: allow\n");
-    const res = applyWriteBatch(vault, [
-      { kind: "append_note", path: "Notes/Allowed.md", content: "tail" },
-    ]);
+    const res = applyWriteBatch(
+      vault,
+      [{ kind: "append_note", path: "Notes/Allowed.md", content: "tail" }],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     expect(res.results[0]).toMatchObject({ kind: "append_note", appended: true });
     expect(readFileSync(join(vault, "Notes/Allowed.md"), "utf8")).toContain("tail");
     expect(queryDecisionLedger(vault)).toEqual([]);
@@ -1165,7 +1403,10 @@ describe("applyWriteBatch under a permissions document", () => {
 describe("append_note over a note whose frontmatter block is empty or absent", () => {
   function threeAppends(rel: string): string {
     for (const addendum of ["first", "second", "third"]) {
-      applyWriteBatch(vault, [{ kind: "append_note", path: rel, content: addendum }]);
+      applyWriteBatch(vault, [{ kind: "append_note", path: rel, content: addendum }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
     }
     return readFileSync(join(vault, rel), "utf8");
   }

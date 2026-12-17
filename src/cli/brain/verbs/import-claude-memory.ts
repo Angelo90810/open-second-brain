@@ -1,4 +1,5 @@
 import { defaultConfigPath } from "../../../core/config.ts";
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import { importClaudeMemory, ConflictsError } from "../../../core/brain/import-claude-memory.ts";
 import {
   getMemoryBackend,
@@ -139,6 +140,8 @@ export async function cmdBrainImportClaudeMemory(argv: string[]): Promise<number
       allowArbitraryMemoryPath: allowArbitrary,
       approvalDigest,
       backend,
+      configPath: config,
+      platformDirsEnv: processDirsEnv(),
     });
     if (asJson) {
       process.stdout.write(JSON.stringify(res, null, 2) + "\n");

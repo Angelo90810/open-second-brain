@@ -55,7 +55,7 @@ export {
   SESSION_DETECT_HEAD_LINES,
   SESSION_FILE_EXTENSION,
 } from "./session-adapter.ts";
-export type { SessionAdapterId } from "./session-adapter.ts";
+export type { SessionAdapterId, SessionToolCall, SessionTurn } from "./session-adapter.ts";
 export {
   SKILL_BENCHMARKS_DIR,
   SKILL_BENCHMARKS_ROOT_REL,
@@ -143,6 +143,7 @@ export type { PointerProbe, VaultPointer } from "./vault-pointer.ts";
 export { DEVICE_HOOK_AUDIT_DIR } from "./device-state.ts";
 export {
   configuredViewTarget,
+  configuredViewTargetDirWith,
   resolveViewTargetFrom,
   VIEW_DEFAULT_DIR,
   VIEW_TARGET_CONFIG_KEY,
@@ -198,3 +199,15 @@ export type {
   PlannedFile,
   RenderMemoryInput,
 } from "./host-memory-facts.ts";
+export {
+  pluginConfigData,
+  resolveAgentNameWith,
+  resolveSharedNamespaceWith,
+} from "./host-config.ts";
+export {
+  LEDGER_SHARD_ID_PATTERN,
+  LEDGER_SHARD_ID_RE,
+  shardedFileName,
+} from "./sharded-file-name.ts";
+export { destinationRefusal, destinationRefused } from "./destination-refusal.ts";
+export type { DestinationRefusalOptions } from "./destination-refusal.ts";

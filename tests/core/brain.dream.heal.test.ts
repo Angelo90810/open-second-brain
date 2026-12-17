@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Heal-phase vault enrichment wired into the dream pass (Brain lifecycle
  * suite, Feature 6). When `dream.heal_enrich_enabled` is on, a changed
@@ -6,6 +7,7 @@
  * checkpoint-only no-op and user files are byte-identical.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,16 +44,20 @@ function enableHeal(): void {
 
 function seedPromotion(): void {
   for (const [i, date] of ["2026-05-20", "2026-05-21", "2026-05-22"].entries()) {
-    writeSignal(vault, {
-      topic: "heal-topic",
-      signal: "positive",
-      agent: "claude",
-      principle: "Prefer the healed approach",
-      created_at: `${date}T10:00:00Z`,
-      date,
-      slug: `h${i}`,
-      scope: "writing",
-    });
+    writeSignal(
+      vault,
+      {
+        topic: "heal-topic",
+        signal: "positive",
+        agent: "claude",
+        principle: "Prefer the healed approach",
+        created_at: `${date}T10:00:00Z`,
+        date,
+        slug: `h${i}`,
+        scope: "writing",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
   }
 }
 
@@ -72,7 +78,11 @@ describe("dream heal phase enrichment", () => {
     const { refPath } = makeNotes();
     seedPromotion();
 
-    const summary = dream(vault, { now });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now,
+      configPath: defaultConfigPath(),
+    });
     expect(summary.changed).toBe(true);
     expect(readFileSync(refPath, "utf8")).toContain("[[Acme]]");
     const heal = summary.phases.find((p) => p.phase === "heal")?.metrics;
@@ -85,7 +95,11 @@ describe("dream heal phase enrichment", () => {
     seedPromotion();
 
     const before = readFileSync(refPath, "utf8");
-    const summary = dream(vault, { now });
+    const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now,
+      configPath: defaultConfigPath(),
+    });
     expect(summary.changed).toBe(true);
     expect(readFileSync(refPath, "utf8")).toBe(before);
     const heal = summary.phases.find((p) => p.phase === "heal")?.metrics;
@@ -106,7 +120,7 @@ describe("dream heal phase enrichment", () => {
       "utf8",
     );
     seedPromotion();
-    dream(vault, { now });
+    dream(vault, { platformDirsEnv: processDirsEnv(), now, configPath: defaultConfigPath() });
     expect(readFileSync(prefPath, "utf8")).not.toContain("[[Acme]]");
   });
 });

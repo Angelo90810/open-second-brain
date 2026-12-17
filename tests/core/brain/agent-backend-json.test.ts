@@ -1,8 +1,10 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * mem0 / generic JSON memory-store backends (t_ac9d2588). The seam widened to
  * discover-files + parse-entries so one JSON export maps to many preferences.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -113,11 +115,13 @@ describe("importClaudeMemory through the mem0 backend (end-to-end)", () => {
       "utf8",
     );
     const res = importClaudeMemory({
+      platformDirsEnv: processDirsEnv(),
       vault,
       memoryDir: memDir,
       mode: "dry-run",
       allowArbitraryMemoryPath: true,
       backend: mem0MemoryBackend,
+      configPath: defaultConfigPath(),
     });
     expect(res.plans).toHaveLength(2);
     expect(res.plans.every((p) => p.action === "CREATE")).toBe(true);
@@ -132,11 +136,13 @@ describe("importClaudeMemory through the mem0 backend (end-to-end)", () => {
       "utf8",
     );
     const res = importClaudeMemory({
+      platformDirsEnv: processDirsEnv(),
       vault,
       memoryDir: memFile,
       mode: "apply",
       allowArbitraryMemoryPath: true,
       backend: mem0MemoryBackend,
+      configPath: defaultConfigPath(),
     });
     expect(res.applied).toHaveLength(1);
     const prefFile = join(vault, "Brain", "preferences", "pref-keep-neutral.md");

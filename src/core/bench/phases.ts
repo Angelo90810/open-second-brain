@@ -14,19 +14,16 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { evaluateAttentionFlow, listAttentionFlows } from "../brain/attention-flows.ts";
-import { packContext } from "../brain/context-pack.ts";
 import { TRANSPORT_REACH } from "../graph/transport-reach.ts";
 import { loadNormalizedContinuityRecords } from "../brain/continuity/read-model.ts";
 import type { ContinuityRecord } from "../brain/continuity/types.ts";
-import { extractPreCompactRecords } from "../brain/pre-compact-extract.ts";
 import {
-  decideRecallInject,
   RECALL_INJECT_MAX_NOTES,
   type RecallInjectDecision,
-} from "../brain/recall-inject.ts";
+  type RecallResultSet,
+} from "../search/recall-types.ts";
 import { resolveSearchConfig, search } from "../search/index.ts";
 import type { ReindexStartInput } from "../search/types.ts";
 import type { SearchLaneTiming } from "../search/index.ts";
@@ -93,6 +90,52 @@ const BENCH_REACH = TRANSPORT_REACH.local;
  */
 const STANDING_INSTRUCTION_CATEGORY = "standing_instruction";
 
+/**
+ * The delivery operations the benchmark drives, supplied by host or entry
+ * code so the bench phases import no later domain module.
+ */
+export interface BenchHost {
+  readonly listAttentionFlows: (
+    vault: string,
+  ) => ReadonlyArray<{ readonly id: string; readonly actions: ReadonlyArray<string> }>;
+  readonly evaluateAttentionFlow: (
+    vault: string,
+    flowId: string,
+    options: { readonly standingInstructionFacets: boolean },
+  ) => {
+    readonly sections: ReadonlyArray<{
+      readonly action: string;
+      readonly items: ReadonlyArray<string>;
+      readonly facets?: ReadonlyArray<{ readonly key: string }>;
+    }>;
+  };
+  readonly packContext: (
+    vault: string,
+    opts: {
+      readonly protectToOwner: OwnerProtection;
+      readonly platformDirsEnv: PlatformDirsEnv;
+      readonly maxTokens: number;
+      readonly maxTotalChars?: number;
+      readonly agentScope?: string;
+    },
+  ) => { readonly items: ReadonlyArray<{ readonly id: string; readonly body: string }> };
+  readonly extractPreCompactRecords: (
+    vault: string,
+    input: {
+      readonly sessionId: string;
+      readonly turnStart: string;
+      readonly turnEnd: string;
+      readonly text: string;
+      readonly createdAt: string;
+    },
+  ) => { readonly records: ReadonlyArray<ContinuityRecord> };
+  readonly decideRecallInject: (
+    prompt: string,
+    retriever: (query: string) => Promise<RecallResultSet>,
+    options: { readonly confidenceFloor?: number },
+  ) => Promise<RecallInjectDecision>;
+}
+
 export interface BenchRunOptions {
   readonly fixture: BenchFixture;
   readonly protectToOwner: OwnerProtection;
@@ -149,7 +192,9 @@ export interface BenchRunOptions {
    * The reindex-start input entry code supplies, handed on to every
    * search of the run ({@link SearchOptions.backgroundBuild}).
    */
-  readonly backgroundBuild?: ReindexStartInput;
+  readonly backgroundBuild: ReindexStartInput;
+  /** The delivery operations host or entry code supplies to the phases. */
+  readonly host: BenchHost;
 }
 
 /** Raw per-question record persisted by the retrieve phase. */
@@ -216,38 +261,30 @@ interface RetrievedQuestion {
  * provider it does not recognise makes this throw. That is a loud, named
  * failure rather than a silently different bench.
  */
-/**
- * The search configuration every phase uses, driven by the run's knob
- * pin.
- *
- * `resolveSearchConfig` still reads `process.env`, and overrides are
- * applied last and win, so the pin is what makes the harness's network-
- * freedom an invariant instead of an inherited accident. The default pin
- * ({@link DEFAULT_BENCH_KNOB_PIN}) is the hardcoded semantic-off override
- * this function always applied - a named value now, so the default run
- * identity is deterministic and locomo report numbers stay identical. A
- * suite that declares the embeddings capability may pin the semantic
- * lane on (the deterministic local provider keeps the run network-free).
- *
- * Exported so the invariant is assertable directly. It has to be: a test
- * that sets the env vars and compares two reports passes whether or not
- * the override is there, because reaching the embedding lane also needs
- * an index built with embeddings, which the default harness does not
- * build. The resolved config is where the difference is real, so that is
- * what the test reads.
- *
- * One residual, named rather than implied: `resolveSearchConfig` parses
- * the provider name BEFORE merging overrides, so an env var naming a
- * provider it does not recognise makes this throw. That is a loud, named
- * failure rather than a silently different bench.
- */
 export function benchSearchConfig(
   vault: string,
   pinnedKnobs: BenchPinnedKnobs = DEFAULT_BENCH_KNOB_PIN,
   protectToOwner: OwnerProtection,
   platformDirsEnv: PlatformDirsEnv,
 ): ReturnType<typeof resolveSearchConfig> {
-  return resolveSearchConfig({ vault, overrides: pinnedKnobs, protectToOwner, platformDirsEnv });
+  return resolveSearchConfig({
+    vault,
+    configPath: benchMachineConfigPath(vault),
+    overrides: pinnedKnobs,
+    protectToOwner,
+    platformDirsEnv,
+  });
+}
+
+/**
+ * The machine config path the bench resolves its search settings against:
+ * a file beside the disposable vault that the harness never writes. The
+ * bench reads no operator config, so no machine key (index path, chunking,
+ * store root, provider) reaches a run, and a report does not depend on the
+ * machine it ran on.
+ */
+export function benchMachineConfigPath(vault: string): string {
+  return join(dirname(vault), "bench-machine-config.absent");
 }
 
 /** Char budget per evidence excerpt a judged question carries. */
@@ -369,7 +406,7 @@ export async function runMemoryBench(opts: BenchRunOptions): Promise<BenchReport
         query: "warmup",
         limit: 1,
         transportReach: BENCH_REACH,
-        ...(opts.backgroundBuild !== undefined ? { backgroundBuild: opts.backgroundBuild } : {}),
+        backgroundBuild: opts.backgroundBuild,
       });
     }
     checkpoint = completeBenchPhase(run.runDir, checkpoint, "index");
@@ -391,8 +428,9 @@ export async function runMemoryBench(opts: BenchRunOptions): Promise<BenchReport
         config,
         question,
         pinnedKnobs,
-        opts.recallFloor,
         opts.backgroundBuild,
+        opts.recallFloor,
+        opts.host,
       );
       atomicWriteFileSync(
         join(benchResultsDir(run.runDir), `${question.id}.json`),
@@ -497,8 +535,9 @@ async function retrieveQuestion(
   config: ReturnType<typeof resolveSearchConfig>,
   question: BenchQuestion,
   pinnedKnobs: BenchPinnedKnobs,
-  recallFloor?: number,
-  backgroundBuild?: ReindexStartInput,
+  backgroundBuild: ReindexStartInput,
+  recallFloor: number | undefined,
+  host: BenchHost,
 ): Promise<RetrievedQuestion> {
   const startedAt = Date.now();
   if (RETRIEVAL_CATEGORIES.has(question.category)) {
@@ -511,7 +550,7 @@ async function retrieveQuestion(
       query: question.query ?? "",
       limit: question.top_k ?? 5,
       transportReach: BENCH_REACH,
-      ...(backgroundBuild !== undefined ? { backgroundBuild } : {}),
+      backgroundBuild,
       laneTiming: (timing) => {
         laneTiming = timing;
       },
@@ -569,7 +608,7 @@ async function retrieveQuestion(
     // reason this is measurable offline at all. The admission floor is a
     // parameter too (t_107a3249): the replay suite sweeps it to measure
     // gate calibration; absent keeps the shipped default.
-    const decision = await decideRecallInject(
+    const decision = await host.decideRecallInject(
       question.prompt ?? "",
       benchRecallRetriever(config, question.top_k ?? RECALL_INJECT_MAX_NOTES, backgroundBuild),
       recallFloor === undefined ? {} : { confidenceFloor: recallFloor },
@@ -586,17 +625,17 @@ async function retrieveQuestion(
     };
   }
   if (question.category === STANDING_INSTRUCTION_CATEGORY) {
-    return retrieveStandingInstruction(vault, question, startedAt, pinnedKnobs);
+    return retrieveStandingInstruction(vault, question, startedAt, pinnedKnobs, host);
   }
   if (question.category === "write_fidelity") {
-    return retrieveWriteFidelity(vault, question, startedAt);
+    return retrieveWriteFidelity(vault, question, startedAt, host);
   }
   // budget and source_isolation both deliver a context pack; the
   // isolation question additionally requests an owner scope, which is
   // only honoured when the fixture's `Brain/_brain.yaml` sets
   // `integrity.owner_scope_delivery: fail` - the shipped default is
   // `off`, under which no scope is evaluated and the question is vacuous.
-  const pack = packContext(vault, {
+  const pack = host.packContext(vault, {
     protectToOwner: config.ownerProtection,
     platformDirsEnv: config.platformDirsEnv,
     maxTokens: question.max_tokens ?? 1000,
@@ -630,6 +669,7 @@ function retrieveWriteFidelity(
   vault: string,
   question: BenchQuestion,
   startedAt: number,
+  host: BenchHost,
 ): RetrievedQuestion {
   const input = {
     sessionId: `bench-${question.id}`,
@@ -638,8 +678,8 @@ function retrieveWriteFidelity(
     text: question.intake_text ?? "",
     createdAt: BENCH_WRITE_FIDELITY_INSTANT,
   };
-  const first = extractPreCompactRecords(vault, input);
-  const second = extractPreCompactRecords(vault, input);
+  const first = host.extractPreCompactRecords(vault, input);
+  const second = host.extractPreCompactRecords(vault, input);
   const provenance = new Set<string>(first.records.flatMap(provenanceKeys));
   return {
     id: question.id,
@@ -688,17 +728,18 @@ function retrieveStandingInstruction(
   question: BenchQuestion,
   startedAt: number,
   pinnedKnobs: BenchPinnedKnobs,
+  host: BenchHost,
 ): RetrievedQuestion {
   // Absent keeps the lane on, so existing runs and the default pin
   // measure the facet lane exactly as before the pin was wired.
   const facetsOn = pinnedKnobs.standingInstructionFacets !== false;
   const items: string[] = [];
   const facetIds: string[] = [];
-  for (const flow of listAttentionFlows(vault)) {
+  for (const flow of host.listAttentionFlows(vault)) {
     if (!flow.actions.includes("standing_query")) continue;
     const evaluation = facetsOn
-      ? evaluateAttentionFlow(vault, flow.id, { standingInstructionFacets: true })
-      : evaluateAttentionFlow(vault, flow.id, { standingInstructionFacets: false });
+      ? host.evaluateAttentionFlow(vault, flow.id, { standingInstructionFacets: true })
+      : host.evaluateAttentionFlow(vault, flow.id, { standingInstructionFacets: false });
     for (const section of evaluation.sections) {
       if (section.action !== "standing_query") continue;
       items.push(...section.items);

@@ -43,6 +43,7 @@
  */
 
 import { defaultConfigPath } from "../../../core/config.ts";
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import { existsSync } from "node:fs";
 
 import {
@@ -113,7 +114,12 @@ interface RowView {
 }
 
 function rowView(vault: string, record: DeadLetterRecord): RowView {
-  const c = classifyDeadLetter(vault, record);
+  const c = classifyDeadLetter(
+    vault,
+    record,
+    { platformDirsEnv: processDirsEnv() },
+    defaultConfigPath(),
+  );
   return {
     record,
     category: c.category,
@@ -325,10 +331,16 @@ function deadLettersRecover(argv: string[]): number {
 
   try {
     if (!apply) {
-      const plan = planRecovery(vault, record, {
-        configPath: config ?? defaultConfigPath(),
-        env: process.env,
-      });
+      const plan = planRecovery(
+        vault,
+        record,
+        {
+          configPath: config ?? defaultConfigPath(),
+          env: process.env,
+          platformDirsEnv: processDirsEnv(),
+        },
+        defaultConfigPath(),
+      );
       if (asJson) {
         okJson({
           ok: true,
@@ -360,12 +372,18 @@ function deadLettersRecover(argv: string[]): number {
     // FIRST, before anything is written (the freeze names `o2b brain
     // unfreeze` as its exit).
     assertVaultIdentityForWrite(vault);
-    const res = applyRecovery(vault, record, {
-      agent: resolveBrainAgent(flags, config),
-      configPath: config ?? defaultConfigPath(),
-      env: process.env,
-      now: new Date(),
-    });
+    const res = applyRecovery(
+      vault,
+      record,
+      {
+        agent: resolveBrainAgent(flags, config),
+        configPath: config ?? defaultConfigPath(),
+        env: process.env,
+        platformDirsEnv: processDirsEnv(),
+        now: new Date(),
+      },
+      defaultConfigPath(),
+    );
     const letterPath = deadLetterPath(vault, record.id);
     // The module's own promise: never report success over a re-run that
     // delivered nothing. The classifier refuses the states it can see

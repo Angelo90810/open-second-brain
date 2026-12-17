@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Name-aware merge guard (t_e9692750): refuse merging two notes whose
  * person/org entity anchors are disjoint non-empty sets - "Alice
@@ -5,6 +6,7 @@
  * guarded anchors or overlapping anchors merge exactly as today.
  */
 
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -261,14 +263,36 @@ describe("mergePreferences integration", () => {
   }
 
   test("cross-person merge throws entity-guard; bypass merges", () => {
-    upsertEntity(vault, { category: "people", name: "Alice Mason", agent: "tester", now: NOW });
-    upsertEntity(vault, { category: "people", name: "Bob Hale", agent: "tester", now: NOW });
-    writePreference(vault, pref("alice-deploy", "Alice Mason approves every deploy"));
-    writePreference(vault, pref("bob-deploy", "Bob Hale approves every deploy"));
+    upsertEntity(vault, {
+      category: "people",
+      name: "Alice Mason",
+      agent: "tester",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
+    upsertEntity(vault, {
+      category: "people",
+      name: "Bob Hale",
+      agent: "tester",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
+    writePreference(vault, pref("alice-deploy", "Alice Mason approves every deploy"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, pref("bob-deploy", "Bob Hale approves every deploy"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     let thrown: unknown;
     try {
-      mergePreferences(vault, "pref-alice-deploy", "pref-bob-deploy", { now: NOW });
+      mergePreferences(vault, "pref-alice-deploy", "pref-bob-deploy", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
     } catch (exc) {
       thrown = exc;
     }
@@ -276,18 +300,37 @@ describe("mergePreferences integration", () => {
     expect((thrown as BrainMergeError).code).toBe("entity-guard");
 
     const plan = mergePreferences(vault, "pref-alice-deploy", "pref-bob-deploy", {
+      platformDirsEnv: processDirsEnv(),
       now: NOW,
       bypassEntityGuard: true,
       dryRun: true,
+      configPath: defaultConfigPath(),
     });
     expect(plan.keep_id).toBe("pref-alice-deploy");
   });
 
   test("same-person merge passes the guard", () => {
-    upsertEntity(vault, { category: "people", name: "Alice Mason", agent: "tester", now: NOW });
-    writePreference(vault, pref("a-one", "Alice Mason approves every deploy"));
-    writePreference(vault, pref("a-two", "Alice Mason signs off on deploys"));
-    const plan = mergePreferences(vault, "pref-a-one", "pref-a-two", { now: NOW, dryRun: true });
+    upsertEntity(vault, {
+      category: "people",
+      name: "Alice Mason",
+      agent: "tester",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
+    writePreference(vault, pref("a-one", "Alice Mason approves every deploy"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, pref("a-two", "Alice Mason signs off on deploys"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    const plan = mergePreferences(vault, "pref-a-one", "pref-a-two", {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      dryRun: true,
+      configPath: defaultConfigPath(),
+    });
     expect(plan.keep_id).toBe("pref-a-one");
   });
 });

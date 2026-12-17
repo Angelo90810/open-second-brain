@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Surprisal-based novelty sampling (t_fddfe64a): inbox signals rank
  * by embedding-space distance to their nearest indexed neighbours
@@ -7,6 +8,7 @@
  * processed, only how review surfaces order them.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,15 +82,19 @@ async function plantEmbeddings(
 }
 
 function seedSignal(slug: string, principle: string): { id: string; relPath: string } {
-  const res = writeSignal(vault, {
-    topic: slug,
-    signal: "positive",
-    agent: "claude",
-    principle,
-    created_at: "2026-06-01T10:00:00Z",
-    date: "2026-06-01",
-    slug,
-  });
+  const res = writeSignal(
+    vault,
+    {
+      topic: slug,
+      signal: "positive",
+      agent: "claude",
+      principle,
+      created_at: "2026-06-01T10:00:00Z",
+      date: "2026-06-01",
+      slug,
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
   return { id: res.id, relPath: `Brain/inbox/${res.id}.md` };
 }
 
@@ -146,10 +152,16 @@ describe("review-candidates novelty annotation", () => {
       [sig.relPath]: unit([0, 1, 0, 0]),
     });
 
-    const report = await buildReviewCandidates(vault, {
-      now: new Date("2026-06-02T10:00:00Z"),
-      searchConfig: config,
-    });
+    const report = await buildReviewCandidates(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        now: new Date("2026-06-02T10:00:00Z"),
+        searchConfig: config,
+        configPath: defaultConfigPath(),
+      },
+      defaultConfigPath(),
+    );
     expect(report.signal_novelty).toBeDefined();
     expect(report.signal_novelty![0]!.id).toBe(sig.id);
     expect(report.signal_novelty![0]!.novelty).not.toBeNull();
@@ -159,13 +171,25 @@ describe("review-candidates novelty annotation", () => {
     seedSignal("unscored", "An unscored signal rule");
     const config = makeConfig({ vault, dbPath });
     await indexVault(config);
-    const withConfig = await buildReviewCandidates(vault, {
-      now: new Date("2026-06-02T10:00:00Z"),
-      searchConfig: config,
-    });
-    const without = await buildReviewCandidates(vault, {
-      now: new Date("2026-06-02T10:00:00Z"),
-    });
+    const withConfig = await buildReviewCandidates(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        now: new Date("2026-06-02T10:00:00Z"),
+        searchConfig: config,
+        configPath: defaultConfigPath(),
+      },
+      defaultConfigPath(),
+    );
+    const without = await buildReviewCandidates(
+      vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        now: new Date("2026-06-02T10:00:00Z"),
+        configPath: defaultConfigPath(),
+      },
+      defaultConfigPath(),
+    );
     expect(withConfig.signal_novelty).toBeUndefined();
     expect(withConfig).toEqual(without);
   });

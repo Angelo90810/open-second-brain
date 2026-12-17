@@ -38,6 +38,7 @@
  * skips, so a second run over the same files applies nothing.
  */
 
+import type { PlatformDirsEnv } from "../paths/index.ts";
 import { readFileSync } from "node:fs";
 
 import { sanitiseTextField } from "../redactor.ts";
@@ -78,10 +79,10 @@ const MARKER_WRITEBACK_SURFACE = "marker write-back";
  * per-marker verdict so a refused target is one `refused` row rather
  * than an exception that aborts every marker after it.
  */
-function governanceRefusal(vault: string, relPath: string): string | null {
+function governanceRefusal(vault: string, relPath: string, configPath: string): string | null {
   try {
     assertStandingRulesNotTargeted(vault, relPath, MARKER_WRITEBACK_SURFACE);
-    governCallerNamedWritePath(vault, relPath, MARKER_WRITEBACK_SURFACE);
+    governCallerNamedWritePath(vault, relPath, MARKER_WRITEBACK_SURFACE, configPath);
     return null;
   } catch (err) {
     if (
@@ -195,6 +196,10 @@ export interface MarkerWritebackReport {
 }
 
 export interface MarkerWritebackOptions {
+  /** The machine config path host or entry code resolved. */
+  readonly configPath: string;
+  /** Platform directories of the host, for the note title resolution. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** Vault-relative note paths to scan for `set` markers. */
   readonly files: ReadonlyArray<string>;
   /** When `true`, write the mutations; when `false`, produce a dry-run report. */
@@ -240,7 +245,7 @@ export async function applyMarkerWritebacks(
   // `rewriteMarkers`, which takes an absolute path and no vault of its
   // own; this is the entry point that has one.
   if (opts.apply) assertVaultIdentityForWrite(vault);
-  const guardrailEnabled = loadGuardrailsConfigSafe(vault).marker_writeback;
+  const guardrailEnabled = loadGuardrailsConfigSafe(vault, opts.configPath).marker_writeback;
   if (opts.apply && !guardrailEnabled) {
     throw new MarkerWritebackGuardrailError(
       `marker write-back apply mode is off; enable guardrails.${MARKER_WRITEBACK_GUARDRAIL} in _brain.yaml`,
@@ -267,7 +272,7 @@ export async function applyMarkerWritebacks(
       // ---- 1. Resolve the target, fail-closed. -------------------------
       let resolvedPath: string;
       try {
-        resolvedPath = resolveNoteTarget(vault, rawTarget);
+        resolvedPath = resolveNoteTarget(vault, rawTarget, opts.platformDirsEnv, opts.configPath);
       } catch (err) {
         if (err instanceof NoteTitleResolutionError) {
           entries.push(
@@ -294,7 +299,7 @@ export async function applyMarkerWritebacks(
       // Before any read of the target: a refused target is reported, not
       // thrown, so one marker naming Brain machinery or a path outside the
       // declared write binding cannot abort the markers after it.
-      const refusal = governanceRefusal(vault, resolvedPath);
+      const refusal = governanceRefusal(vault, resolvedPath, opts.configPath);
       if (refusal !== null) {
         entries.push(
           makeEntry({
@@ -398,11 +403,16 @@ export async function applyMarkerWritebacks(
       // check and this write, and a refusal here is still a verdict about
       // THIS marker, not a reason to abandon the rest of the run.
       try {
-        assignNoteAttribute(vault, resolvedPath, {
-          field: normalizedField,
-          value: normalizedValue,
-          pack,
-        });
+        assignNoteAttribute(
+          vault,
+          resolvedPath,
+          {
+            field: normalizedField,
+            value: normalizedValue,
+            pack,
+          },
+          opts.configPath,
+        );
       } catch (err) {
         if (
           !(err instanceof GovernedPathWriteRefusedError) &&

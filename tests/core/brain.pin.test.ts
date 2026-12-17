@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,16 +35,20 @@ afterEach(() => {
 });
 
 function makePref(slug: string, pinned: boolean): string {
-  const r = writePreference(vault, {
-    slug,
-    topic: slug,
-    principle: `Rule for ${slug}`,
-    created_at: "2026-05-14T10:42:00Z",
-    unconfirmed_until: "2026-05-28T10:42:00Z",
-    status: "unconfirmed",
-    evidenced_by: [`[[sig-2026-05-13-${slug}]]`],
-    pinned,
-  });
+  const r = writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle: `Rule for ${slug}`,
+      created_at: "2026-05-14T10:42:00Z",
+      unconfirmed_until: "2026-05-28T10:42:00Z",
+      status: "unconfirmed",
+      evidenced_by: [`[[sig-2026-05-13-${slug}]]`],
+      pinned,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   return r.path;
 }
 
@@ -55,6 +61,7 @@ describe("setPinned — happy paths", () => {
     const res = setPinned(vault, "flippable", true, {
       now: new Date("2026-05-14T07:00:00Z"),
       agent: "claude",
+      configPath: defaultConfigPath(),
     });
     expect(res.changed).toBe(true);
     expect(res.path).toBe(path);
@@ -73,6 +80,7 @@ describe("setPinned — happy paths", () => {
     const path = makePref("unpinnable", true);
     const res = setPinned(vault, "unpinnable", false, {
       now: new Date("2026-05-14T08:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(res.changed).toBe(true);
     const reparsed = parsePreference(path);
@@ -87,11 +95,13 @@ describe("setPinned — happy paths", () => {
     makePref("either-form", false);
     const a = setPinned(vault, "pref-either-form", true, {
       now: new Date("2026-05-14T09:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(a.changed).toBe(true);
     // Idempotent path: prefixed form should still resolve to same file.
     const b = setPinned(vault, "either-form", true, {
       now: new Date("2026-05-14T09:00:01Z"),
+      configPath: defaultConfigPath(),
     });
     expect(b.changed).toBe(false);
   });
@@ -103,6 +113,7 @@ describe("setPinned — idempotency", () => {
 
     const res = setPinned(vault, "already-pinned", true, {
       now: new Date("2026-05-14T10:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(res.changed).toBe(false);
 
@@ -117,6 +128,7 @@ describe("setPinned — idempotency", () => {
     makePref("never-pinned", false);
     const res = setPinned(vault, "never-pinned", false, {
       now: new Date("2026-05-14T10:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(res.changed).toBe(false);
     const { entries } = parseLogDay(vault, "2026-05-14");
@@ -132,6 +144,7 @@ describe("setPinned — body preservation", () => {
 
     setPinned(vault, "preserve-body", true, {
       now: new Date("2026-05-14T10:00:00Z"),
+      configPath: defaultConfigPath(),
     });
 
     const after = readFileSync(path, "utf8");
@@ -142,11 +155,15 @@ describe("setPinned — body preservation", () => {
 
 describe("setPinned — error paths", () => {
   test("missing preference throws BrainPreferenceNotFoundError", () => {
-    expect(() => setPinned(vault, "does-not-exist", true)).toThrow(BrainPreferenceNotFoundError);
+    expect(() =>
+      setPinned(vault, "does-not-exist", true, { configPath: defaultConfigPath() }),
+    ).toThrow(BrainPreferenceNotFoundError);
   });
 
   test("empty pref_id throws", () => {
-    expect(() => setPinned(vault, "", true)).toThrow(/missing field|empty slug/);
+    expect(() => setPinned(vault, "", true, { configPath: defaultConfigPath() })).toThrow(
+      /missing field|empty slug/,
+    );
   });
 });
 

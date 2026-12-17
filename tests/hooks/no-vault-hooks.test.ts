@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Every hook on a machine with no vault (design D14, task 2.10): a hook
  * does the store-side part of its job and skips the vault part. Each one
@@ -8,6 +9,7 @@
  * catch-up, gaps, sub-agent context) have a behaviour test each; the
  * matrix runs every hook `hooks/hooks.json` registers.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -147,17 +149,21 @@ function registeredHooks(): string[] {
 describe("hooks with no vault", () => {
   test("active-inject injects the active context the store's folds render", async () => {
     env = noVaultEnv("o2b-hook-novault-active-");
-    writePreference(null, {
-      slug: "otters",
-      topic: "otters",
-      principle: "Always feed the otters first.",
-      created_at: "2026-11-01T00:00:00Z",
-      unconfirmed_until: "2026-11-02T00:00:00Z",
-      status: "confirmed",
-      confirmed_at: "2026-11-02T00:00:00Z",
-      evidenced_by: ["[[sig-x]]"],
-      confidence_value: 0.9,
-    });
+    writePreference(
+      null,
+      {
+        slug: "otters",
+        topic: "otters",
+        principle: "Always feed the otters first.",
+        created_at: "2026-11-01T00:00:00Z",
+        unconfirmed_until: "2026-11-02T00:00:00Z",
+        status: "confirmed",
+        confirmed_at: "2026-11-02T00:00:00Z",
+        evidenced_by: ["[[sig-x]]"],
+        confidence_value: 0.9,
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const cwd = join(env.parent, "work");
     mkdirSync(cwd, { recursive: true });
     const untouched = outsideSandbox(env);
@@ -468,17 +474,21 @@ describe("hooks with no vault", () => {
 
   test("subagent-inject hands a sub-agent the store's active context", async () => {
     env = noVaultEnv("o2b-hook-novault-subagent-");
-    writePreference(null, {
-      slug: "otters",
-      topic: "otters",
-      principle: "Always feed the otters first.",
-      created_at: "2026-11-01T00:00:00Z",
-      unconfirmed_until: "2026-11-02T00:00:00Z",
-      status: "confirmed",
-      confirmed_at: "2026-11-02T00:00:00Z",
-      evidenced_by: ["[[sig-x]]"],
-      confidence_value: 0.9,
-    });
+    writePreference(
+      null,
+      {
+        slug: "otters",
+        topic: "otters",
+        principle: "Always feed the otters first.",
+        created_at: "2026-11-01T00:00:00Z",
+        unconfirmed_until: "2026-11-02T00:00:00Z",
+        status: "confirmed",
+        confirmed_at: "2026-11-02T00:00:00Z",
+        evidenced_by: ["[[sig-x]]"],
+        confidence_value: 0.9,
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const cwd = join(env.parent, "work");
     mkdirSync(cwd, { recursive: true });
     const untouched = outsideSandbox(env);

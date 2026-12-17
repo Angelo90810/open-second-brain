@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * `o2b brain pulse name` (change pulse-project-names, design D2 and D7;
  * spec `pulse-board` "The owner names a project from a terminal"): the
@@ -22,7 +23,7 @@ import { tempDirs } from "../helpers/temp-dir.ts";
 import { withChangeText } from "../core/pulse/fixtures/change-text.ts";
 import { repoProject } from "../core/pulse/fixtures/project.ts";
 import { claimAndItem } from "../core/pulse/fixtures/records.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -73,6 +74,7 @@ function raise(folder: string, summary: string): void {
           session: null,
           authority: "agent",
         },
+        configPath: defaultConfigPath(),
       },
       withChangeText({ changes: [{ action: "raise", kind: "notice", summary }] }),
     ),

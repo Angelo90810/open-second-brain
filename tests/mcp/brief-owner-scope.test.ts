@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The `brain_brief` views that build their envelopes themselves - daily,
  * weekly, monthly and today - answer at the caller's enforced ownership
@@ -21,6 +22,7 @@
  * position a reader below local reach is already in.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,22 +107,26 @@ function setGate(mode: string | null): void {
 }
 
 function makePref(slug: string, owner?: string): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle: `principle for ${slug}`,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: BRAIN_PREFERENCE_STATUS.confirmed,
-    evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
-    confirmed_at: "2026-05-02T00:00:00Z",
-    applied_count: 1,
-    violated_count: 0,
-    last_evidence_at: "2026-05-02T00:00:00Z",
-    confidence: BRAIN_CONFIDENCE.high,
-    confidence_value: 0.8,
-    ...(owner !== undefined ? { owner } : {}),
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle: `principle for ${slug}`,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: BRAIN_PREFERENCE_STATUS.confirmed,
+      evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
+      confirmed_at: "2026-05-02T00:00:00Z",
+      applied_count: 1,
+      violated_count: 0,
+      last_evidence_at: "2026-05-02T00:00:00Z",
+      confidence: BRAIN_CONFIDENCE.high,
+      confidence_value: 0.8,
+      ...(owner !== undefined ? { owner } : {}),
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 function log(
@@ -496,7 +502,7 @@ describe("brain_brief view=digest answers the same caller as the digest resource
     // With no resolved identity nothing is narrowed, so the tool's render is
     // the renderer's own - the pre-gate output, byte for byte.
     expect(toolMarkdown).toBe(
-      renderDigest(vault, { storePagesIn, until: new Date(until) }).content,
+      renderDigest(vault, { storePagesIn, until: new Date(until) }, defaultConfigPath()).content,
     );
   });
 });
@@ -533,16 +539,20 @@ describe("the brain_brief report snapshots follow the caller's scope", () => {
       [SHARED, undefined],
       [OWNED_BY_A, OWNER_A],
     ] as const) {
-      writePreference(vault, {
-        slug,
-        topic: slug,
-        principle: `principle for ${slug}`,
-        created_at: CLOCK.anchor.toISOString(),
-        unconfirmed_until: until,
-        status: BRAIN_PREFERENCE_STATUS.unconfirmed,
-        evidenced_by: [`[[sig-${slug}]]`],
-        ...(owner !== undefined ? { owner } : {}),
-      });
+      writePreference(
+        vault,
+        {
+          slug,
+          topic: slug,
+          principle: `principle for ${slug}`,
+          created_at: CLOCK.anchor.toISOString(),
+          unconfirmed_until: until,
+          status: BRAIN_PREFERENCE_STATUS.unconfirmed,
+          evidenced_by: [`[[sig-${slug}]]`],
+          ...(owner !== undefined ? { owner } : {}),
+        },
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     }
     return until;
   }

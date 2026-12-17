@@ -55,6 +55,7 @@
  */
 
 import { existsSync, statSync } from "node:fs";
+import type { PlatformDirsEnv } from "../paths/index.ts";
 import { join } from "node:path";
 
 import { parseFrontmatter } from "../vault.ts";
@@ -118,6 +119,9 @@ export interface RetireDocumentCopyInput {
 }
 
 export interface RetireDocumentsOptions {
+  /** The machine config path host or entry code resolved. */
+  readonly configPath: string /** Platform directories of the host, for the review-disposition read. */;
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** Named on the audit record. Defaults to {@link DEFAULT_AGENT}. */
   readonly agent?: string;
   /** Injected clock for the audit stamps. */
@@ -227,7 +231,7 @@ function readCopyFacts(vault: string, pagePath: string): CopyFacts | null {
 export function retireDocumentCopies(
   vault: string,
   copies: ReadonlyArray<RetireDocumentCopyInput>,
-  opts: RetireDocumentsOptions = {},
+  opts: RetireDocumentsOptions,
 ): RetireDocumentsResult {
   // Write guard first - see the module header. This applier always
   // writes when called; the dry-run boundary lives in the hygiene plan.
@@ -260,7 +264,7 @@ export function retireDocumentCopies(
   // has been snapshotted or removed when it lands.
   const denyOpts: ResolveWriteDispositionOptions = opts.now !== undefined ? { now: opts.now } : {};
   for (const copy of copies) {
-    refuseDocumentDeny(vault, REVIEW_LANE.ingest, opts.subject, {
+    refuseDocumentDeny(vault, REVIEW_LANE.ingest, opts.platformDirsEnv, opts.subject, {
       target: copy.path,
       ...denyOpts,
     });
@@ -291,6 +295,7 @@ export function retireDocumentCopies(
     runRetirement,
     {
       ...(opts.now !== undefined ? { now: opts.now } : {}),
+      configPath: opts.configPath,
       blastRadius,
     },
   );
@@ -357,7 +362,7 @@ function retireOneCopy(
   // anyway would leave every leftover spelling resolving to the namesake
   // silently (review L5). The copy is refused BEFORE any write and stays
   // on disk - a refusal is one copy's collected failure.
-  if (basenameCollides(vault, linkTarget(copy.path), copy.path)) {
+  if (basenameCollides(vault, opts.configPath, linkTarget(copy.path), copy.path)) {
     throw new Error(
       `retirement refused, the copy stays in place: ${RETIRE_BASENAME_COLLISION_REFUSAL}: ${copy.path}`,
     );
@@ -365,7 +370,7 @@ function retireOneCopy(
   // Failure to write a file is collected in the report, not thrown - the
   // pass has already rewritten the files before it (the retargetWikilinks
   // argument, verbatim).
-  const wikilinks = retargetWikilinks(vault, [
+  const wikilinks = retargetWikilinks(vault, opts.configPath, [
     { from: linkTarget(copy.path), to: linkTarget(copy.canonical) },
   ]);
   // A retarget write that failed refuses the copy (review M7): retiring

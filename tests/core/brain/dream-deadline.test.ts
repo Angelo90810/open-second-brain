@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,19 +23,23 @@ afterEach(() => {
 });
 
 function seedTrial(slug: string, evidenceAt: string): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle: `Trial rule ${slug}`,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T08:00:00Z",
-    status: "unconfirmed",
-    evidenced_by: [],
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle: `Trial rule ${slug}`,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T08:00:00Z",
+      status: "unconfirmed",
+      evidenced_by: [],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   appendApplyEvidence(
     vault,
     { pref_id: slug, artifact: `Daily/${slug}.md`, result: "applied", agent: "test" },
-    { now: new Date(evidenceAt) },
+    { platformDirsEnv: processDirsEnv(), now: new Date(evidenceAt) },
   );
 }
 
@@ -41,7 +47,11 @@ describe("trial confirmation deadline", () => {
   test("evidence dated before the deadline confirms the trial", () => {
     seedTrial("before-deadline", "2026-05-08T07:00:00Z");
 
-    const result = dream(vault, { now: new Date("2026-05-08T10:00:00Z") });
+    const result = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date("2026-05-08T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
 
     expect(result.confirmed).toContain("pref-before-deadline");
     expect(parsePreference(preferencePath(vault, "before-deadline")).status).toBe("confirmed");
@@ -53,7 +63,11 @@ describe("trial confirmation deadline", () => {
   ])("evidence after the deadline stays counted and retires at the %s run", (label, now) => {
     seedTrial(`after-deadline-${label}`, "2026-05-08T09:00:00Z");
 
-    const result = dream(vault, { now: new Date(now) });
+    const result = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date(now),
+      configPath: defaultConfigPath(),
+    });
 
     expect(result.confirmed).not.toContain(`pref-after-deadline-${label}`);
     expect(result.retired).toContainEqual({

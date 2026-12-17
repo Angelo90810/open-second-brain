@@ -1,7 +1,9 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Review round 2 (CodeRabbit) on the forget verbs: each case reproduces one
  * finding, verb by verb, on the layout it concerns.
  */
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -113,8 +115,12 @@ function captureRecordId(e: StoreEnv, id: string): string {
 describe("4650588369: retire and expire resolve a store record address to its entity", () => {
   test("signal retire and expire by .brain-store/<partition>/<record id> and store:<partition>/<record id>", () => {
     const e = switchedNoTree("o2b-cr2-addr-");
-    const a = writeSignal(e.vault, signalInput("addr-retire"));
-    const b = writeSignal(e.vault, signalInput("addr-expire"));
+    const a = writeSignal(e.vault, signalInput("addr-retire"), {
+      platformDirsEnv: processDirsEnv(),
+    });
+    const b = writeSignal(e.vault, signalInput("addr-expire"), {
+      platformDirsEnv: processDirsEnv(),
+    });
     retireSignal(e.vault, `.brain-store/shared/${captureRecordId(e, a.id)}`, {
       reason: "old",
       now: NOW,
@@ -122,7 +128,9 @@ describe("4650588369: retire and expire resolve a store record address to its en
     expect(
       readSignals({ vault: e.vault }, { states: "all" }).find((s) => s.id === a.id)?.state,
     ).toBe("retired");
-    setExpiration(e.vault, `store:shared/${captureRecordId(e, b.id)}`, "2026-12-01");
+    setExpiration(e.vault, `store:shared/${captureRecordId(e, b.id)}`, "2026-12-01", {
+      configPath: defaultConfigPath(),
+    });
     expect(frontmatter(e, b.id)?.["expiration_date"]).toBe("2026-12-01");
   });
 });
@@ -131,7 +139,9 @@ describe("4650588445: a path names its own record, never another by its basename
   test("signal retire of Notes/<id>.md does not retire the inbox signal of that id", () => {
     const e = makeStoreEnv("o2b-cr2-retire-path-", { dualWrite: true });
     env = e;
-    const sig = writeSignal(e.vault, signalInput("same-name"));
+    const sig = writeSignal(e.vault, signalInput("same-name"), {
+      platformDirsEnv: processDirsEnv(),
+    });
     mkdirSync(join(e.vault, "Notes"), { recursive: true });
     writeFileSync(join(e.vault, "Notes", `${sig.id}.md`), "a note\n");
     expect(() => retireSignal(e.vault, `Notes/${sig.id}.md`, { reason: "x", now: NOW })).toThrow();
@@ -157,6 +167,7 @@ describe("4650588385: an ambiguity names only records the caller may read", () =
       path: "twin",
       reason: "r",
       readable: notPledges,
+      configPath: defaultConfigPath(),
     });
     expect(res.path).toBe("Brain/dead-ends/twin.md");
     expect(
@@ -169,6 +180,7 @@ describe("4650588385: an ambiguity names only records the caller may read", () =
         path: "twin",
         reason: "r",
         readable: () => true,
+        configPath: defaultConfigPath(),
       });
     } catch (err) {
       expect((err as Error).message).toContain("Brain/pledges/twin.md");
@@ -189,6 +201,7 @@ describe("4650588385: an ambiguity names only records the caller may read", () =
       path: "twin",
       reason: "r",
       readable: notPledges,
+      configPath: defaultConfigPath(),
     });
     expect(res.path).toBe("Brain/dead-ends/twin.md");
   });
@@ -198,12 +211,13 @@ describe("4650588389: a fenced store address and a ULID-shaped page name", () =>
   test("[[store:shared/<record id>]] resolves on an unswitched vault", () => {
     const e = makeStoreEnv("o2b-cr2-fence-", { dualWrite: true });
     env = e;
-    const sig = writeSignal(e.vault, signalInput("fenced"));
+    const sig = writeSignal(e.vault, signalInput("fenced"), { platformDirsEnv: processDirsEnv() });
     const res = tombstone({
       host: LIFECYCLE_HOST,
       vault: e.vault,
       path: `[[store:shared/${captureRecordId(e, sig.id)}]]`,
       reason: "r",
+      configPath: defaultConfigPath(),
     });
     expect(res.path).toBe(`Brain/inbox/${sig.id}.md`);
   });
@@ -214,9 +228,15 @@ describe("4650588389: a fenced store address and a ULID-shaped page name", () =>
     const name = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
     mkdirSync(join(e.vault, "Brain", "dead-ends"), { recursive: true });
     writeFrontmatter(join(e.vault, "Brain", "dead-ends", `${name}.md`), { kind: "x" }, "Body.");
-    expect(tombstone({ host: LIFECYCLE_HOST, vault: e.vault, path: name, reason: "r" }).path).toBe(
-      `Brain/dead-ends/${name}.md`,
-    );
+    expect(
+      tombstone({
+        host: LIFECYCLE_HOST,
+        vault: e.vault,
+        path: name,
+        reason: "r",
+        configPath: defaultConfigPath(),
+      }).path,
+    ).toBe(`Brain/dead-ends/${name}.md`);
   });
 });
 
@@ -224,7 +244,9 @@ describe("4650588394 and 4650588398: canonical vault root and containment", () =
   test("a vault reached through a link classifies its page by the vault-relative path", () => {
     const e = makeStoreEnv("o2b-cr2-linked-vault-", { dualWrite: true });
     env = e;
-    const sig = writeSignal(e.vault, signalInput("linked-vault"));
+    const sig = writeSignal(e.vault, signalInput("linked-vault"), {
+      platformDirsEnv: processDirsEnv(),
+    });
     const link = join(e.parent, "vault-link");
     symlinkSync(e.vault, link, "junction");
     const res = tombstone({
@@ -232,6 +254,7 @@ describe("4650588394 and 4650588398: canonical vault root and containment", () =
       vault: link,
       path: `Brain/inbox/${sig.id}.md`,
       reason: "r",
+      configPath: defaultConfigPath(),
     });
     expect(res.path).toBe(`Brain/inbox/${sig.id}.md`);
     // Classified as the signal it is: its record is dual-written.
@@ -256,6 +279,7 @@ describe("4650588394 and 4650588398: canonical vault root and containment", () =
         vault: e.vault,
         path: "sig-2026-11-20-escape",
         reason: "r",
+        configPath: defaultConfigPath(),
       }),
     ).toThrow(TombstoneError);
     expect(readFileSync(target, "utf8")).not.toContain("tombstoned");
@@ -283,6 +307,7 @@ describe("4650588402: a lane entry keeps the partition it lives in", () => {
       vault: e.vault,
       path: "Brain/.archives/abc.txt",
       reason: "r",
+      configPath: defaultConfigPath(),
     });
     const latest = records(e, "lane-entry").filter((r) => r.body["entry"] === "abc.txt");
     expect(latest.map((r) => r.partition)).toEqual(["shared", "shared"]);
@@ -292,7 +317,9 @@ describe("4650588402: a lane entry keeps the partition it lives in", () => {
 describe("4650588425 and 4650588432: temporal-replace is all or none", () => {
   test("a stored predecessor with a vault-note successor is refused before either is written", () => {
     const e = switchedNoTree("o2b-cr2-mixed-");
-    const a = writeSignal(e.vault, signalInput("mixed-pred"));
+    const a = writeSignal(e.vault, signalInput("mixed-pred"), {
+      platformDirsEnv: processDirsEnv(),
+    });
     mkdirSync(join(e.vault, "Notes"), { recursive: true });
     const note = join(e.vault, "Notes", "fact.md");
     writeFrontmatter(note, { kind: "note" }, "Fact.");
@@ -312,8 +339,16 @@ describe("4650588425 and 4650588432: temporal-replace is all or none", () => {
 
   test("an outranked predecessor leaves the successor unchanged", () => {
     const e = switchedNoTree("o2b-cr2-outranked-pair-");
-    writePreference(e.vault, prefInput("pred-rule"), { authority: "agent" });
-    writePreference(e.vault, prefInput("succ-rule"), { authority: "agent" });
+    writePreference(e.vault, prefInput("pred-rule"), {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
+    writePreference(e.vault, prefInput("succ-rule"), {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
     storeWrite(
       () =>
         preferenceStoreRecords("pref-pred-rule", { valid_until: "2027-01-01" }, "human", false, [
@@ -339,7 +374,11 @@ describe("4650588425 and 4650588432: temporal-replace is all or none", () => {
 describe("4650588377: correct appends no claim for a retirement that would not apply", () => {
   test("an outranked flatly-wrong correction is refused before the ledger, and a retry appends nothing", () => {
     const e = switchedNoTree("o2b-cr2-correct-ledger-");
-    writePreference(e.vault, prefInput("claimed-rule"), { authority: "agent" });
+    writePreference(e.vault, prefInput("claimed-rule"), {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
     storeWrite(
       () =>
         preferenceStoreRecords("pref-claimed-rule", { status: "confirmed" }, "human", false, [
@@ -370,6 +409,7 @@ describe("4650588377: correct appends no claim for a retirement that would not a
           flatlyWrong: true,
           dryRun: false,
           now: NOW,
+          configPath: defaultConfigPath(),
         }),
       ).toThrow(/not be applied|not applied/);
     }
@@ -380,7 +420,7 @@ describe("4650588377: correct appends no claim for a retirement that would not a
 describe("4650588450: tip takes a fenced store address", () => {
   test("[[store:<id>]] resolves the chain like store:<id>", () => {
     const e = switchedNoTree("o2b-cr2-tip-");
-    const a = writeSignal(e.vault, signalInput("tip-start"));
+    const a = writeSignal(e.vault, signalInput("tip-start"), { platformDirsEnv: processDirsEnv() });
     expect(resolveChainTipInVault(e.vault, `[[store:${a.id}]]`).resolvedAll).toBe(true);
   });
 });
@@ -388,8 +428,8 @@ describe("4650588450: tip takes a fenced store address", () => {
 describe("4650588455: an impossible calendar date is refused", () => {
   test("temporal-replace at 2026-13-01 writes nothing", () => {
     const e = switchedNoTree("o2b-cr2-date-");
-    const a = writeSignal(e.vault, signalInput("date-pred"));
-    const b = writeSignal(e.vault, signalInput("date-succ"));
+    const a = writeSignal(e.vault, signalInput("date-pred"), { platformDirsEnv: processDirsEnv() });
+    const b = writeSignal(e.vault, signalInput("date-succ"), { platformDirsEnv: processDirsEnv() });
     for (const at of ["2026-13-01", "2026-02-30"]) {
       expect(() =>
         temporalReplace({

@@ -1,9 +1,11 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Preference lifecycle writes on a switched machine: a slug brought back
  * carries none of the retired life's metadata (as the fresh page an
  * unswitched machine writes beside the retired one), and a retire stays in
  * the partition the fold holds the preference in.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 
@@ -50,13 +52,21 @@ test("a create over a retired fold entry starts with no retire metadata", () => 
     agent: "o2b",
     body: { authority: "human", vault_id: null, device: "dev-a" },
   });
-  const written = writePreference(env.vault, input, { authority: "agent" });
+  const written = writePreference(env.vault, input, {
+    platformDirsEnv: processDirsEnv(),
+    authority: "agent",
+    configPath: defaultConfigPath(),
+  });
   moveToRetired(env.vault, written.path, "stale-no-evidence", {
     now: new Date("2026-11-07T12:00:00Z"),
     retired_by: "@t",
     superseded_by: "pref-other",
   });
-  writePreference(env.vault, input, { authority: "agent" });
+  writePreference(env.vault, input, {
+    platformDirsEnv: processDirsEnv(),
+    authority: "agent",
+    configPath: defaultConfigPath(),
+  });
   const meta = storePreferenceMeta("again")?.meta ?? {};
   expect(meta["kind"]).toBe("brain-preference");
   for (const field of ["retired_at", "retired_reason", "retired_by", "superseded_by"]) {
@@ -76,13 +86,17 @@ test("a create over a retired fold entry carries no field of the old life", () =
   const written = writePreference(
     env.vault,
     { ...input, slug: "old", scope: "work", aliases: ["old-name"] },
-    { authority: "agent" },
+    { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
   );
   moveToRetired(env.vault, written.path, "stale-no-evidence", {
     now: new Date("2026-11-07T12:00:00Z"),
     retired_by: "@t",
   });
-  writePreference(env.vault, { ...input, slug: "old" }, { authority: "agent" });
+  writePreference(
+    env.vault,
+    { ...input, slug: "old" },
+    { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
+  );
   const meta = storePreferenceMeta("old")?.meta ?? {};
   expect(meta["scope"]).toBeUndefined();
   expect(meta["aliases"]).toBeUndefined();
@@ -112,7 +126,12 @@ test("an overwrite of a preference the fold holds as private stays in private", 
   writePreference(
     env.vault,
     { ...input, slug: "held", principle: "reworded" },
-    { authority: "agent", overwrite: true },
+    {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      overwrite: true,
+      configPath: defaultConfigPath(),
+    },
   );
   const sets = (partition: "shared" | "private") =>
     readPartition(join(env!.storeRoot, partition))
@@ -132,7 +151,11 @@ test("a preference the fold holds as private keeps its retire in private, and th
     agent: "o2b",
     body: { authority: "human", vault_id: null, device: "dev-a" },
   });
-  const written = writePreference(env.vault, { ...input, slug: "held" }, { authority: "agent" });
+  const written = writePreference(
+    env.vault,
+    { ...input, slug: "held" },
+    { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
+  );
   // A later record of the same preference sits in `private/` with no
   // `private:` field: the entity is private by partition alone.
   appendRecord(store, {
@@ -180,7 +203,11 @@ test("a page rewrite that drops a field clears it in the fold", () => {
     agent: "o2b",
     body: { authority: "human", vault_id: null, device: "dev-a" },
   });
-  writePreference(env.vault, { ...input, slug: "drop", scope: "work" }, { authority: "agent" });
+  writePreference(
+    env.vault,
+    { ...input, slug: "drop", scope: "work" },
+    { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
+  );
   const page = storePreferencePages(env.vault).find((p) => p.slug === "drop")!;
   expect(page.meta["scope"]).toBe("work");
   const { scope: _scope, ...next } = page.meta;
@@ -197,7 +224,11 @@ test("the timeline shows a retire the fold holds", () => {
     agent: "o2b",
     body: { authority: "human", vault_id: null, device: "dev-a" },
   });
-  const written = writePreference(env.vault, { ...input, slug: "gone" }, { authority: "agent" });
+  const written = writePreference(
+    env.vault,
+    { ...input, slug: "gone" },
+    { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
+  );
   moveToRetired(env.vault, written.path, "stale-no-evidence", {
     now: new Date(Date.now() - 3_600_000),
     retired_by: "@t",
@@ -217,8 +248,16 @@ test("a merge pointer to a live preference is resolved, and pref-x never points 
     agent: "o2b",
     body: { authority: "human", vault_id: null, device: "dev-a" },
   });
-  writePreference(env.vault, { ...input, slug: "keep" }, { authority: "agent" });
-  writePreference(env.vault, { ...input, slug: "drop" }, { authority: "agent" });
+  writePreference(
+    env.vault,
+    { ...input, slug: "keep" },
+    { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
+  );
+  writePreference(
+    env.vault,
+    { ...input, slug: "drop" },
+    { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
+  );
   setMergedInto(env.vault, "pref-drop", "pref-keep");
   expect(reportMergeChain(env.vault, "pref-drop").outcome).toBe("resolved");
   expect(reportMergeChain(env.vault, "pref-missing").outcome).toBe("dangling");

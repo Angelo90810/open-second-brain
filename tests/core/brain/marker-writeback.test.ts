@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Tests for the `@o2b set` marker write-back engine (today-operator-
  * surface, Task 6). Covers the report/apply mode contract, the
@@ -6,6 +7,7 @@
  * marker consumption, and idempotence.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -116,10 +118,12 @@ describe("report mode", () => {
     writeSource("Notes/journal.md", "@o2b set note=paper field=status value=queued");
 
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/journal.md"],
       apply: false,
       agent: "claude-dev-agent",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     expect(report.apply).toBe(false);
@@ -145,10 +149,12 @@ describe("report mode", () => {
     writeSource("Notes/journal.md", "@o2b set note=paper field=status value=queued");
 
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/journal.md"],
       apply: false,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(report.guardrailEnabled).toBe(false);
     expect(report.entries[0]!.status).toBe("would-apply");
@@ -164,10 +170,12 @@ describe("guardrail gate", () => {
     let caught: unknown;
     try {
       await applyMarkerWritebacks(vault, {
+        platformDirsEnv: processDirsEnv(),
         files: ["Notes/journal.md"],
         apply: true,
         agent: "a",
         now: NOW,
+        configPath: defaultConfigPath(),
       });
     } catch (err) {
       caught = err;
@@ -189,10 +197,12 @@ describe("apply mode - happy path", () => {
     writeSource("Notes/journal.md", "@o2b set note=paper field=status value=queued");
 
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/journal.md"],
       apply: true,
       agent: "claude-dev-agent",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     expect(report.apply).toBe(true);
@@ -225,16 +235,20 @@ describe("apply mode - happy path", () => {
     writeSource("Notes/journal.md", "@o2b set note=paper field=status value=queued");
 
     await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/journal.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     const second = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/journal.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     expect(second.entries).toHaveLength(0);
@@ -251,16 +265,20 @@ describe("apply mode - happy path", () => {
     writeSource("Notes/second.md", "@o2b set note=paper field=status value=finished");
 
     await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/first.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/second.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     expect(report.entries[0]!.priorValue).toBe("queued");
@@ -281,16 +299,20 @@ describe("apply mode - log redaction", () => {
     writeSource("Notes/second.md", "@o2b set note=paper field=status value=api_key=abcd1234");
 
     await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/first.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/second.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     expect(report.entries[0]!.status).toBe("applied");
@@ -344,10 +366,12 @@ describe("apply mode - cross-file line shift", () => {
     writeSource("Notes/b.md", "@o2b set note=Notes/a.md field=year value=2026");
 
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/a.md", "Notes/b.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     // Both markers applied.
@@ -374,10 +398,12 @@ describe("apply mode - cross-file line shift", () => {
 
     // A second run applies nothing: no entries, no new events.
     const second = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/a.md", "Notes/b.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(second.entries).toHaveLength(0);
     expect(second.appliedCount).toBe(0);
@@ -399,10 +425,12 @@ describe("apply mode - per-marker isolation", () => {
     );
 
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/journal.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     const ambiguous = report.entries.find((e) => e.rawTarget === "paper")!;
@@ -428,10 +456,12 @@ describe("apply mode - per-marker isolation", () => {
     writeSource("Notes/journal.md", "@o2b set note=paper field=rating value=5");
 
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/journal.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     expect(report.entries).toHaveLength(1);
@@ -454,10 +484,12 @@ describe("apply mode - per-marker isolation", () => {
     writeSource("Notes/journal.md", "@o2b set note=untyped field=status value=queued");
 
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Notes/journal.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
 
     expect(report.entries[0]!.status).toBe("invalid-field");
@@ -494,10 +526,12 @@ describe("governance refusals are per-marker verdicts", () => {
   test("report mode reports a refused target instead of promising the write", async () => {
     seed();
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Projects/journal.md"],
       apply: false,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(report.entries.map((e) => [e.rawTarget, e.status])).toEqual([
       ["Notes/outside.md", "refused"],
@@ -513,10 +547,12 @@ describe("governance refusals are per-marker verdicts", () => {
   test("apply mode refuses those markers and still applies the rest of the run", async () => {
     seed();
     const report = await applyMarkerWritebacks(vault, {
+      platformDirsEnv: processDirsEnv(),
       files: ["Projects/journal.md"],
       apply: true,
       agent: "a",
       now: NOW,
+      configPath: defaultConfigPath(),
     });
     expect(report.entries.map((e) => [e.rawTarget, e.status])).toEqual([
       ["Notes/outside.md", "refused"],
@@ -556,10 +592,12 @@ describe("apply mode - consumption failure surfaces applied-unconsumed", () => {
 
       try {
         const report = await applyMarkerWritebacks(vault, {
+          platformDirsEnv: processDirsEnv(),
           files: ["Locked/journal.md"],
           apply: true,
           agent: "a",
           now: NOW,
+          configPath: defaultConfigPath(),
         });
 
         // Honest partial status: not counted as a clean apply.

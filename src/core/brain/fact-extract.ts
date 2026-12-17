@@ -24,6 +24,7 @@
  */
 
 import { createHash } from "node:crypto";
+import type { PlatformDirsEnv } from "../paths/index.ts";
 
 import { appendLogEvent } from "./log.ts";
 import { isoDate, isoSecond } from "./time.ts";
@@ -226,11 +227,11 @@ export interface FactRouteHost {
     text: string,
     opts: { readonly denylist: ReadonlyArray<RegExp> },
   ) => { readonly durable: boolean; readonly reason: string | null };
-  readonly resolveDurabilityDenylist: () => ReadonlyArray<RegExp>;
+  readonly resolveDurabilityDenylist: (platformDirsEnv: PlatformDirsEnv) => ReadonlyArray<RegExp>;
   readonly writeSignal: (
     vault: string,
     input: RoutedFactSignal,
-    options: { readonly targetDir?: string },
+    options: { readonly targetDir?: string; readonly platformDirsEnv: PlatformDirsEnv },
   ) => { readonly id: string; readonly path: string };
 }
 
@@ -239,6 +240,8 @@ export interface RouteFactsInput {
   /** The durability gate and the signal writer (required; see {@link FactRouteHost}). */
   readonly host: FactRouteHost;
   readonly agent: string;
+  /** Platform directories of the host, for the durability denylist read. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   readonly now: Date;
   /** `<path-or-session>#<turn-id>` provenance pointer. */
   readonly sessionRef: string;
@@ -467,7 +470,11 @@ function unionAnchors(
  * value proposition is about. Runs ONLY on text that already passed
  * the capture boundary; both seams pin that order with tests.
  */
-export function routeExtractedFacts(vault: string, input: RouteFactsInput): RouteFactsResult {
+export function routeExtractedFacts(
+  vault: string,
+  input: RouteFactsInput,
+  configPath: string,
+): RouteFactsResult {
   if (
     typeof input.host?.classifyDurability !== "function" ||
     typeof input.host.resolveDurabilityDenylist !== "function" ||
@@ -512,7 +519,7 @@ export function routeExtractedFacts(vault: string, input: RouteFactsInput): Rout
   let ambientWriteback = input.ambientWriteback ?? true;
   let ambientTtlDays = input.ambientTtlDays ?? 0;
   if (input.ambientWriteback === undefined || input.ambientTtlDays === undefined) {
-    const guardrails = loadGuardrailsConfigSafe(vault);
+    const guardrails = loadGuardrailsConfigSafe(vault, configPath);
     if (input.ambientWriteback === undefined) ambientWriteback = guardrails.ambient_writeback;
     if (input.ambientTtlDays === undefined) ambientTtlDays = guardrails.ambient_ttl_days;
   }
@@ -566,7 +573,7 @@ export function routeExtractedFacts(vault: string, input: RouteFactsInput): Rout
   let durabilityDenylist: ReadonlyArray<RegExp> = input.durabilityDenylist ?? [];
   if (input.durabilityDenylist === undefined && !input.dryRun) {
     try {
-      durabilityDenylist = input.host.resolveDurabilityDenylist();
+      durabilityDenylist = input.host.resolveDurabilityDenylist(input.platformDirsEnv);
     } catch {
       durabilityDenylist = [];
     }
@@ -665,7 +672,10 @@ export function routeExtractedFacts(vault: string, input: RouteFactsInput): Rout
             : {}),
           ...(anchors.length > 0 ? { raw: `entities: ${anchors.join(", ")}` } : {}),
         },
-        targetDir !== undefined ? { targetDir } : {},
+        {
+          ...(targetDir !== undefined ? { targetDir } : {}),
+          platformDirsEnv: input.platformDirsEnv,
+        },
       );
       input.dedup.set(hash, { id: result.id, path: result.path });
       created++;

@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Concurrent keyed evidence on a switched machine (review finding R2A-1):
  * processes applying the same idempotency key at once count it once. The
@@ -7,6 +8,7 @@
  * shared instant, the discipline of `pinned-concurrency.test.ts`.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,7 +51,7 @@ test(
         status: "unconfirmed",
         evidenced_by: [],
       },
-      { authority: "agent" },
+      { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
     );
     const script = join(env.vault, "..", "evidence-writer.ts");
     const module = join(import.meta.dir, "../../../src/core/brain/apply-evidence.ts");
@@ -57,11 +59,13 @@ test(
       script,
       [
         `import { appendApplyEvidence } from ${JSON.stringify(module)};`,
+        `import { processDirsEnv } from ${JSON.stringify(join(import.meta.dir, "../../../src/core/platform-dirs.ts"))};`,
         "const [vault, keys, startAt] = process.argv.slice(2);",
         "while (Date.now() < Number(startAt)) Bun.sleepSync(1);",
         "for (let k = 0; k < Number(keys); k++) {",
         "  appendApplyEvidence(vault, { pref_id: 'race', artifact: `[[work-${k}]]`,",
-        "    result: 'applied', agent: 'tester', idempotency_key: `key-${k}` });",
+        "    result: 'applied', agent: 'tester', idempotency_key: `key-${k}` },",
+        "    { platformDirsEnv: processDirsEnv() });",
         "}",
       ].join("\n"),
       "utf8",

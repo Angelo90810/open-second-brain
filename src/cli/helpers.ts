@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../core/config.ts";
 /**
  * Shared CLI utilities used across subcommand modules.
  */
@@ -180,6 +181,10 @@ export function reindexStartInput(): ReindexStartInput {
         protectToOwner: request.protectToOwner,
         platformDirsEnv: request.platformDirsEnv,
       });
+    },
+    spawnFreshen: async (args) => {
+      const { spawnFreshenChild } = await import("../core/maintenance/o2b-command.ts");
+      spawnFreshenChild(args);
     },
   };
 }

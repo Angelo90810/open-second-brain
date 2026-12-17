@@ -119,6 +119,7 @@ describe("planRepair", () => {
       readIndexStamp: attestationIndexStamp,
       protectToOwner: restrictToOwner,
       env: process.env,
+      configPath: defaultConfigPath(),
     });
     expect(plan.fixes).toEqual([]);
     expect(plan.unfixable).toEqual([]);
@@ -131,6 +132,7 @@ describe("planRepair", () => {
       readIndexStamp: attestationIndexStamp,
       protectToOwner: restrictToOwner,
       env: process.env,
+      configPath: defaultConfigPath(),
     });
     const wal = plan.fixes.filter((f) => f.code === REPAIR_CODE.walGap);
     expect(wal).toHaveLength(1);
@@ -139,20 +141,25 @@ describe("planRepair", () => {
   });
 
   test("detects a dead evidenced_by as an applicable orphaned-reference fix", () => {
-    writePreference(tmp, {
-      slug: "alpha",
-      topic: "alpha",
-      principle: "rule",
-      created_at: "2026-05-14T10:00:00Z",
-      unconfirmed_until: "2026-05-28T10:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: ["[[sig-never-existed]]"],
-    });
+    writePreference(
+      tmp,
+      {
+        slug: "alpha",
+        topic: "alpha",
+        principle: "rule",
+        created_at: "2026-05-14T10:00:00Z",
+        unconfirmed_until: "2026-05-28T10:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: ["[[sig-never-existed]]"],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const plan = planRepair(tmp, {
       platformDirsEnv: processDirsEnv(),
       readIndexStamp: attestationIndexStamp,
       protectToOwner: restrictToOwner,
       env: process.env,
+      configPath: defaultConfigPath(),
     });
     const orphan = plan.fixes.filter((f) => f.code === REPAIR_CODE.orphanedReference);
     expect(orphan).toHaveLength(1);
@@ -161,20 +168,25 @@ describe("planRepair", () => {
   });
 
   test("does not prune an evidenced_by link that points outside the Brain id space", () => {
-    writePreference(tmp, {
-      slug: "beta",
-      topic: "beta",
-      principle: "rule",
-      created_at: "2026-05-14T10:00:00Z",
-      unconfirmed_until: "2026-05-28T10:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: ["[[src/some/code.ts]]"],
-    });
+    writePreference(
+      tmp,
+      {
+        slug: "beta",
+        topic: "beta",
+        principle: "rule",
+        created_at: "2026-05-14T10:00:00Z",
+        unconfirmed_until: "2026-05-28T10:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: ["[[src/some/code.ts]]"],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const plan = planRepair(tmp, {
       platformDirsEnv: processDirsEnv(),
       readIndexStamp: attestationIndexStamp,
       protectToOwner: restrictToOwner,
       env: process.env,
+      configPath: defaultConfigPath(),
     });
     expect(plan.fixes.filter((f) => f.code === REPAIR_CODE.orphanedReference)).toEqual([]);
   });
@@ -194,6 +206,7 @@ describe("planRepair", () => {
       readIndexStamp: attestationIndexStamp,
       protectToOwner: restrictToOwner,
       env: process.env,
+      configPath: defaultConfigPath(),
     });
     const dup = plan.unfixable.find((u) => u.code === "duplicate-id");
     expect(dup).toBeDefined();
@@ -212,6 +225,7 @@ describe("applyRepair - dry run", () => {
       env: process.env,
       dryRun: true,
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(out.dryRun).toBe(true);
     expect(out.applied.length).toBe(1);
@@ -230,6 +244,7 @@ describe("applyRepair - apply", () => {
       env: process.env,
       dryRun: false,
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(out.dryRun).toBe(false);
     expect(out.applied.some((f) => f.code === REPAIR_CODE.walGap)).toBe(true);
@@ -244,21 +259,26 @@ describe("applyRepair - apply", () => {
       env: process.env,
       dryRun: false,
       now: new Date("2026-07-18T12:05:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(again.applied).toEqual([]);
     expect(countRepairEvents()).toBe(1);
   });
 
   test("prunes a dead evidenced_by and logs one typed event per fix", () => {
-    writePreference(tmp, {
-      slug: "gamma",
-      topic: "gamma",
-      principle: "rule",
-      created_at: "2026-05-14T10:00:00Z",
-      unconfirmed_until: "2026-05-28T10:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: ["[[sig-never-existed]]"],
-    });
+    writePreference(
+      tmp,
+      {
+        slug: "gamma",
+        topic: "gamma",
+        principle: "rule",
+        created_at: "2026-05-14T10:00:00Z",
+        unconfirmed_until: "2026-05-28T10:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: ["[[sig-never-existed]]"],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const out = applyRepair(tmp, {
       platformDirsEnv: processDirsEnv(),
       readIndexStamp: attestationIndexStamp,
@@ -266,6 +286,7 @@ describe("applyRepair - apply", () => {
       env: process.env,
       dryRun: false,
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(out.applied.some((f) => f.code === REPAIR_CODE.orphanedReference)).toBe(true);
     expect(countRepairEvents()).toBe(1);
@@ -280,6 +301,7 @@ describe("applyRepair - apply", () => {
       env: process.env,
       dryRun: false,
       now: new Date("2026-07-18T12:05:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(again.applied).toEqual([]);
     expect(countRepairEvents()).toBe(1);
@@ -301,6 +323,7 @@ describe("applyRepair - apply", () => {
       protectToOwner: restrictToOwner,
       env: process.env,
       dryRun: false,
+      configPath: defaultConfigPath(),
     });
     expect(out.needsReview.some((f) => f.target.includes("retired_by"))).toBe(true);
     expect(out.applied).toEqual([]);
@@ -321,6 +344,7 @@ describe("applyRepair - apply", () => {
       env: process.env,
       dryRun: true,
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(preview.applied.length).toBe(1);
     const seenPath = preview.applied[0]!.target;
@@ -338,6 +362,7 @@ describe("applyRepair - apply", () => {
       consent: "interactive-yes",
       approvedTargets: [seenPath],
       now: new Date("2026-07-18T12:00:05Z"),
+      configPath: defaultConfigPath(),
     });
     // The approved fix landed; the unseen one did not.
     expect(out.applied.length).toBe(1);
@@ -354,6 +379,7 @@ describe("applyRepair - apply", () => {
       env: process.env,
       dryRun: false,
       now: new Date("2026-07-18T12:00:10Z"),
+      configPath: defaultConfigPath(),
     });
     expect(next.applied.length).toBe(1);
     expect(readFileSync(unseenPath, "utf8")).toContain("interrupted");
@@ -371,6 +397,7 @@ describe("applyRepair - consent receipt (t_b6bcd984)", () => {
       dryRun: false,
       consent: "yes-flag",
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(out.applied.length).toBe(1);
     const events = repairEvents();
@@ -388,6 +415,7 @@ describe("applyRepair - consent receipt (t_b6bcd984)", () => {
       dryRun: false,
       consent: "caller-apply",
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(repairEvents()[0]!.body["consent"]).toBe("caller-apply");
   });
@@ -402,6 +430,7 @@ describe("applyRepair - consent receipt (t_b6bcd984)", () => {
       dryRun: true,
       consent: "yes-flag",
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(out.dryRun).toBe(true);
     expect(countRepairEvents()).toBe(0);
@@ -417,6 +446,7 @@ describe("applyRepair - consent receipt (t_b6bcd984)", () => {
       dryRun: false,
       consent: "yes-flag",
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(out.applied.length).toBe(1);
     expect(out.consent).toBe("yes-flag");
@@ -435,6 +465,7 @@ describe("applyRepair - consent receipt (t_b6bcd984)", () => {
       dryRun: false,
       consent: "interactive-yes",
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(first.applied.length).toBe(1);
     const again = applyRepair(tmp, {
@@ -445,6 +476,7 @@ describe("applyRepair - consent receipt (t_b6bcd984)", () => {
       dryRun: false,
       consent: "interactive-yes",
       now: new Date("2026-07-18T12:05:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(again.applied).toEqual([]);
     expect(again.consent).toBe("unchanged");
@@ -462,6 +494,7 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
       env: process.env,
       dryRun: true,
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     expect(out.applied.length).toBe(1);
     const diff = out.applied[0]!.diff!;
@@ -477,23 +510,27 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
   });
 
   test("the prune leaves a fenced example of the dead link in place", () => {
-    writePreference(tmp, {
-      slug: "fenced",
-      topic: "fenced",
-      principle: "rule",
-      created_at: "2026-05-14T10:00:00Z",
-      unconfirmed_until: "2026-05-28T10:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: ["[[sig-never-existed]]"],
-      howToApply: [
-        "Cite like this:",
-        "",
-        "```md",
-        "## Origin",
-        "- [[sig-never-existed]]",
-        "```",
-      ].join("\n"),
-    });
+    writePreference(
+      tmp,
+      {
+        slug: "fenced",
+        topic: "fenced",
+        principle: "rule",
+        created_at: "2026-05-14T10:00:00Z",
+        unconfirmed_until: "2026-05-28T10:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: ["[[sig-never-existed]]"],
+        howToApply: [
+          "Cite like this:",
+          "",
+          "```md",
+          "## Origin",
+          "- [[sig-never-existed]]",
+          "```",
+        ].join("\n"),
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     applyRepair(tmp, {
       platformDirsEnv: processDirsEnv(),
       readIndexStamp: attestationIndexStamp,
@@ -501,6 +538,7 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
       env: process.env,
       dryRun: false,
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     const text = readFileSync(join(brainDirs(tmp).preferences, "pref-fenced.md"), "utf8");
     expect(text).not.toMatch(/^## Origin\n\n- \[\[sig-never-existed\]\]/m);
@@ -508,15 +546,19 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
   });
 
   test("the evidence-prune preview diffs the pruned frontmatter", () => {
-    writePreference(tmp, {
-      slug: "delta",
-      topic: "delta",
-      principle: "rule",
-      created_at: "2026-05-14T10:00:00Z",
-      unconfirmed_until: "2026-05-28T10:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: ["[[sig-never-existed]]"],
-    });
+    writePreference(
+      tmp,
+      {
+        slug: "delta",
+        topic: "delta",
+        principle: "rule",
+        created_at: "2026-05-14T10:00:00Z",
+        unconfirmed_until: "2026-05-28T10:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: ["[[sig-never-existed]]"],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const out = applyRepair(tmp, {
       platformDirsEnv: processDirsEnv(),
       readIndexStamp: attestationIndexStamp,
@@ -524,6 +566,7 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
       env: process.env,
       dryRun: true,
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     const fix = out.applied.find((f) => f.code === REPAIR_CODE.orphanedReference);
     expect(fix).toBeDefined();
@@ -542,15 +585,19 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
     // change and the write lands a third. The page starts canonical (the
     // writer's shape, so the doctor detects it) and is then
     // de-canonicalized at the byte level.
-    writePreference(tmp, {
-      slug: "noncanon",
-      topic: "noncanon",
-      principle: "rule",
-      created_at: "2026-05-14T10:00:00Z",
-      unconfirmed_until: "2026-05-28T10:00:00Z",
-      status: "unconfirmed",
-      evidenced_by: ["[[sig-never-existed]]"],
-    });
+    writePreference(
+      tmp,
+      {
+        slug: "noncanon",
+        topic: "noncanon",
+        principle: "rule",
+        created_at: "2026-05-14T10:00:00Z",
+        unconfirmed_until: "2026-05-28T10:00:00Z",
+        status: "unconfirmed",
+        evidenced_by: ["[[sig-never-existed]]"],
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     const page = join(brainDirs(tmp).preferences, "pref-noncanon.md");
     const canonical = readFileSync(page, "utf8");
     const noncanonical = canonical
@@ -566,6 +613,7 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
       env: process.env,
       dryRun: true,
       now: new Date("2026-07-18T12:00:00Z"),
+      configPath: defaultConfigPath(),
     });
     const fix = out.applied.find((f) => f.code === REPAIR_CODE.orphanedReference);
     expect(fix).toBeDefined();
@@ -589,6 +637,7 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
       dryRun: false,
       consent: "yes-flag",
       now: new Date("2026-07-18T12:00:05Z"),
+      configPath: defaultConfigPath(),
     });
     const landed = readFileSync(page, "utf8");
     expect(landed).toContain("topic: noncanon");
@@ -602,6 +651,7 @@ describe("applyRepair - dry-run diff preview (t_b6bcd984)", () => {
       env: process.env,
       dryRun: true,
       now: new Date("2026-07-18T12:00:10Z"),
+      configPath: defaultConfigPath(),
     });
     expect(settled.applied).toEqual([]);
     expect(landed).not.toBe(rawBefore);

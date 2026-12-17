@@ -6,6 +6,7 @@
  * place a wrong verb in the output would cost real bytes.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +15,7 @@ import { dirname, join } from "node:path";
 import { bootstrapBrain } from "../../src/core/brain/init.ts";
 import { appendLogEvent } from "../../src/core/brain/log.ts";
 import { recordNoteWrite, storeBeforeImage } from "../../src/core/brain/notes/write-record.ts";
-import { writeImagePath } from "../../src/core/brain/paths.ts";
+import { writeImagePath } from "../../src/core/state/machine-state-paths.ts";
 import { BRAIN_LOG_EVENT_KIND } from "../../src/core/brain/types.ts";
 import { runCli } from "../helpers/run-cli.ts";
 import { splitPosixShellWords } from "../helpers/posix-shell-words.ts";
@@ -273,6 +274,7 @@ describe("o2b brain writes revert", () => {
     if (before !== null) storeBeforeImage(vault, before);
     writeFileSync(abs, opts.bytes);
     recordNoteWrite(vault, {
+      platformDirsEnv: processDirsEnv(),
       op: before === null ? "create" : "update",
       target: opts.target,
       before: before === null ? null : { bytes: before },

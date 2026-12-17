@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../../core/config.ts";
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import {
   NOTE_REVERT_ACTION,
   NoteRevertError,
@@ -470,7 +472,16 @@ function printApply(
   digest: string,
   json: boolean,
 ): number {
-  const result = applyNoteRevert(vault, selector, digest, withDestructiveSnapshot);
+  const result = applyNoteRevert(
+    vault,
+    selector,
+    digest,
+    (vault, reason, op, opts) =>
+      withDestructiveSnapshot(vault, reason, op, { ...opts, configPath: defaultConfigPath() }),
+    {
+      platformDirsEnv: processDirsEnv(),
+    },
+  );
   if (json) {
     okJson({
       snapshot: { ...result.snapshot },

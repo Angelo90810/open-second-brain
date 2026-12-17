@@ -9,6 +9,7 @@
  * missing / already-processed id is a typed error, never a silent no-op.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -68,34 +69,44 @@ const URL_FACT: ExtractedFact = { family: "url", text: "https://techmeat.dev", l
 
 describe("routeExtractedFacts staging decision", () => {
   test("write_approval disabled writes to inbox (no pending dir touched)", () => {
-    const res = routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [URL_FACT],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "s#1",
-      dedup: new Map<string, DedupIndexEntry>(),
-      writeApprovalEnabled: false,
-    });
+    const res = routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [URL_FACT],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "s#1",
+        dedup: new Map<string, DedupIndexEntry>(),
+        writeApprovalEnabled: false,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(res.created).toBe(1);
     expect(names(brainDirs(vault).inbox).length).toBe(1);
     expect(names(brainDirs(vault).pending).length).toBe(0);
   });
 
   test("write_approval enabled stages to pending, inbox stays empty", () => {
-    const res = routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [URL_FACT],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "s#1",
-      dedup: new Map<string, DedupIndexEntry>(),
-      writeApprovalEnabled: true,
-    });
+    const res = routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [URL_FACT],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "s#1",
+        dedup: new Map<string, DedupIndexEntry>(),
+        writeApprovalEnabled: true,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(res.created).toBe(1);
     expect(names(brainDirs(vault).pending).length).toBe(1);
     expect(names(brainDirs(vault).inbox).length).toBe(0);
@@ -105,28 +116,38 @@ describe("routeExtractedFacts staging decision", () => {
     // Same input routed to two fresh vaults: one to inbox (disabled), one to
     // pending (enabled). The documents must be identical byte-for-byte.
     const inboxVault = makeVault();
-    routeExtractedFacts(inboxVault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [URL_FACT],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "s#1",
-      dedup: new Map(),
-      writeApprovalEnabled: false,
-    });
-    routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [URL_FACT],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "s#1",
-      dedup: new Map(),
-      writeApprovalEnabled: true,
-    });
+    routeExtractedFacts(
+      inboxVault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [URL_FACT],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "s#1",
+        dedup: new Map(),
+        writeApprovalEnabled: false,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
+    routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [URL_FACT],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "s#1",
+        dedup: new Map(),
+        writeApprovalEnabled: true,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     const inboxName = names(brainDirs(inboxVault).inbox)[0]!;
     const pendingName = names(brainDirs(vault).pending)[0]!;
     expect(pendingName).toBe(inboxName);
@@ -144,20 +165,30 @@ describe("routeExtractedFacts staging decision", () => {
       dedup: new Map<string, DedupIndexEntry>(),
     };
     expect(() =>
-      routeExtractedFacts(vault, {
-        host: FACT_ROUTE_HOST,
-        ...base,
-        configPath: "",
-        env: process.env,
-      }),
+      routeExtractedFacts(
+        vault,
+        {
+          host: FACT_ROUTE_HOST,
+          ...base,
+          configPath: "",
+          env: process.env,
+          platformDirsEnv: processDirsEnv(),
+        },
+        defaultConfigPath(),
+      ),
     ).toThrow(TypeError);
     expect(() =>
-      routeExtractedFacts(vault, {
-        host: FACT_ROUTE_HOST,
-        ...base,
-        configPath: defaultConfigPath(),
-        env: undefined as unknown as Readonly<Record<string, string | undefined>>,
-      }),
+      routeExtractedFacts(
+        vault,
+        {
+          host: FACT_ROUTE_HOST,
+          ...base,
+          configPath: defaultConfigPath(),
+          env: undefined as unknown as Readonly<Record<string, string | undefined>>,
+          platformDirsEnv: processDirsEnv(),
+        },
+        defaultConfigPath(),
+      ),
     ).toThrow(TypeError);
     expect(names(brainDirs(vault).inbox)).toEqual([]);
     expect(names(brainDirs(vault).pending)).toEqual([]);
@@ -166,17 +197,21 @@ describe("routeExtractedFacts staging decision", () => {
 
 describe("stagePendingSignal", () => {
   test("writes the identical frontmatter document into Brain/pending/", () => {
-    const res = stagePendingSignal(vault, {
-      topic: "fact-url",
-      signal: "positive",
-      agent: "claude-dev-agent",
-      principle: "https://techmeat.dev",
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "fact-url",
-      source_type: "extracted",
-      dedup_hash: "abc123",
-    });
+    const res = stagePendingSignal(
+      vault,
+      {
+        topic: "fact-url",
+        signal: "positive",
+        agent: "claude-dev-agent",
+        principle: "https://techmeat.dev",
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "fact-url",
+        source_type: "extracted",
+        dedup_hash: "abc123",
+      },
+      processDirsEnv(),
+    );
     expect(res.id).toBe("sig-2026-07-18-fact-url");
     expect(existsSync(res.path)).toBe(true);
     expect(res.path.startsWith(brainDirs(vault).pending)).toBe(true);
@@ -185,17 +220,21 @@ describe("stagePendingSignal", () => {
 
 describe("listPending", () => {
   test("returns the staged signals with their coordinates", () => {
-    stagePendingSignal(vault, {
-      topic: "fact-url",
-      signal: "positive",
-      agent: "claude-dev-agent",
-      principle: "https://techmeat.dev",
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "fact-url",
-      source_type: "extracted",
-      dedup_hash: "abc123",
-    });
+    stagePendingSignal(
+      vault,
+      {
+        topic: "fact-url",
+        signal: "positive",
+        agent: "claude-dev-agent",
+        principle: "https://techmeat.dev",
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "fact-url",
+        source_type: "extracted",
+        dedup_hash: "abc123",
+      },
+      processDirsEnv(),
+    );
     const items = listPending(vault);
     expect(items.length).toBe(1);
     expect(items[0]!.id).toBe("sig-2026-07-18-fact-url");
@@ -210,18 +249,22 @@ describe("listPending", () => {
 describe("applyPending", () => {
   test("moves a staged signal into inbox unchanged (anchors + dedup hash)", () => {
     // Stage a signal carrying an entity anchor body + dedup hash.
-    const staged = stagePendingSignal(vault, {
-      topic: "fact-url",
-      signal: "positive",
-      agent: "claude-dev-agent",
-      principle: "https://techmeat.dev",
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "fact-url",
-      source_type: "extracted",
-      dedup_hash: "hash-xyz",
-      raw: "entities: ent-projects-techmeat",
-    });
+    const staged = stagePendingSignal(
+      vault,
+      {
+        topic: "fact-url",
+        signal: "positive",
+        agent: "claude-dev-agent",
+        principle: "https://techmeat.dev",
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "fact-url",
+        source_type: "extracted",
+        dedup_hash: "hash-xyz",
+        raw: "entities: ent-projects-techmeat",
+      },
+      processDirsEnv(),
+    );
     const before = readFileSync(staged.path, "utf8");
 
     const applied = applyPending(vault, staged.id);
@@ -241,15 +284,19 @@ describe("applyPending", () => {
   });
 
   test("applying twice is a typed error the second time", () => {
-    const staged = stagePendingSignal(vault, {
-      topic: "fact-url",
-      signal: "positive",
-      agent: "claude-dev-agent",
-      principle: "https://techmeat.dev",
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "fact-url",
-    });
+    const staged = stagePendingSignal(
+      vault,
+      {
+        topic: "fact-url",
+        signal: "positive",
+        agent: "claude-dev-agent",
+        principle: "https://techmeat.dev",
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "fact-url",
+      },
+      processDirsEnv(),
+    );
     applyPending(vault, staged.id);
     expect(() => applyPending(vault, staged.id)).toThrow(PendingSignalNotFoundError);
   });
@@ -257,15 +304,19 @@ describe("applyPending", () => {
 
 describe("rejectPending", () => {
   test("moves a staged signal to retired with retire-shaped frontmatter", () => {
-    const staged = stagePendingSignal(vault, {
-      topic: "fact-url",
-      signal: "positive",
-      agent: "claude-dev-agent",
-      principle: "https://techmeat.dev",
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "fact-url",
-    });
+    const staged = stagePendingSignal(
+      vault,
+      {
+        topic: "fact-url",
+        signal: "positive",
+        agent: "claude-dev-agent",
+        principle: "https://techmeat.dev",
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "fact-url",
+      },
+      processDirsEnv(),
+    );
     const rejected = rejectPending(vault, staged.id, "not useful", { now: NOW });
     expect(existsSync(staged.path)).toBe(false);
     expect(rejected.path.startsWith(brainDirs(vault).retired)).toBe(true);

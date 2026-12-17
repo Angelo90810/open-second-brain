@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../core/config.ts";
 /**
  * The evidence and observation tools (task 3.19): `brain_apply_evidence`,
  * `brain_observed_use` and `brain_note`, the three record writers of the
@@ -6,6 +7,7 @@
  * registry, which preserves the public FEEDBACK_TOOLS surface.
  */
 
+import { processDirsEnv } from "../../core/platform-dirs.ts";
 import "../../core/board/dream-operations.ts";
 import { contextRecordOrigin } from "./shared.ts";
 import {
@@ -101,6 +103,7 @@ export async function toolBrainApplyEvidence(
   const readable = readableAtContextReachOrUndefined(ctx);
   try {
     const res = appendApplyEvidence(vault, input, {
+      platformDirsEnv: processDirsEnv(),
       role: BRAIN_ROLES.applier,
       ...(readable !== undefined ? { readable } : {}),
     });
@@ -213,7 +216,7 @@ export async function toolBrainNote(
       topicPlan = planNoteTopic(
         topicName,
         origin.project ?? null,
-        ctx.configPath ?? undefined,
+        ctx.configPath ?? defaultConfigPath(),
         vault,
       );
     } catch (err) {
@@ -225,6 +228,7 @@ export async function toolBrainNote(
   let res;
   try {
     res = appendBrainNote({
+      platformDirsEnv: processDirsEnv(),
       vault: vault,
       text: rawText,
       ...(agentArg ? { agent: agentArg } : {}),

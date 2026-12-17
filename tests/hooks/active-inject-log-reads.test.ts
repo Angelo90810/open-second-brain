@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The session start hook on a store-only machine reads the store log once
  * (the dream digest notice, the active and the lessons digests share one
@@ -5,6 +6,7 @@
  * the store before (`src/core/store/verified-prefixes.ts`) with the same
  * injected context.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -92,14 +94,18 @@ function storeOnlyWithEvidence(): StoreEnv {
         status: "confirmed",
         evidenced_by: [],
       },
-      { authority: "agent" },
+      { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
     );
-    appendApplyEvidence(e.vault, {
-      pref_id: `pref-${slug}`,
-      artifact: "[[notes/a]]",
-      agent: "claude",
-      result: "applied",
-    });
+    appendApplyEvidence(
+      e.vault,
+      {
+        pref_id: `pref-${slug}`,
+        artifact: "[[notes/a]]",
+        agent: "claude",
+        result: "applied",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
   }
   return e;
 }
@@ -133,12 +139,16 @@ describe("active-inject on a store-only machine", () => {
       // the log for as long as the hook runs, as the session's own
       // capture does beside it.
       while (running()) {
-        appendApplyEvidence(e.vault, {
-          pref_id: "pref-alpha",
-          artifact: "[[notes/b]]",
-          agent: "claude",
-          result: "applied",
-        });
+        appendApplyEvidence(
+          e.vault,
+          {
+            pref_id: "pref-alpha",
+            artifact: "[[notes/b]]",
+            agent: "claude",
+            result: "applied",
+          },
+          { platformDirsEnv: processDirsEnv() },
+        );
         appended += 1;
         // oxlint-disable-next-line no-await-in-loop -- one append at a time, until the hook exits
         await Bun.sleep(1);

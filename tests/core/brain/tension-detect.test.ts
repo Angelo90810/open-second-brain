@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Tests for `detectTensionsInVault` - the production entry point that
  * scans the configured note corpus (`notes.read_paths`) and persists
@@ -5,6 +6,7 @@
  * t_0e3f2bee). Before this wiring the detector had no production caller.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,9 +65,11 @@ describe("detectTensionsInVault", () => {
   test("scans the configured note corpus and persists a tension", () => {
     seedContradictoryCorpus();
     const res = detectTensionsInVault(vault, {
+      platformDirsEnv: processDirsEnv(),
       noteWalk: TENSION_NOTE_WALK,
       resolveAgentName,
       agent: "tester",
+      configPath: defaultConfigPath(),
     });
     expect(res.scannedFiles).toBe(2);
     expect(res.created).toBe(1);
@@ -85,14 +89,18 @@ describe("detectTensionsInVault", () => {
   test("re-detection refreshes the existing tension instead of duplicating", () => {
     seedContradictoryCorpus();
     detectTensionsInVault(vault, {
+      platformDirsEnv: processDirsEnv(),
       noteWalk: TENSION_NOTE_WALK,
       resolveAgentName,
       agent: "tester",
+      configPath: defaultConfigPath(),
     });
     const second = detectTensionsInVault(vault, {
+      platformDirsEnv: processDirsEnv(),
       noteWalk: TENSION_NOTE_WALK,
       resolveAgentName,
       agent: "tester",
+      configPath: defaultConfigPath(),
     });
     expect(second.created).toBe(0);
     expect(second.updated).toBe(1);
@@ -114,9 +122,11 @@ describe("detectTensionsInVault", () => {
       "---\nid: note-spaces\n---\nNever use tabs for indentation in source files.\n",
     );
     const res = detectTensionsInVault(vault, {
+      platformDirsEnv: processDirsEnv(),
       noteWalk: TENSION_NOTE_WALK,
       resolveAgentName,
       agent: "tester",
+      configPath: defaultConfigPath(),
     });
     expect(res.created).toBe(1);
     const persisted = listTensions(vault);
@@ -130,9 +140,11 @@ describe("detectTensionsInVault", () => {
     writeMd("Notes/tabs.md", "Always use tabs.\n");
     writeMd("Notes/spaces.md", "Never use tabs.\n");
     const res = detectTensionsInVault(vault, {
+      platformDirsEnv: processDirsEnv(),
       noteWalk: TENSION_NOTE_WALK,
       resolveAgentName,
       agent: "tester",
+      configPath: defaultConfigPath(),
     });
     expect(res.scannedFiles).toBe(0);
     expect(res.created).toBe(0);
@@ -144,9 +156,11 @@ describe("detectTensionsInVault", () => {
     writeMd("Notes/a.md", "---\nid: note-a\n---\nAlways use tabs for indentation here.\n");
     writeMd("Notes/b.md", "---\nid: note-b\n---\nAlways use tabs for indentation here too.\n");
     const res = detectTensionsInVault(vault, {
+      platformDirsEnv: processDirsEnv(),
       noteWalk: TENSION_NOTE_WALK,
       resolveAgentName,
       agent: "tester",
+      configPath: defaultConfigPath(),
     });
     expect(res.scannedFiles).toBe(2);
     expect(res.created).toBe(0);
@@ -163,9 +177,11 @@ describe("detectTensionsInVault", () => {
       "---\nid: pref-spaces\n---\nNever use tabs for indentation.\n",
     );
     const res = detectTensionsInVault(vault, {
+      platformDirsEnv: processDirsEnv(),
       noteWalk: TENSION_NOTE_WALK,
       resolveAgentName,
       agent: "tester",
+      configPath: defaultConfigPath(),
     });
     expect(res.scannedFiles).toBe(1);
     expect(res.created).toBe(0);

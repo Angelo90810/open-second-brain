@@ -79,15 +79,19 @@ beforeEach(() => {
   forgetMachineStateCache();
   atomicWriteFileSync(configPath, `vault: ${vault}\n`);
   bootstrapBrain(vault, { configPath });
-  writeSignal(vault, {
-    topic: "legacy",
-    signal: "positive",
-    agent: "@a",
-    principle: "A legacy signal to migrate",
-    created_at: "2026-11-17T09:00:00.000Z",
-    date: "2026-11-17",
-    slug: "legacy-signal",
-  });
+  writeSignal(
+    vault,
+    {
+      topic: "legacy",
+      signal: "positive",
+      agent: "@a",
+      principle: "A legacy signal to migrate",
+      created_at: "2026-11-17T09:00:00.000Z",
+      date: "2026-11-17",
+      slug: "legacy-signal",
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
 });
 
 afterEach(async () => {
@@ -152,12 +156,15 @@ async function start(): Promise<string | null> {
     configPath,
     background: true,
   });
-  collectRuntimeNotices(vault, {
-    platformDirsEnv: processDirsEnv(),
-    protectToOwner: restrictToOwner,
+  collectRuntimeNotices(
+    vault,
+    {
+      platformDirsEnv: processDirsEnv(),
+      protectToOwner: restrictToOwner,
+      oneTime: true,
+    },
     configPath,
-    oneTime: true,
-  });
+  );
   return result.migrationSpawn;
 }
 

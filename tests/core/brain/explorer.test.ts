@@ -100,6 +100,7 @@ describe("collectExplorerData", () => {
         applied_count: 5,
         confidence: BRAIN_CONFIDENCE.high,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     writePreference(
       vault,
@@ -107,6 +108,7 @@ describe("collectExplorerData", () => {
         status: BRAIN_PREFERENCE_STATUS.unconfirmed,
         confirmed_at: null,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     writePreference(
       vault,
@@ -115,9 +117,13 @@ describe("collectExplorerData", () => {
         applied_count: 2,
         violated_count: 3,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     // Create a fourth pref and retire it.
-    writePreference(vault, basePref("dead"));
+    writePreference(vault, basePref("dead"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const deadPath = join(vault, "Brain", "preferences", "pref-dead.md");
     moveToRetired(vault, deadPath, BRAIN_RETIRED_REASON.staleNoEvidence, {
       now: new Date("2026-05-10T00:00:00Z"),
@@ -138,7 +144,10 @@ describe("collectExplorerData", () => {
 
   test("supersedes edge: from a pref pointing at a retired", () => {
     // First, write a base pref and retire it.
-    writePreference(vault, basePref("old", { topic: "shared" }));
+    writePreference(vault, basePref("old", { topic: "shared" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     moveToRetired(
       vault,
       join(vault, "Brain", "preferences", "pref-old.md"),
@@ -157,6 +166,7 @@ describe("collectExplorerData", () => {
         status: BRAIN_PREFERENCE_STATUS.unconfirmed,
         confirmed_at: null,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     const g = collectExplorerData(vault, { ...hostInputs() });
     const supersedesEdges = g.edges.filter((e) => e.kind === "supersedes");
@@ -166,7 +176,10 @@ describe("collectExplorerData", () => {
   });
 
   test("wikilink edges between preferences land as kind 'wikilink'; signal refs excluded", () => {
-    writePreference(vault, basePref("a"));
+    writePreference(vault, basePref("a"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     // Cross-pref wikilink via `evidenced_by` — `principle` is a
     // frontmatter field, not body content, so wikilinks inside it
     // do not feed the backlink index. Real cross-pref refs in this
@@ -177,6 +190,7 @@ describe("collectExplorerData", () => {
       basePref("b", {
         evidenced_by: ["[[pref-a]]", "[[sig-foo]]"],
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     const g = collectExplorerData(vault, { ...hostInputs() });
     const wlEdges = g.edges.filter((e) => e.kind === "wikilink");
@@ -189,7 +203,10 @@ describe("collectExplorerData", () => {
   });
 
   test("typed semantics metadata projects onto explorer nodes and edges", () => {
-    writePreference(vault, basePref("base"));
+    writePreference(vault, basePref("base"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writePreference(
       vault,
       basePref("semantic", {
@@ -197,6 +214,7 @@ describe("collectExplorerData", () => {
         memory_branch: "research",
         depends_on: ["[[pref-base]]"],
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
 
     const g = collectExplorerData(vault, { ...hostInputs() });
@@ -212,8 +230,14 @@ describe("collectExplorerData", () => {
   });
 
   test("output is byte-identical across two runs (modulo generated_at)", () => {
-    writePreference(vault, basePref("alpha", { applied_count: 2 }));
-    writePreference(vault, basePref("beta"));
+    writePreference(vault, basePref("alpha", { applied_count: 2 }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("beta"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const g1 = collectExplorerData(vault, { ...hostInputs() });
     const g2 = collectExplorerData(vault, { ...hostInputs() });
     // Strip the timestamp before comparing.
@@ -233,6 +257,7 @@ describe("collectExplorerData", () => {
         confidence: BRAIN_CONFIDENCE.low,
         confidence_value: null,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     const g = collectExplorerData(vault, { ...hostInputs() });
     const node = g.nodes.find((n) => n.id === "pref-legacy");
@@ -241,11 +266,20 @@ describe("collectExplorerData", () => {
   });
 
   test("backlink_count matches buildBacklinkIndex output", () => {
-    writePreference(vault, basePref("target"));
+    writePreference(vault, basePref("target"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     // Two sources, both reaching target via `evidenced_by` (the
     // canonical inter-pref reference field).
-    writePreference(vault, basePref("source1", { evidenced_by: ["[[pref-target]]"] }));
-    writePreference(vault, basePref("source2", { evidenced_by: ["[[pref-target]]"] }));
+    writePreference(vault, basePref("source1", { evidenced_by: ["[[pref-target]]"] }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("source2", { evidenced_by: ["[[pref-target]]"] }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const g = collectExplorerData(vault, { ...hostInputs() });
     const node = g.nodes.find((n) => n.id === "pref-target");
     const expected = backlinkCount(buildBacklinkIndex(vault), "pref-target");
@@ -259,9 +293,18 @@ describe("collectExplorerData", () => {
   });
 
   test("stable ordering: nodes by (kind, id); edges by (source, target, kind)", () => {
-    writePreference(vault, basePref("b-pref"));
-    writePreference(vault, basePref("a-pref"));
-    writePreference(vault, basePref("c-pref"));
+    writePreference(vault, basePref("b-pref"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("a-pref"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("c-pref"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     moveToRetired(
       vault,
       join(vault, "Brain", "preferences", "pref-c-pref.md"),
@@ -283,7 +326,10 @@ describe("collectExplorerData", () => {
 
 describe("renderExportedHtml", () => {
   test("substitutes the placeholder exactly once with parseable JSON", () => {
-    writePreference(vault, basePref("foo"));
+    writePreference(vault, basePref("foo"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const g = collectExplorerData(vault, { ...hostInputs() });
     const html = renderExportedHtml(g);
     expect(html.includes("__GRAPH_JSON__")).toBe(false);
@@ -304,6 +350,7 @@ describe("renderExportedHtml", () => {
       basePref("dollars", {
         principle: "Money is $100 or $$abc — keep this exact",
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     const g = collectExplorerData(vault, { ...hostInputs() });
     const html = renderExportedHtml(g);
@@ -321,6 +368,7 @@ describe("renderExportedHtml", () => {
       basePref("script-close", {
         principle: "Never let </script><script>bad()</script> split the data block",
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     const g = collectExplorerData(vault, { ...hostInputs() });
     const html = renderExportedHtml(g);
@@ -339,7 +387,10 @@ describe("renderExportedHtml", () => {
   // These tests guard against accidental DOM removal during future
   // template edits.
   test("template ships keyboard-accessible listbox markup", () => {
-    writePreference(vault, basePref("a11y"));
+    writePreference(vault, basePref("a11y"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const html = renderExportedHtml(collectExplorerData(vault, { ...hostInputs() }));
     expect(html).toContain('id="node-list"');
     expect(html).toContain('role="listbox"');
@@ -349,7 +400,10 @@ describe("renderExportedHtml", () => {
   });
 
   test("template wires localStorage layout persistence", () => {
-    writePreference(vault, basePref("store"));
+    writePreference(vault, basePref("store"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const html = renderExportedHtml(collectExplorerData(vault, { ...hostInputs() }));
     expect(html).toContain("o2b-explorer-layout:");
     expect(html).toContain("STORAGE_KEY");
@@ -363,7 +417,10 @@ describe("renderExportedHtml", () => {
   // execution test, this regex check is the cheapest way to keep
   // the rename honest.
   test("keyboard handlers reference only live identifiers", () => {
-    writePreference(vault, basePref("kb"));
+    writePreference(vault, basePref("kb"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const html = renderExportedHtml(collectExplorerData(vault, { ...hostInputs() }));
     expect(html).not.toContain("visibleNodesSorted(");
     expect(html).not.toContain("focusedNodeId");
@@ -399,15 +456,20 @@ describe("buildLiveServer JSON routes", () => {
     });
     const server = buildLiveServer(vault, 0, {
       ...hostInputs(),
+      configPath: defaultConfigPath(),
       doctorPass: (target, options) =>
-        runDoctor(target, {
-          ...hostInputs(),
-          readIndexStamp: attestationIndexStamp,
-          configPath: defaultConfigPath(),
-          env: process.env,
-          ...options,
-          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        }),
+        runDoctor(
+          target,
+          {
+            ...hostInputs(),
+            readIndexStamp: attestationIndexStamp,
+            configPath: defaultConfigPath(),
+            env: process.env,
+            ...options,
+            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          },
+          defaultConfigPath(),
+        ),
     });
     try {
       const first = await fetch(new URL("/counts.json", server.url));
@@ -441,7 +503,10 @@ describe("buildLiveServer JSON routes", () => {
   });
 
   test("serves /status.json from the operator snapshot with configPath threaded through", async () => {
-    writePreference(vault, basePref("routed"));
+    writePreference(vault, basePref("routed"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     // The active profile is read from the profiles registry beside the
     // config path, so it is the observable for the additive options
     // object reaching buildOperatorSnapshot.
@@ -453,14 +518,18 @@ describe("buildLiveServer JSON routes", () => {
     const server = buildLiveServer(vault, 0, {
       ...hostInputs(),
       doctorPass: (target, options) =>
-        runDoctor(target, {
-          ...hostInputs(),
-          readIndexStamp: attestationIndexStamp,
-          configPath: defaultConfigPath(),
-          env: process.env,
-          ...options,
-          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        }),
+        runDoctor(
+          target,
+          {
+            ...hostInputs(),
+            readIndexStamp: attestationIndexStamp,
+            configPath: defaultConfigPath(),
+            env: process.env,
+            ...options,
+            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          },
+          defaultConfigPath(),
+        ),
       configPath,
     });
     try {
@@ -477,19 +546,24 @@ describe("buildLiveServer JSON routes", () => {
     } finally {
       await server.close();
     }
-    // Without the options object no config path reaches the snapshot,
-    // so the profile lookup reads as none.
+    // The default machine config names no profile, so the profile lookup
+    // reads as none.
     const bare = buildLiveServer(vault, 0, {
       ...hostInputs(),
+      configPath: defaultConfigPath(),
       doctorPass: (target, options) =>
-        runDoctor(target, {
-          ...hostInputs(),
-          readIndexStamp: attestationIndexStamp,
-          configPath: defaultConfigPath(),
-          env: process.env,
-          ...options,
-          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        }),
+        runDoctor(
+          target,
+          {
+            ...hostInputs(),
+            readIndexStamp: attestationIndexStamp,
+            configPath: defaultConfigPath(),
+            env: process.env,
+            ...options,
+            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          },
+          defaultConfigPath(),
+        ),
     });
     try {
       const res = await fetch(new URL("/status.json", bare.url));
@@ -503,15 +577,20 @@ describe("buildLiveServer JSON routes", () => {
   test("unknown routes still answer 404", async () => {
     const server = buildLiveServer(vault, 0, {
       ...hostInputs(),
+      configPath: defaultConfigPath(),
       doctorPass: (target, options) =>
-        runDoctor(target, {
-          ...hostInputs(),
-          readIndexStamp: attestationIndexStamp,
-          configPath: defaultConfigPath(),
-          env: process.env,
-          ...options,
-          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        }),
+        runDoctor(
+          target,
+          {
+            ...hostInputs(),
+            readIndexStamp: attestationIndexStamp,
+            configPath: defaultConfigPath(),
+            env: process.env,
+            ...options,
+            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          },
+          defaultConfigPath(),
+        ),
     });
     try {
       const res = await fetch(new URL("/nope.json", server.url));
@@ -530,15 +609,20 @@ describe("buildLiveServer JSON routes", () => {
     writeFileSync(join(vault, "Brain", "reports"), "not a directory");
     const server = buildLiveServer(vault, 0, {
       ...hostInputs(),
+      configPath: defaultConfigPath(),
       doctorPass: (target, options) =>
-        runDoctor(target, {
-          ...hostInputs(),
-          readIndexStamp: attestationIndexStamp,
-          configPath: defaultConfigPath(),
-          env: process.env,
-          ...options,
-          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        }),
+        runDoctor(
+          target,
+          {
+            ...hostInputs(),
+            readIndexStamp: attestationIndexStamp,
+            configPath: defaultConfigPath(),
+            env: process.env,
+            ...options,
+            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          },
+          defaultConfigPath(),
+        ),
     });
     try {
       const res = await fetch(new URL("/counts.json", server.url));
@@ -558,15 +642,20 @@ describe("buildLiveServer JSON routes", () => {
     // graph route and the new JSON routes alike.
     const server = buildLiveServer(vault, 0, {
       ...hostInputs(),
+      configPath: defaultConfigPath(),
       doctorPass: (target, options) =>
-        runDoctor(target, {
-          ...hostInputs(),
-          readIndexStamp: attestationIndexStamp,
-          configPath: defaultConfigPath(),
-          env: process.env,
-          ...options,
-          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        }),
+        runDoctor(
+          target,
+          {
+            ...hostInputs(),
+            readIndexStamp: attestationIndexStamp,
+            configPath: defaultConfigPath(),
+            env: process.env,
+            ...options,
+            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          },
+          defaultConfigPath(),
+        ),
     });
     try {
       const refusedOn = async (route: string): Promise<{ status: number; error: string }> => {
@@ -599,15 +688,20 @@ describe("buildLiveServer JSON routes", () => {
     // build the operator snapshot.
     const server = buildLiveServer(vault, 0, {
       ...hostInputs(),
+      configPath: defaultConfigPath(),
       doctorPass: (target, options) =>
-        runDoctor(target, {
-          ...hostInputs(),
-          readIndexStamp: attestationIndexStamp,
-          configPath: defaultConfigPath(),
-          env: process.env,
-          ...options,
-          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        }),
+        runDoctor(
+          target,
+          {
+            ...hostInputs(),
+            readIndexStamp: attestationIndexStamp,
+            configPath: defaultConfigPath(),
+            env: process.env,
+            ...options,
+            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          },
+          defaultConfigPath(),
+        ),
     });
     try {
       const crossSite = await fetch(new URL("/status.json", server.url), {
@@ -630,18 +724,26 @@ describe("buildLiveServer JSON routes", () => {
   });
 
   test("a loopback Host name with any port is accepted", async () => {
-    writePreference(vault, basePref("hosted"));
+    writePreference(vault, basePref("hosted"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const server = buildLiveServer(vault, 0, {
       ...hostInputs(),
+      configPath: defaultConfigPath(),
       doctorPass: (target, options) =>
-        runDoctor(target, {
-          ...hostInputs(),
-          readIndexStamp: attestationIndexStamp,
-          configPath: defaultConfigPath(),
-          env: process.env,
-          ...options,
-          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-        }),
+        runDoctor(
+          target,
+          {
+            ...hostInputs(),
+            readIndexStamp: attestationIndexStamp,
+            configPath: defaultConfigPath(),
+            env: process.env,
+            ...options,
+            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          },
+          defaultConfigPath(),
+        ),
     });
     try {
       const servedWith = async (host: string): Promise<number> => {

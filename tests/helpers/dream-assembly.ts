@@ -2,6 +2,7 @@
  * Test adapters for the dream assembly operations that take host inputs:
  * each wrapper supplies the production host operation the caller would.
  */
+import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 import * as check from "../../src/core/brain/dream-trigger/check.ts";
 import type { DreamDayCheckOptions } from "../../src/core/brain/dream-trigger/check.ts";
 import * as lane from "../../src/core/brain/maintenance/lane-tasks.ts";
@@ -54,19 +55,21 @@ export function buildLaneTasks(
   return lane.buildLaneTasks({
     ...options,
     o2bCommand: options.o2bCommand ?? o2bCommand,
-    dreamHost: options.dreamHost ?? dreamPassHost(BOARD_HOST),
+    dreamHost: options.dreamHost ?? dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS),
   });
 }
 
 export function prepareClosedQuestions(
   vault: string | null,
-  options: Omit<decide.PrepareClosedQuestionsOptions, "o2bCommand"> & {
+  options: Omit<decide.PrepareClosedQuestionsOptions, "o2bCommand" | "boardHost"> & {
     o2bCommand?: decide.PrepareClosedQuestionsOptions["o2bCommand"];
+    boardHost?: decide.PrepareClosedQuestionsOptions["boardHost"];
   },
 ): Promise<Awaited<ReturnType<typeof decide.prepareClosedQuestions>>> {
   return decide.prepareClosedQuestions(vault, {
     ...options,
     o2bCommand: options.o2bCommand ?? o2bCommand,
+    boardHost: options.boardHost ?? BOARD_HOST,
   });
 }
 

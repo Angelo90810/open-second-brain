@@ -8,6 +8,7 @@
  * malformed lines; rendering is deterministic.
  */
 
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import {
   type EditHistoryEntry,
 } from "../../../../src/core/brain/lifecycle/edit-history.ts";
 import { preferenceHistoryPath } from "../../../../src/core/brain/paths.ts";
+import { resolveAppendShardId } from "../../../../src/core/brain/ledger-shards.ts";
 import { withDeviceId } from "../../../helpers/device-id.ts";
 
 let vault: string;
@@ -45,10 +47,15 @@ const entry = (over: Partial<EditHistoryEntry>): EditHistoryEntry => ({
 
 describe("appendEditHistory / readEditHistory", () => {
   test("appends entries and round-trips them", () => {
-    appendEditHistory(vault, "tabs", [
-      entry({ revision: 1, field: "principle" }),
-      entry({ revision: 1, field: "scope", before: null, after: "coding" }),
-    ]);
+    appendEditHistory(
+      vault,
+      "tabs",
+      [
+        entry({ revision: 1, field: "principle" }),
+        entry({ revision: 1, field: "scope", before: null, after: "coding" }),
+      ],
+      processDirsEnv(),
+    );
     const read = readEditHistory(vault, "tabs");
     expect(read.length).toBe(2);
     expect(read[0]!.field).toBe("principle");
@@ -56,17 +63,20 @@ describe("appendEditHistory / readEditHistory", () => {
   });
 
   test("is idempotent per (revision, field, after)", () => {
-    appendEditHistory(vault, "tabs", [entry({})]);
-    const appended = appendEditHistory(vault, "tabs", [entry({})]);
+    appendEditHistory(vault, "tabs", [entry({})], processDirsEnv());
+    const appended = appendEditHistory(vault, "tabs", [entry({})], processDirsEnv());
     expect(appended).toBe(0);
     expect(readEditHistory(vault, "tabs").length).toBe(1);
   });
 
   test("a later revision touching the same field is a new entry", () => {
-    appendEditHistory(vault, "tabs", [entry({ revision: 1 })]);
-    appendEditHistory(vault, "tabs", [
-      entry({ revision: 2, before: "use spaces", after: "use 2-space indent" }),
-    ]);
+    appendEditHistory(vault, "tabs", [entry({ revision: 1 })], processDirsEnv());
+    appendEditHistory(
+      vault,
+      "tabs",
+      [entry({ revision: 2, before: "use spaces", after: "use 2-space indent" })],
+      processDirsEnv(),
+    );
     expect(readEditHistory(vault, "tabs").length).toBe(2);
   });
 
@@ -75,7 +85,7 @@ describe("appendEditHistory / readEditHistory", () => {
   });
 
   test("read skips malformed lines", () => {
-    const path = preferenceHistoryPath(vault, "tabs");
+    const path = preferenceHistoryPath(vault, "tabs", resolveAppendShardId());
     writeFileSync(
       path,
       [
@@ -115,10 +125,20 @@ describe("renderEditHistory", () => {
 describe("edit-history per-device shards (t_774dea61)", () => {
   test("two devices write two shard files and reads merge both, dedupe included", () => {
     withDeviceId("a", () =>
-      appendEditHistory(vault, "alpha", [entry({ revision: 1, after: "spaces" })]),
+      appendEditHistory(
+        vault,
+        "alpha",
+        [entry({ revision: 1, after: "spaces" })],
+        processDirsEnv(),
+      ),
     );
     withDeviceId("b", () =>
-      appendEditHistory(vault, "alpha", [entry({ revision: 2, after: "tabs again" })]),
+      appendEditHistory(
+        vault,
+        "alpha",
+        [entry({ revision: 2, after: "tabs again" })],
+        processDirsEnv(),
+      ),
     );
     // A shard of one device carries no revision 2; a plain read of it
     // would not dedupe a cross-device replay, so the merged read must
@@ -131,7 +151,12 @@ describe("edit-history per-device shards (t_774dea61)", () => {
     );
 
     const replay = withDeviceId("b", () =>
-      appendEditHistory(vault, "alpha", [entry({ revision: 1, after: "spaces" })]),
+      appendEditHistory(
+        vault,
+        "alpha",
+        [entry({ revision: 1, after: "spaces" })],
+        processDirsEnv(),
+      ),
     );
     expect(replay).toBe(0);
     const merged = readEditHistory(vault, "alpha");

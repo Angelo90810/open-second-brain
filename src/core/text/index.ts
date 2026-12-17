@@ -1,3 +1,5 @@
+export { normalizeCitationName, parseCitations } from "./citation-markers.ts";
+export type { CitationMarker, CitationParseResult, MalformedCitation } from "./citation-markers.ts";
 export { fencedLineMask } from "./fenced-lines.ts";
 export type { FrontmatterMap, FrontmatterValue } from "./frontmatter.ts";
 export { nearestName } from "./nearest-name.ts";
@@ -30,3 +32,6 @@ export {
 } from "./session-scope.ts";
 export { TAG_RE, extractTagValues, isObsidianTagValue, stripCode } from "./tags.ts";
 export { TAG_VALUE_RULE_TEXT, TagSyntaxError, requireObsidianTagValue } from "./tag-value.ts";
+export { chunkTokenStarts, countChunkTokens } from "./chunk-tokens.ts";
+export { compareVersions, parseVersion } from "./semver.ts";
+export type { SemVer } from "./semver.ts";

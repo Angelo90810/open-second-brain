@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The answer-time quote check on a vault switched to the store, with its
  * legacy `Brain/` tree removed, through the real entry points: the
@@ -13,6 +14,7 @@
  * then all read `note-unavailable`; each is now judged against the bullet
  * text the session start delivered for it, which the ledger keeps.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -106,17 +108,21 @@ test("set on a switched vault, the quote check finds the session start's notes a
   env = makeStoreEnv("o2b-quote-switched-", { legacyTree: false });
   switchDevice(env.storeRoot);
   expect(existsSync(join(env.vault, "Brain"))).toBe(false);
-  writePreference(env.vault, {
-    slug: "otters-first",
-    topic: "otters-first",
-    principle: RULE,
-    created_at: "2026-11-01T00:00:00Z",
-    unconfirmed_until: "2026-11-02T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-11-02T00:00:00Z",
-    evidenced_by: ["[[sig-x]]"],
-    confidence_value: 0.9,
-  });
+  writePreference(
+    env.vault,
+    {
+      slug: "otters-first",
+      topic: "otters-first",
+      principle: RULE,
+      created_at: "2026-11-01T00:00:00Z",
+      unconfirmed_until: "2026-11-02T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-11-02T00:00:00Z",
+      evidenced_by: ["[[sig-x]]"],
+      confidence_value: 0.9,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 
   // One after another: each write reads the settings the one before wrote.
   const sets = [];

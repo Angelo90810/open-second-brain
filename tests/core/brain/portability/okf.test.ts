@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Open Knowledge Format (OKF) export / import round-trip
  * (Brain Portability & Interop suite, Unit C).
@@ -10,6 +11,7 @@
  * frontmatter) survives a re-export.
  */
 
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1419,7 +1421,12 @@ describe("v0.2 import acceptance", () => {
 
       const pack = readKnowledgePack(packDir);
       expect(pack.integrity.verified).toBe(true);
-      const result = installKnowledgePack(dest, pack);
+      const result = installKnowledgePack(
+        dest,
+        pack,
+        { platformDirsEnv: processDirsEnv() },
+        defaultConfigPath(),
+      );
       expect(result.pages.written).toEqual([`${OKF_REVIEW_REL}/Notes/runbook.md`]);
       expect(existsSync(join(dest, OKF_REVIEW_REL, "Notes", "runbook.md"))).toBe(true);
     } finally {

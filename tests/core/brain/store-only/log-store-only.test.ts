@@ -23,7 +23,8 @@ import {
   MAINTENANCE_VERDICT,
 } from "../../../../src/core/brain/maintenance/journal.ts";
 import { buildForgetPlan } from "../../../../src/core/brain/governance/forget-plan.ts";
-import { hookAuditDir, logJsonlPath, logPath } from "../../../../src/core/brain/paths.ts";
+import { logJsonlPath, logPath } from "../../../../src/core/brain/paths.ts";
+import { hookAuditDir } from "../../../../src/core/state/machine-state-paths.ts";
 import {
   AUDIT_STORE_LEDGER_NAME,
   appendAuditRecord,
@@ -156,7 +157,12 @@ describe("appendLogEvent on a store-only machine", () => {
     env = makeStoreEnv("o2b-wp3-log-");
     switchDevice(env.storeRoot);
     const before = brainTreeDigest(env.vault);
-    const res = appendBrainNote({ vault: env.vault, text: "shipped", agent: "@tester" });
+    const res = appendBrainNote({
+      platformDirsEnv: processDirsEnv(),
+      vault: env.vault,
+      text: "shipped",
+      agent: "@tester",
+    });
     expect(brainTreeDigest(env.vault)).toBe(before);
     expect(res.log_path).toMatch(/^shared\/log\/dev-a\//);
     expect(res.record_id).toBe(logRecords(env.storeRoot, "shared")[0]!.id);
@@ -186,6 +192,7 @@ describe("a note's shared-namespace mirror once switched", () => {
     mkdirSync(shared, { recursive: true });
     writeFileSync(env.configPath, `vault: ${env.vault}\nshared_namespace: ${shared}\n`);
     const res = appendBrainNote({
+      platformDirsEnv: processDirsEnv(),
       vault: env.vault,
       text: "shipped",
       agent: "@tester",
@@ -337,15 +344,19 @@ describe("doctor on a machine whose fail-open writes did not land", () => {
     appendLogEvent(env.vault, note("lost"), { failOpen: true });
     // The doctor reads a vault with a legacy tree; the counter is device-local.
     mkdirSync(join(env.vault, "Brain"), { recursive: true });
-    const report = runDoctor(env.vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      now: new Date(TS),
-    });
+    const report = runDoctor(
+      env.vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        now: new Date(TS),
+      },
+      defaultConfigPath(),
+    );
     const finding = report.warnings.find((i) => i.code === STORE_WRITE_FAIL_OPEN_CODE);
     expect(finding?.message).toContain("fail-open brain store write(s)");
     expect(finding?.message).toContain("o2b store init");

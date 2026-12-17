@@ -1,9 +1,11 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The migration on the first machine (task 2.3): a clean run, a run killed
  * half way and resumed, a write attempted during the run, two legacy items
  * with identical content, a file that grows during conversion, a
  * verification gap and a backup failure.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   appendFileSync,
@@ -62,7 +64,7 @@ import {
   type RerankProviderProfile,
 } from "../../../src/core/search/rerank/registry.ts";
 import { forgetMachineStateCache } from "../../../src/core/state/machine-state.ts";
-import { proceduralMemoryUsagePath } from "../../../src/core/brain/paths.ts";
+import { proceduralMemoryUsagePath } from "../../../src/core/state/machine-state-paths.ts";
 import {
   listProceduralMemory,
   markProceduralMemoryUsed,
@@ -208,7 +210,7 @@ describe("runMigration", () => {
   });
 
   test("the first machine to migrate owns dream, as `o2b init` makes a new brain's creator own it", () => {
-    runMigration(bench.vault, { ...FAST, agent: "claude" });
+    runMigration(bench.vault, { ...FAST, agent: "claude", configPath: defaultConfigPath() });
     expect(readDreamOwner(bench.store()).owner).toMatchObject({
       device: BENCH_DEVICE,
       agent: "claude",
@@ -216,7 +218,11 @@ describe("runMigration", () => {
   });
 
   test("a migration with no agent name configured binds no dream owner", () => {
-    runMigration(bench.vault, { ...FAST, agent: UNCONFIGURED_AGENT_NAME });
+    runMigration(bench.vault, {
+      ...FAST,
+      agent: UNCONFIGURED_AGENT_NAME,
+      configPath: defaultConfigPath(),
+    });
     expect(readDreamOwner(bench.store()).owner).toBeNull();
   });
 
@@ -305,21 +311,29 @@ describe("runMigration", () => {
     const inbox = join(bench.vault, "Brain", "inbox");
     const inboxBefore = readdirSync(inbox).toSorted();
     expect(() =>
-      writeSignal(bench.vault, {
-        topic: "after-crash",
-        signal: "positive",
-        agent: "@late",
-        principle: "Written after the crash",
-        created_at: "2026-11-06T10:00:00Z",
-        date: "2026-11-06",
-        slug: "after-crash",
-      }),
+      writeSignal(
+        bench.vault,
+        {
+          topic: "after-crash",
+          signal: "positive",
+          agent: "@late",
+          principle: "Written after the crash",
+          created_at: "2026-11-06T10:00:00Z",
+          date: "2026-11-06",
+          slug: "after-crash",
+        },
+        { platformDirsEnv: processDirsEnv() },
+      ),
     ).toThrow(MigrationInProgressError);
     expect(readdirSync(inbox).toSorted()).toEqual(inboxBefore);
     // A fresh run is refused: only --resume continues the interrupted one.
     expect(() => runMigration(bench.vault, FAST)).toThrow(MigrationRefusedError);
 
-    const result = runMigration(bench.vault, { ...FAST, resume: true });
+    const result = runMigration(bench.vault, {
+      ...FAST,
+      resume: true,
+      configPath: defaultConfigPath(),
+    });
     expect(result.ok).toBe(true);
     expect(result.run_id).toBe(state!.run_id);
     expect(bench.byKey().size).toBeGreaterThan(partial);
@@ -357,7 +371,11 @@ describe("runMigration", () => {
     expect(shards.length).toBeGreaterThan(0);
     appendFileSync(join(bench.storeRoot, ...shards.at(-1)!.split("/")), '{"v":1,"id":"01');
 
-    const result = runMigration(bench.vault, { ...FAST, resume: true });
+    const result = runMigration(bench.vault, {
+      ...FAST,
+      resume: true,
+      configPath: defaultConfigPath(),
+    });
     expect(result.ok).toBe(true);
     expect([...bench.byKey().keys()].toSorted()).toEqual(expected);
     for (const [key, records] of bench.byKey()) expect([key, records.length]).toEqual([key, 1]);
@@ -372,20 +390,25 @@ describe("runMigration", () => {
       hooks: {
         afterBackup: () => {
           try {
-            writeSignal(bench.vault, {
-              topic: "late",
-              signal: "positive",
-              agent: "@late",
-              principle: "Written while migrating",
-              created_at: "2026-11-06T10:00:00Z",
-              date: "2026-11-06",
-              slug: "late",
-            });
+            writeSignal(
+              bench.vault,
+              {
+                topic: "late",
+                signal: "positive",
+                agent: "@late",
+                principle: "Written while migrating",
+                created_at: "2026-11-06T10:00:00Z",
+                date: "2026-11-06",
+                slug: "late",
+              },
+              { platformDirsEnv: processDirsEnv() },
+            );
           } catch (error) {
             refused = error;
           }
         },
       },
+      configPath: defaultConfigPath(),
     });
     expect(refused).toBeInstanceOf(MigrationInProgressError);
     expect(readdirSync(inbox).toSorted()).toEqual(before);
@@ -426,6 +449,7 @@ describe("runMigration", () => {
           appendFileSync(shard, `${late}\n`);
         },
       },
+      configPath: defaultConfigPath(),
     });
     expect(result.ok).toBe(true);
     expect(result.passes).toBeGreaterThan(1);
@@ -452,6 +476,7 @@ describe("runMigration", () => {
           }
         },
       },
+      configPath: defaultConfigPath(),
     });
     expect(result.ok).toBe(false);
     expect(result.gaps.map((g) => g.key)).toContain("Brain/inbox/2026-11-01-tabs.md");
@@ -496,9 +521,12 @@ describe("runMigration", () => {
             if (parts === 2 && part === 0) throw new Error("killed between parts");
           },
         },
+        configPath: defaultConfigPath(),
       }),
     ).toThrow("killed between parts");
-    expect(runMigration(bench.vault, { ...FAST, resume: true }).ok).toBe(true);
+    expect(
+      runMigration(bench.vault, { ...FAST, resume: true, configPath: defaultConfigPath() }).ok,
+    ).toBe(true);
     const records = bench.byKey().get("Brain/preferences/pref-mine.md")!;
     expect(records.map((r) => (r.body["migrated"] as { part: number }).part).toSorted()).toEqual([
       0, 1,
@@ -518,15 +546,19 @@ describe("runMigration", () => {
       } as const;
       appendLogEvent(bench.vault, event);
       appendLogEvent(bench.vault, event);
-      writeSignal(bench.vault, {
-        topic: "dw",
-        signal: "positive",
-        agent: "@dw",
-        principle: "Dual written",
-        created_at: "2026-11-03T10:00:00Z",
-        date: "2026-11-03",
-        slug: "dw-sig",
-      });
+      writeSignal(
+        bench.vault,
+        {
+          topic: "dw",
+          signal: "positive",
+          agent: "@dw",
+          principle: "Dual written",
+          created_at: "2026-11-03T10:00:00Z",
+          date: "2026-11-03",
+          slug: "dw-sig",
+        },
+        { platformDirsEnv: processDirsEnv() },
+      );
     } finally {
       if (prior === undefined) delete process.env[STORE_DUAL_WRITE_ENV];
       else process.env[STORE_DUAL_WRITE_ENV] = prior;
@@ -628,7 +660,11 @@ describe("runMigration", () => {
     const shard = peerShard();
     const bytes = readFileSync(shard);
     expect(() =>
-      runMigration(bench.vault, { ...FAST, hooks: { beforeVerify: () => rmSync(shard) } }),
+      runMigration(bench.vault, {
+        ...FAST,
+        hooks: { beforeVerify: () => rmSync(shard) },
+        configPath: defaultConfigPath(),
+      }),
     ).toThrow(/shared\/events\/dev-p\//);
     expect(isDeviceSwitched(bench.store(), BENCH_DEVICE)).toBe(false);
     expect(runStateOf(migrationDir(bench.store()))?.phase).toBe("failed");

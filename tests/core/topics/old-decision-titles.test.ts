@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Decisions a release recorded before decision events carried a title
  * (field check, fourth rerun item 16): every surface that names a decision
@@ -7,6 +8,7 @@
  * switched to the store (the pages imported by the migration) and on one
  * that has not (the pages its dual write kept in the store).
  */
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -55,7 +57,8 @@ function machineWithOldDecisions(layout: Layout): Machine {
   const a = fleet.machine("dev-a");
   a.use();
   for (const [rel, text] of Object.entries(oldLegacyFiles())) a.write(rel, text);
-  if (layout === "switched") expect(runMigration(a.vault, { settleMs: 0 }).ok).toBe(true);
+  if (layout === "switched")
+    expect(runMigration(a.vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   else appendOldDualWrites(a.store());
   const store = a.store();
   claimViewWriter(store, { agent: "t" });
@@ -66,6 +69,7 @@ function machineWithOldDecisions(layout: Layout): Machine {
 /** One render pass of the view writer. */
 function render(a: Machine): void {
   const report = runViewPass(a.store(), {
+    pulse: PULSE_VIEW_OPERATIONS,
     target: join(fleet!.parent, "view"),
     vault: a.vault,
     agent: "t",

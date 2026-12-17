@@ -324,7 +324,11 @@ export async function captureSessionLifecycleEvent(
       facts_deduped: 0,
     };
   }
-  const boundary = buildCaptureBoundary(vault);
+  const boundary = buildCaptureBoundary(
+    vault,
+    { platformDirsEnv: opts.platformDirsEnv },
+    opts.configPath,
+  );
   const decision = boundary.sessionDecision(normalized.sessionId, normalized.transcriptPath);
   const mayWrite = decision === "capture";
   if ((mayWrite || opts.dryRun === true) && lifecycleEventNeedsDedup(payload)) {
@@ -456,18 +460,23 @@ export async function captureSessionLifecycleEvent(
     // unsuppressed user text reaches the pattern table.
     const facts = extractFacts(promptText);
     if (facts.length > 0) {
-      const routed = routeExtractedFacts(vault, {
-        host: FACT_ROUTE_HOST,
-        facts,
-        agent: capturingAgent,
-        now,
-        sessionRef: sessionReference(normalized),
-        dedup: ensureDedup(),
-        configPath: opts.configPath,
-        env: opts.env,
-        ...(opts.dryRun ? { dryRun: true } : {}),
-        ...(onRefused === undefined ? {} : { onWriteRefused: onRefused }),
-      });
+      const routed = routeExtractedFacts(
+        vault,
+        {
+          host: FACT_ROUTE_HOST,
+          platformDirsEnv: opts.platformDirsEnv,
+          facts,
+          agent: capturingAgent,
+          now,
+          sessionRef: sessionReference(normalized),
+          dedup: ensureDedup(),
+          configPath: opts.configPath,
+          env: opts.env,
+          ...(opts.dryRun ? { dryRun: true } : {}),
+          ...(onRefused === undefined ? {} : { onWriteRefused: onRefused }),
+        },
+        opts.configPath,
+      );
       counters.facts_extracted += routed.created;
       counters.facts_deduped += routed.deduped;
     }
@@ -496,6 +505,7 @@ export async function captureSessionLifecycleEvent(
   if (normalized.event === "SessionEnd" && normalized.sessionId !== undefined && !opts.dryRun) {
     try {
       const searchConfig = resolveSearchConfig({
+        configPath: opts.configPath,
         vault,
         protectToOwner: opts.protectToOwner,
         platformDirsEnv: opts.platformDirsEnv,
@@ -543,17 +553,22 @@ export async function captureSessionLifecycleEvent(
           captureMarkers(vault, normalized, turn.text, captureOpts, now, ensureDedup, counters);
           const facts = extractFacts(turn.text);
           if (facts.length === 0) continue;
-          const routed = routeExtractedFacts(vault, {
-            host: FACT_ROUTE_HOST,
-            facts,
-            agent: capturingAgent,
-            now,
-            sessionRef: sessionReference(normalized),
-            dedup: ensureDedup(),
-            configPath: opts.configPath,
-            env: opts.env,
-            ...(onRefused === undefined ? {} : { onWriteRefused: onRefused }),
-          });
+          const routed = routeExtractedFacts(
+            vault,
+            {
+              host: FACT_ROUTE_HOST,
+              platformDirsEnv: opts.platformDirsEnv,
+              facts,
+              agent: capturingAgent,
+              now,
+              sessionRef: sessionReference(normalized),
+              dedup: ensureDedup(),
+              configPath: opts.configPath,
+              env: opts.env,
+              ...(onRefused === undefined ? {} : { onWriteRefused: onRefused }),
+            },
+            opts.configPath,
+          );
           counters.facts_extracted += routed.created;
           counters.facts_deduped += routed.deduped;
         }
@@ -605,11 +620,15 @@ export async function captureSessionLifecycleEvent(
         now,
       };
       if (opts.deferAnticipatoryRefresh === undefined || !opts.deferAnticipatoryRefresh(request)) {
-        refreshAnticipatoryCache(vault, {
-          ...request,
-          protectToOwner: opts.protectToOwner,
-          platformDirsEnv: opts.platformDirsEnv,
-        });
+        refreshAnticipatoryCache(
+          vault,
+          {
+            ...request,
+            protectToOwner: opts.protectToOwner,
+            platformDirsEnv: opts.platformDirsEnv,
+          },
+          opts.configPath,
+        );
       }
     } catch {
       // The cache is an enhancement, never a capture blocker.
@@ -990,7 +1009,7 @@ function emitSignal(
   const sessionRef = sessionReference(payload);
   let result: ReturnType<typeof writeSignal>;
   try {
-    result = writeSignalFor(vault, payload, now, signal, sessionRef);
+    result = writeSignalFor(vault, payload, now, signal, sessionRef, opts.platformDirsEnv);
   } catch (err) {
     // A fail-open caller (the hook) counts the refused write and the
     // capture goes on; the signal is not created. Anyone else gets the
@@ -1010,25 +1029,30 @@ function writeSignalFor(
   now: Date,
   signal: SignalPayload,
   sessionRef: string,
+  platformDirsEnv: PlatformDirsEnv,
 ): ReturnType<typeof writeSignal> {
-  return writeSignal(vault, {
-    topic: signal.topic,
-    signal: signal.signal,
-    agent: signal.agent,
-    principle: signal.principle,
-    created_at: isoSecond(now),
-    date: isoDate(now),
-    slug: signal.topic,
-    ...(signal.scope ? { scope: signal.scope } : {}),
-    source: [`[[${sessionRef}]]`],
-    source_type: BRAIN_SIGNAL_SOURCE_TYPE.session,
-    dedup_hash: signal.dedupHash,
-    session_ref: sessionRef,
-    ...(signal.raw ? { raw: signal.raw } : {}),
-    // The host's facts: the session's working directory and its id
-    // (`record-origin.ts`); a payload without them stamps neither.
-    origin: recordOriginOf(payload.cwd, vault, payload.sessionId),
-  });
+  return writeSignal(
+    vault,
+    {
+      topic: signal.topic,
+      signal: signal.signal,
+      agent: signal.agent,
+      principle: signal.principle,
+      created_at: isoSecond(now),
+      date: isoDate(now),
+      slug: signal.topic,
+      ...(signal.scope ? { scope: signal.scope } : {}),
+      source: [`[[${sessionRef}]]`],
+      source_type: BRAIN_SIGNAL_SOURCE_TYPE.session,
+      dedup_hash: signal.dedupHash,
+      session_ref: sessionRef,
+      ...(signal.raw ? { raw: signal.raw } : {}),
+      // The host's facts: the session's working directory and its id
+      // (`record-origin.ts`); a payload without them stamps neither.
+      origin: recordOriginOf(payload.cwd, vault, payload.sessionId),
+    },
+    { platformDirsEnv },
+  );
 }
 
 function appendLifecycleLog(

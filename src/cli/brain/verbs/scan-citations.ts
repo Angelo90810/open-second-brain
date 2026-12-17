@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../../core/config.ts";
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import { scanCitations } from "../../../core/brain/temporal/citations.ts";
 import { brainVerbContext, fail, info, ok, okJson, parse, resolveBrainAgent } from "../helpers.ts";
 
@@ -17,6 +19,8 @@ export function cmdBrainScanCitations(argv: string[]): number {
   let result;
   try {
     result = scanCitations(vault, {
+      configPath: defaultConfigPath(),
+      platformDirsEnv: processDirsEnv(),
       agent,
       dryRun: Boolean(flags["dry-run"]),
       paths: (flags["path"] as string[] | undefined) ?? [],

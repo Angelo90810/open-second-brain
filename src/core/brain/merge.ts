@@ -23,6 +23,7 @@
  */
 
 import { eventTimeOf } from "../store/read/read-view.ts";
+import type { PlatformDirsEnv } from "../paths/index.ts";
 import { join } from "node:path";
 
 import { PREFERENCE_EVIDENCE_KIND, type EvidenceResult } from "../store/constants.ts";
@@ -78,6 +79,9 @@ export class BrainMergeError extends Error {
 }
 
 export interface MergeOptions {
+  /** The machine config path host or entry code resolved. */
+  readonly configPath: string /** Platform directories of the host, for the agent-identity read. */;
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** Wall clock for the run. Defaults to `new Date()`. */
   readonly now?: Date;
   /** Agent identity stamped into the log event. */
@@ -108,7 +112,7 @@ export function mergePreferences(
   vault: string,
   keepId: string,
   dropId: string,
-  opts: MergeOptions = {},
+  opts: MergeOptions,
 ): MergePlan {
   if (keepId === dropId) {
     throw new BrainMergeError("same-id", `keep and drop refer to the same preference '${keepId}'`);
@@ -314,7 +318,11 @@ export function mergePreferences(
       ...(keep.supersedes ? { supersedes: keep.supersedes } : {}),
       ...(keep.aliases ? { aliases: keep.aliases } : {}),
     },
-    { overwrite: true },
+    {
+      overwrite: true,
+      platformDirsEnv: opts.platformDirsEnv,
+      configPath: opts.configPath,
+    },
   );
 
   // 1b. Once switched the fold derives the counters from evidence records
@@ -439,7 +447,8 @@ export function mergePreferences(
   //    their next session start.
   // The digest is a page of the legacy tree; a store-only machine renders
   // it on demand (design D14 item 7).
-  if (!preferencesStoreOnly(vault)) regenerateActiveQuiet(vault, { now });
+  if (!preferencesStoreOnly(vault))
+    regenerateActiveQuiet(vault, { configPath: opts.configPath, now });
 
   return plan;
 }

@@ -14,10 +14,10 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { jsonlLedgerGrammar, readShardedLines } from "../ledger-shards.ts";
+import { jsonlLedgerGrammar, readShardedLines, resolveAppendShardId } from "../ledger-shards.ts";
 import { preferenceHistoryPath, preferenceHistoryStem } from "../paths.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
-import { processDirsEnv } from "../../platform-dirs.ts";
+import type { PlatformDirsEnv } from "../../paths/index.ts";
 import { withLocalLock } from "../../store/local-lock.ts";
 import { readLedgerRows } from "../../store/read/ledger-rows.ts";
 import { isStoreOnly } from "../../store/store-only.ts";
@@ -90,7 +90,7 @@ export function readEditHistory(vault: string | null, slug: string): EditHistory
 }
 
 function readLegacyEditHistory(vault: string, slug: string): EditHistoryEntry[] {
-  const dir = dirname(preferenceHistoryPath(vault, slug));
+  const dir = dirname(preferenceHistoryPath(vault, slug, resolveAppendShardId()));
   const out: EditHistoryEntry[] = [];
   for (const line of readShardedLines(dir, historyGrammar(slug))) {
     try {
@@ -122,12 +122,13 @@ export function appendEditHistory(
   vault: string | null,
   slug: string,
   entries: ReadonlyArray<EditHistoryEntry>,
+  platformDirsEnv: PlatformDirsEnv,
 ): number {
   // No vault means store-only too (design D14).
   if (vault === null || isStoreOnly({ vault })) {
     if (entries.length === 0) return 0;
     return withLocalLock(
-      join(storesStateDir(processDirsEnv()), STORE_EDIT_HISTORY_LOCK_DIR, `pref-${slug}`),
+      join(storesStateDir(platformDirsEnv), STORE_EDIT_HISTORY_LOCK_DIR, `pref-${slug}`),
       () => {
         const appended = newEntries(readEditHistory(vault, slug), entries);
         if (appended.length > 0) storeWrite(() => historyRows(vault, slug, appended), { vault });
@@ -138,7 +139,7 @@ export function appendEditHistory(
   // Vault-identity write guard (context-integrity-gates, Unit J).
   assertVaultIdentityForWrite(vault);
   if (entries.length === 0) return 0;
-  const path = preferenceHistoryPath(vault, slug);
+  const path = preferenceHistoryPath(vault, slug, resolveAppendShardId());
   const appended = newEntries(readEditHistory(vault, slug), entries);
   if (appended.length === 0) return 0;
   mkdirSync(dirname(path), { recursive: true });

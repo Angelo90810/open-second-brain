@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The rename of a project's letters (design D3; spec `pulse-board` "Only
  * the owner's word renames letters", "Answers, reasons, labels and work
@@ -49,7 +50,7 @@ import { repoProject } from "./fixtures/project.ts";
 import { on } from "./fixtures/store-on.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
 import type { PulseWriteAnswer, PulseWriteInput } from "../../../src/core/pulse/handler.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 import { BOARD_HOST } from "../../../src/core/install/board-host.ts";
 
 /** A write on `m` whose changes of an item carry the fixture's change text (design D15). */
@@ -634,7 +635,7 @@ describe("renames on two machines", () => {
       }
       const shown = on(b.root, b.device, () =>
         pulseWrite(
-          { view: PULSE_VIEW_OPERATIONS, caller: owner },
+          { view: PULSE_VIEW_OPERATIONS, caller: owner, configPath: defaultConfigPath() },
           { changes: [{ action: "answer", number: "gf5", text: "ok" }] },
         ),
       );

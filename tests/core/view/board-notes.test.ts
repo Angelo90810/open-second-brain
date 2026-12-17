@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Item notes (task-board WP16, tasks 16.1a and 16.1b; design D18, D19, L5;
  * spec board-vault-view "One note per item with fixed properties", "Card
@@ -7,6 +8,8 @@
  * project", "The vault board can be switched off", "Done and history on
  * the vault board"). Every test sets `board.vault_board: on`.
  */
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { NOTE_REFRESH_OPERATIONS } from "../../../src/core/search/post-write-refresh.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -289,7 +292,14 @@ describe("16.1b vault readers and the link retargeting over card notes", () => {
     const now = () => (clock += 1000);
     claimViewWriter(store, { agent: "t", now });
     const view = join(e.vault, VIEW_DEFAULT_DIR);
-    const pass = () => runViewPass(store, { target: view, vault: null, agent: "t", now });
+    const pass = () =>
+      runViewPass(store, {
+        pulse: PULSE_VIEW_OPERATIONS,
+        target: view,
+        vault: null,
+        agent: "t",
+        now,
+      });
     pass();
     pass();
     seedSetting(store, now(), "board.vault_board", "on");
@@ -318,12 +328,15 @@ describe("16.1b vault readers and the link retargeting over card notes", () => {
     noteLifecycle(
       e.vault,
       {
+        refreshSpawn: async () => {},
+        refresh: NOTE_REFRESH_OPERATIONS,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action: "rename",
         path: "notes/OldDoc.md",
         to: "notes/NewDoc.md",
         apply: true,
+        configPath: defaultConfigPath(),
       },
       NOTE_LIFECYCLE_EFFECTS,
     );

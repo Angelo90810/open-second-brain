@@ -77,21 +77,25 @@ afterEach(() => {
 
 /** Seed one confirmed, high-confidence preference with two applied events. */
 function seedLesson(slug: string, principle: string = PRINCIPLE): string {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle,
-    scope: "backend",
-    created_at: "2026-05-01T00:00:00Z",
-    confirmed_at: "2026-05-02T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: "confirmed",
-    evidenced_by: ["[[sig-1]]"],
-    applied_count: 2,
-    violated_count: 0,
-    last_evidence_at: "2026-05-10T00:00:00Z",
-    confidence: "high",
-  } as Parameters<typeof writePreference>[1]);
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle,
+      scope: "backend",
+      created_at: "2026-05-01T00:00:00Z",
+      confirmed_at: "2026-05-02T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: "confirmed",
+      evidenced_by: ["[[sig-1]]"],
+      applied_count: 2,
+      violated_count: 0,
+      last_evidence_at: "2026-05-10T00:00:00Z",
+      confidence: "high",
+    } as Parameters<typeof writePreference>[1],
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   const artifacts = ["[[a.ts]]", "[[b.ts]]"]; // distinct outcomes: corroboration 2
   for (const [i, stamp] of ["2026-05-09T00:00:00Z", "2026-05-10T00:00:00Z"].entries()) {
     appendLogEvent(
@@ -133,10 +137,15 @@ function approveFor(prefId: string, file: string, principle: string = PRINCIPLE)
 function approveAndWrite(prefId: string, principle: string = PRINCIPLE): void {
   writeFileSync(join(vault, "AGENTS.md"), "# house rules\n");
   approveFor(prefId, "AGENTS.md", principle);
-  const plan = planLessonsBlock(vault, "AGENTS.md", {
-    configPath: defaultConfigPath(),
-    env: process.env,
-  });
+  const plan = planLessonsBlock(
+    vault,
+    "AGENTS.md",
+    {
+      configPath: defaultConfigPath(),
+      env: process.env,
+    },
+    defaultConfigPath(),
+  );
   if (plan.body === null) throw new Error(`fixture: nothing qualified for ${prefId}`);
   writeRulesBlock(join(vault, "AGENTS.md"), RULES_BLOCK_ID.lessons, plan.body, {});
 }
@@ -338,10 +347,15 @@ describe("lessons-block doctor check", () => {
   test("the block plan carries the named-drop surface the verbs report", () => {
     const prefId = seedLesson("doctor-drops");
     approveAndWrite(prefId);
-    const plan = planLessonsBlock(vault, "AGENTS.md", {
-      configPath: defaultConfigPath(),
-      env: process.env,
-    });
+    const plan = planLessonsBlock(
+      vault,
+      "AGENTS.md",
+      {
+        configPath: defaultConfigPath(),
+        env: process.env,
+      },
+      defaultConfigPath(),
+    );
     expect(plan.droppedIds).toEqual([]);
   });
 

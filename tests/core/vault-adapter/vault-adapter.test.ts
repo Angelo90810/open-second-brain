@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The vault adapter (design D14 item 8, task 2.10): `.base` files only for
  * what this machine may use, wikilink audits and note tools refuse with
@@ -20,6 +21,7 @@ import { inspectStore, openStore } from "../../../src/core/store/store-open.ts";
 import { readStoreBindings } from "../../../src/core/store/store-identity.ts";
 import { isDeviceSwitched } from "../../../src/core/store-migration/migration-records.ts";
 import { readDeviceId } from "../../../src/core/config.ts";
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { digestVaultTree } from "../../helpers/vault-digest.ts";
 import { CHMOD_CANNOT_DENY } from "../../helpers/platform.ts";
 import {
@@ -70,12 +72,21 @@ describe("vault adapter activation", () => {
   });
 
   test("wikilink audits and note tools refuse with no vault", () => {
-    expect(() => auditMoc(null, "x")).toThrow(VaultAdapterRequiredError);
+    expect(() => auditMoc(null, "x", { configPath: defaultConfigPath() })).toThrow(
+      VaultAdapterRequiredError,
+    );
     expect(() => findUnlinkedMentions(null, "x")).toThrow(VaultAdapterRequiredError);
     expect(() => buildAliasIndex(null)).toThrow(VaultAdapterRequiredError);
     expect(() => buildConceptCluster(null, "x")).toThrow(VaultAdapterRequiredError);
     expect(() =>
-      createNote(null as unknown as string, { path: "Notes/a.md", body: "x" } as never),
+      createNote(
+        null as unknown as string,
+        {
+          path: "Notes/a.md",
+          body: "x",
+          platformDirsEnv: processDirsEnv(),
+        } as never,
+      ),
     ).toThrow(VaultAdapterRequiredError);
   });
 });

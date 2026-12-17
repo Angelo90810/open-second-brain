@@ -151,15 +151,19 @@ describe("a trigger skipped for a private trigger is not counted", () => {
     const result = withPrivateWithheld(remote, () =>
       scanTriggers(e.vault, {
         doctorPass: (target, options) =>
-          runDoctor(target, {
-            protectToOwner: restrictToOwner,
-            platformDirsEnv: processDirsEnv(),
-            readIndexStamp: attestationIndexStamp,
-            configPath: defaultConfigPath(),
-            env: process.env,
-            ...options,
-            readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-          }),
+          runDoctor(
+            target,
+            {
+              protectToOwner: restrictToOwner,
+              platformDirsEnv: processDirsEnv(),
+              readIndexStamp: attestationIndexStamp,
+              configPath: defaultConfigPath(),
+              env: process.env,
+              ...options,
+              readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+            },
+            defaultConfigPath(),
+          ),
         now: NOW,
         extraCandidates: [
           candidate("zqcount:held", "held again"),
@@ -239,16 +243,20 @@ describe("the claim graph filters before it caps", () => {
   /** Three private preferences that sort first, two shared ones after. */
   function claims(e: LaneEnv): void {
     const write = (slug: string, principle: string) =>
-      writePreference(e.vault, {
-        slug,
-        topic: slug,
-        principle,
-        created_at: "2026-08-01T00:00:00Z",
-        unconfirmed_until: "2026-08-08T00:00:00Z",
-        status: "confirmed",
-        confirmed_at: "2026-08-01T00:00:00Z",
-        evidenced_by: [],
-      });
+      writePreference(
+        e.vault,
+        {
+          slug,
+          topic: slug,
+          principle,
+          created_at: "2026-08-01T00:00:00Z",
+          unconfirmed_until: "2026-08-08T00:00:00Z",
+          status: "confirmed",
+          confirmed_at: "2026-08-01T00:00:00Z",
+          evidenced_by: [],
+        },
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      );
     for (const slug of ["zqa-held", "zqb-held", "zqc-held"]) write(slug, `Held ${REGION}`);
     for (const slug of ["zqx-open", "zqy-open"]) write(slug, "Open rule");
   }

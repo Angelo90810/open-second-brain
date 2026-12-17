@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Consolidated read tools (token-diet, t_3920db77): `brain_brief`,
  * `brain_analytics`, and `schema_inspect` dispatch by `view`. The
@@ -7,6 +8,7 @@
  * must keep working on its own.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,15 +41,19 @@ beforeEach(() => {
   configPath = join(tmp, "config.yaml");
   atomicWriteFileSync(configPath, `vault: ${vault}\nagent_name: claude\n`);
   bootstrapBrain(vault, { configPath });
-  writePreference(vault, {
-    slug: "fixture",
-    topic: "fixture",
-    principle: "Always test consolidated views.",
-    created_at: "2026-05-01T10:00:00Z",
-    unconfirmed_until: "2026-05-15T10:00:00Z",
-    status: "confirmed",
-    evidenced_by: [],
-  });
+  writePreference(
+    vault,
+    {
+      slug: "fixture",
+      topic: "fixture",
+      principle: "Always test consolidated views.",
+      created_at: "2026-05-01T10:00:00Z",
+      unconfirmed_until: "2026-05-15T10:00:00Z",
+      status: "confirmed",
+      evidenced_by: [],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   ctx = { vault, configPath, protectToOwner: restrictToOwner } as unknown as ServerContext;
 });
 

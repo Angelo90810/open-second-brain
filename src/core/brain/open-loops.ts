@@ -29,6 +29,7 @@
  * honest reading of "the intention changed".
  */
 
+import type { PlatformDirsEnv } from "../paths/index.ts";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
@@ -98,6 +99,10 @@ export interface OpenLoopScan {
 }
 
 export interface ScanOpenLoopsOptions {
+  /** The machine config path host or entry code resolved. */
+  readonly configPath: string;
+  /** Platform directories of the host, for the note roots read. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** Explicit vault-relative roots; overrides `notes.read_paths`. */
   readonly paths?: ReadonlyArray<string>;
   /** Extra vault-relative exclude prefixes. */
@@ -153,11 +158,11 @@ interface CloseRecord {
  * When no note paths are configured the scan is a well-formed empty
  * result rather than an error - there is simply nothing to walk.
  */
-export function scanOpenLoops(vault: string, opts: ScanOpenLoopsOptions = {}): OpenLoopScan {
-  const roots = resolveNoteRoots(vault, opts.paths);
+export function scanOpenLoops(vault: string, opts: ScanOpenLoopsOptions): OpenLoopScan {
+  const roots = resolveNoteRoots(vault, opts.configPath, opts.platformDirsEnv, opts.paths);
   if (roots.length === 0) return emptyScan();
 
-  const rules = buildNoteWalkRules(vault, opts.exclude);
+  const rules = buildNoteWalkRules(vault, opts.configPath, opts.exclude);
   const cap = opts.maxFileSizeBytes ?? MAX_FILE_SIZE_BYTES;
 
   // Collect every file first so we can scan in a deterministic

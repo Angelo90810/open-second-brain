@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * A preference merge the entity guard refuses on a store without a
  * private entry (fifth closure round, finding 11).
@@ -8,6 +9,7 @@
  * the fixed answer is kept for a refusal only a private entity makes.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { upsertEntity } from "../../src/core/brain/entities/registry.ts";
@@ -25,22 +27,31 @@ afterEach(() => {
 });
 
 function pref(e: LaneEnv, slug: string, principle: string): void {
-  writePreference(e.vault, {
-    slug,
-    topic: "zqrelease review",
-    principle,
-    created_at: "2026-11-01T00:00:00Z",
-    unconfirmed_until: "2026-11-08T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-11-01T00:00:00Z",
-    evidenced_by: [],
-  });
+  writePreference(
+    e.vault,
+    {
+      slug,
+      topic: "zqrelease review",
+      principle,
+      created_at: "2026-11-01T00:00:00Z",
+      unconfirmed_until: "2026-11-08T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-11-01T00:00:00Z",
+      evidenced_by: [],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 function attempt(e: LaneEnv, remote: boolean): unknown {
   return withPrivateWithheld(remote, () => {
     try {
-      mergePreferences(e.vault, "pref-zqkeep", "pref-zqdrop", { dryRun: true, now: NOW });
+      mergePreferences(e.vault, "pref-zqkeep", "pref-zqdrop", {
+        platformDirsEnv: processDirsEnv(),
+        dryRun: true,
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
       return null;
     } catch (err) {
       return err;
@@ -53,7 +64,13 @@ describe("a preference merge the entity guard refuses with no private entry held
     const e = makeLaneEnv("store", "o2b-lane-round5-merge-");
     lanes.push(e);
     for (const name of ["Zqmary Somerville", "Zqada Lovelace"]) {
-      upsertEntity(e.vault, { category: "people", name, agent: AGENT, now: NOW });
+      upsertEntity(e.vault, {
+        category: "people",
+        name,
+        agent: AGENT,
+        now: NOW,
+        platformDirsEnv: processDirsEnv(),
+      });
     }
     pref(e, "zqkeep", "Ask Zqmary Somerville before a release.");
     pref(e, "zqdrop", "Ask Zqada Lovelace before a release.");

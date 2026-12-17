@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bun
+import { defaultConfigPath } from "../src/core/config.ts";
 /**
  * SessionStart hook: opt-in undistilled backlog nudge (session-mining-economy,
  * t_0358af42).
@@ -72,9 +73,14 @@ async function main(): Promise<void> {
     // are the one heavy import, and a flag-off session start pays nothing
     // for them (the hygiene-digest hook's lazy-load precedent).
     const { buildMiningCensus } = await import("../src/core/brain/sessions/mining-census.ts");
+    const { processDirsEnv } = await import("../src/core/platform-dirs.ts");
     let count: number;
     try {
-      count = buildMiningCensus(vault, { safeguard: ceilingSafeguard(ceilingMs) }).undistilled;
+      count = buildMiningCensus(vault, {
+        platformDirsEnv: processDirsEnv(),
+        safeguard: ceilingSafeguard(ceilingMs),
+        configPath: defaultConfigPath(),
+      }).undistilled;
     } catch (err) {
       // Never block, never guess: a census that cannot verify its ledgers
       // says why and injects nothing.

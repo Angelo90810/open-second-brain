@@ -27,6 +27,7 @@
  */
 
 import type { RecordOrigin } from "./record-origin.ts";
+import { requirePlatformDirsEnv, type PlatformDirsEnv } from "../paths/index.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
@@ -171,7 +172,8 @@ export interface AppendNoteOperation {
 export interface ApplyEvidenceOperation {
   readonly kind: "apply_evidence";
   readonly input: AppendApplyEvidenceInput;
-  readonly options?: AppendApplyEvidenceOptions;
+  /** The batch supplies the host's platform directories to every operation. */
+  readonly options?: Omit<AppendApplyEvidenceOptions, "platformDirsEnv">;
 }
 
 /**
@@ -180,7 +182,7 @@ export interface ApplyEvidenceOperation {
  */
 export interface AppendLogLineOperation {
   readonly kind: "append_log_line";
-  readonly input: Omit<AppendBrainNoteInput, "vault">;
+  readonly input: Omit<AppendBrainNoteInput, "vault" | "platformDirsEnv">;
 }
 
 /** Typed operation the write-batch core understands. */
@@ -410,6 +412,8 @@ interface PlannedOperation {
 
 /** Facts the kernel needs that are not part of any single operation. */
 export interface ApplyWriteBatchOptions {
+  /** Platform directories of the host, for the create, signal and review reads. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   /**
    * The project and session the batch's log lines were written in
    * (`record-origin.ts`), from the caller's launch facts; an operation's
@@ -422,7 +426,7 @@ export interface ApplyWriteBatchOptions {
    * a caller that knows which config it runs under passes it so the
    * record names the agent the caller is.
    */
-  readonly configPath?: string;
+  readonly configPath: string;
   /**
    * The credential-minted subject of the caller (write-side-trust, Task
    * 7), when the transport resolved one. It WINS over the config
@@ -474,13 +478,14 @@ export function applyWriteBatch(
 export function applyWriteBatch(
   vault: string,
   operations: ReadonlyArray<WriteOperation>,
-  opts?: ApplyWriteBatchOptions,
+  opts: ApplyWriteBatchOptions,
 ): WriteBatchResult;
 export function applyWriteBatch(
   vault: string,
   operations: ReadonlyArray<WriteOperation>,
-  opts: ApplyWriteBatchOptions = {},
+  opts: ApplyWriteBatchOptions,
 ): WriteBatchResult {
+  requirePlatformDirsEnv(opts?.platformDirsEnv, "applyWriteBatch");
   // Vault-identity write guard (context-integrity-gates, Unit J).
   assertVaultIdentityForWrite(vault);
   // The batch's shape is checked first: the request-ID consult hashes the
@@ -516,7 +521,14 @@ export function applyWriteBatch(
   // request receipt),
   // judged from the operations only when the first record is written,
   // after every operation validated (`write-batch-privacy.ts`).
-  const privacy = writeBatchPrivacy(vault, operations, requestId, opts.readable);
+  const privacy = writeBatchPrivacy(
+    vault,
+    operations,
+    requestId,
+    opts.readable,
+    opts.platformDirsEnv,
+    opts.configPath,
+  );
   // Every store record written from here on, by the batch or by any
   // writer it calls (a note's owner-write decision row included), carries
   // this verdict (`operation-scope.ts`).
@@ -682,6 +694,7 @@ function projectOperation(
         index,
         opts.readable,
         privacy,
+        opts.platformDirsEnv,
       );
     case "append_log_line":
       return projectAppendLogLine(
@@ -691,6 +704,7 @@ function projectOperation(
         privacy,
         opts.origin,
         opts.subject,
+        opts.platformDirsEnv,
       );
     default:
       throw new WriteBatchError(
@@ -729,10 +743,12 @@ function reserveNoteTarget(
   path: string,
   index: number,
   noteTargets: Set<string>,
+  platformDirsEnv: PlatformDirsEnv,
+  configPath: string,
 ): { readonly relPath: string; readonly abs: string } {
   let target;
   try {
-    target = resolveNoteTarget(vault, path);
+    target = resolveNoteTarget(vault, path, platformDirsEnv, configPath);
   } catch (err) {
     throw envelopeError(err, index);
   }
@@ -756,14 +772,27 @@ function projectCreateNote(
   opts: ApplyWriteBatchOptions,
   privacy: OperationPrivacy,
 ): PlannedOperation {
-  const target = reserveNoteTarget(vault, op.path, index, noteTargets);
+  const target = reserveNoteTarget(
+    vault,
+    op.path,
+    index,
+    noteTargets,
+    opts.platformDirsEnv,
+    opts.configPath,
+  );
   // The owner gate at PROJECTION (write-side-trust, Task 13): a
   // foreign-owner create is refused before ANY operation commits, which
   // is the all-or-nothing contract the kernel sells. The create writer
   // consults the same gate again at commit - that arm covers the
   // single-note callers, and this one exists so a batch never leaves
   // earlier operations committed behind a refused claim.
-  const ownerGate = noteOwnerGateVerdict(vault, op.frontmatter, opts.configPath, opts.subject);
+  const ownerGate = noteOwnerGateVerdict(
+    vault,
+    op.frontmatter,
+    opts.configPath,
+    opts.platformDirsEnv,
+    opts.subject,
+  );
   if (ownerGate.refused) {
     throw new WriteBatchError(
       "owner_write_refused",
@@ -786,11 +815,13 @@ function projectCreateNote(
     commit: () => {
       try {
         const res = createNote(vault, {
+          configPath: opts.configPath,
           path: op.path,
           ...(op.frontmatter !== undefined ? { frontmatter: op.frontmatter } : {}),
           ...(op.content !== undefined ? { content: op.content } : {}),
           ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
           ...(opts.subject !== undefined ? { subject: opts.subject } : {}),
+          platformDirsEnv: opts.platformDirsEnv,
           storePrivate: privacy,
         });
         if (res.outcome === "staged") {
@@ -932,14 +963,21 @@ function projectUpdateNote(
       `operation ${index}: update_note requires 'frontmatter' or 'body'`,
     );
   }
-  const target = reserveNoteTarget(vault, op.path, index, noteTargets);
+  const target = reserveNoteTarget(
+    vault,
+    op.path,
+    index,
+    noteTargets,
+    opts.platformDirsEnv,
+    opts.configPath,
+  );
   // The document-deny consult rides the same seam ahead of the
   // existing-note read (write-side trust): the review boundary is ENTRY,
   // so an admitted note is never re-staged, but a caller the document
   // denies cannot rewrite it either - mutation is not a door around the
   // rule that refused the create. An ask and an allow change nothing
   // here: no row, no stage, the update proceeds exactly as before.
-  refuseDocumentDeny(vault, REVIEW_LANE.notes, opts.subject, {
+  refuseDocumentDeny(vault, REVIEW_LANE.notes, opts.platformDirsEnv, opts.subject, {
     target: target.relPath,
     // The no-subject fallback answers for the principal THIS config
     // declares - the same one the owner gate below resolves against.
@@ -957,7 +995,13 @@ function projectUpdateNote(
   // projection must stay row-free so a later operation's refusal never
   // leaves a row for a write that never happened, and a byte-identical
   // skip is such a write too.
-  const ownerGate = noteOwnerGateVerdict(vault, op.frontmatter, opts.configPath, opts.subject);
+  const ownerGate = noteOwnerGateVerdict(
+    vault,
+    op.frontmatter,
+    opts.configPath,
+    opts.platformDirsEnv,
+    opts.subject,
+  );
   if (ownerGate.refused) {
     throw new WriteBatchError(
       "owner_write_refused",
@@ -1090,11 +1134,18 @@ function projectAppendNote(
       `operation ${index}: append_note requires non-empty 'content'`,
     );
   }
-  const target = reserveNoteTarget(vault, op.path, index, noteTargets);
+  const target = reserveNoteTarget(
+    vault,
+    op.path,
+    index,
+    noteTargets,
+    opts.platformDirsEnv,
+    opts.configPath,
+  );
   // The same deny-only consult the update runs (write-side trust): an
   // append mutates an admitted note, so the document's deny refuses it,
   // while an ask and an allow leave the append exactly as it was.
-  refuseDocumentDeny(vault, REVIEW_LANE.notes, opts.subject, {
+  refuseDocumentDeny(vault, REVIEW_LANE.notes, opts.platformDirsEnv, opts.subject, {
     target: target.relPath,
     // The no-subject fallback answers for the principal THIS config
     // declares, like the update's consult above.
@@ -1199,6 +1250,7 @@ function commitNoteRewrite(
       target: target.relPath,
       before: { bytes: before },
       after: { bytes: contents },
+      platformDirsEnv: opts.platformDirsEnv,
       ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
       storePrivate: privacy,
     }),
@@ -1226,6 +1278,7 @@ function projectApplyEvidence(
   index: number,
   readable: ((rel: string) => boolean) | undefined,
   privacy: OperationPrivacy,
+  platformDirsEnv: PlatformDirsEnv,
 ): PlannedOperation {
   const input = op.input;
   if (input === null || typeof input !== "object") {
@@ -1289,6 +1342,7 @@ function projectApplyEvidence(
     commit: () => {
       const res = appendApplyEvidence(vault, input, {
         ...op.options,
+        platformDirsEnv,
         ...(readable !== undefined ? { readable } : {}),
         storePrivate: privacy,
       });
@@ -1310,6 +1364,7 @@ function projectAppendLogLine(
   privacy: OperationPrivacy,
   origin: RecordOrigin | undefined,
   subject: WriteSubject | undefined,
+  platformDirsEnv: PlatformDirsEnv,
 ): PlannedOperation {
   const input = op.input;
   if (
@@ -1331,6 +1386,7 @@ function projectAppendLogLine(
       const { origin: _named, ...named } = input;
       const res = appendBrainNote({
         vault,
+        platformDirsEnv,
         ...named,
         storePrivate: privacy,
         ...(origin !== undefined ? { origin } : {}),

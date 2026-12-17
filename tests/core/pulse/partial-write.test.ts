@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /** Fault injection at the append boundary must report the committed prefix. */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 
@@ -8,7 +9,7 @@ import {
   type PulseWriteInput,
 } from "../../../src/core/pulse/handler.ts";
 import { readPulseSnapshot } from "../../../src/core/pulse/snapshot.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 import { listenPulseWake, type PulseWakeChannel } from "../../../src/core/pulse/web-wake.ts";
 import * as writer from "../../../src/core/store/store-write.ts";
 import { boardStore, type BoardStore } from "./fixtures/board-store.ts";
@@ -25,7 +26,11 @@ const caller: PulseCaller = {
   authority: "agent",
 };
 const write = (input: PulseWriteInput) =>
-  writeBoard({ caller, view: PULSE_VIEW_OPERATIONS }, withChangeText(input), board.handle).answer;
+  writeBoard(
+    { caller, view: PULSE_VIEW_OPERATIONS, configPath: defaultConfigPath() },
+    withChangeText(input),
+    board.handle,
+  ).answer;
 const records = () => readPulseRecords(board.handle).records;
 const items = () => [...foldPulse(records(), { now: Date.now() }).items.values()];
 const storeWrite = writer.storeWrite;
@@ -182,6 +187,7 @@ test("names deferred until after a failed board append are retried, including th
           ],
         },
       },
+      configPath: defaultConfigPath(),
     },
     withChangeText({
       changes: [

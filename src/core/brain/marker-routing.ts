@@ -25,6 +25,7 @@
  */
 
 import { resolvePreferenceSlug, writePreference } from "./preference.ts";
+import type { PlatformDirsEnv } from "../paths/index.ts";
 import {
   DeriveFactError,
   deriveFact,
@@ -52,6 +53,8 @@ export const ROUTED_MARKER_KINDS: ReadonlySet<MarkerKind> = new Set<MarkerKind>(
 
 /** Where the marker was found, and the clock to stamp the artifact with. */
 export interface CaptureRouteContext {
+  /** Platform directories of the host, for a fact marker's preference write. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** Wikilink to the source note, e.g. `[[Daily/2026-07-27]]`. */
   readonly sourceRef: string;
   readonly now: Date;
@@ -116,8 +119,9 @@ export function routeCaptureMarker(
   vault: string,
   marker: ParsedMarker,
   ctx: CaptureRouteContext,
+  configPath: string,
 ): CaptureRouteResult {
-  if (isFactMarker(marker)) return routeFactMarker(vault, marker, ctx);
+  if (isFactMarker(marker)) return routeFactMarker(vault, marker, ctx, configPath);
   if (isSkillMarker(marker)) return routeSkillMarker(vault, marker, ctx);
   throw new Error(`no capture route for marker kind: ${marker.kind}`);
 }
@@ -159,11 +163,18 @@ function routeFactMarker(
   vault: string,
   marker: FactMarker,
   ctx: CaptureRouteContext,
+  configPath: string,
 ): CaptureRouteResult {
-  const result = deriveFact(vault, factInput(vault, marker), {
-    now: ctx.now,
-    host: { memoryPageExists, writePreference },
-  });
+  const result = deriveFact(
+    vault,
+    factInput(vault, marker),
+    {
+      now: ctx.now,
+      platformDirsEnv: ctx.platformDirsEnv,
+      host: { memoryPageExists, writePreference },
+    },
+    configPath,
+  );
   return { id: result.id, outcome: "created" };
 }
 

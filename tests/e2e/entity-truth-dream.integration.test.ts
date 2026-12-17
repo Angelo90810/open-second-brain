@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Entity Truth & Self-Improving Dream Suite - end-to-end integration
  * over one vault: atomic decomposition feeding the claim ledger
@@ -7,6 +8,7 @@
  * weekly top-source (t_a8d49eae), and foresight (t_08a79c81).
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,6 +36,7 @@ import { indexVault } from "../../src/core/search/indexer.ts";
 import { search } from "../../src/core/search/search.ts";
 import { makeConfig } from "../helpers/search-fixtures.ts";
 import { resolveDeviceId } from "../../src/core/config.ts";
+import { hostReindexStartInput } from "../helpers/reindex-start-input.ts";
 
 const NOW = new Date("2026-06-04T12:00:00Z");
 
@@ -125,22 +128,26 @@ test("the suite composes end to end on one vault", async () => {
   expect(collisions[0]!.agents).toEqual(["claude-dev-agent", "sales-agent"]);
 
   // -- Outcome regression (7) -------------------------------------------
-  writePreference(vault, {
-    slug: "risky-rule",
-    topic: "deploys",
-    principle: "Always hotfix straight to main",
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: BRAIN_PREFERENCE_STATUS.confirmed,
-    evidenced_by: ["[[sig-2026-05-01-risky]]"],
-    confirmed_at: "2026-05-02T00:00:00Z",
-    applied_count: 0,
-    violated_count: 0,
-    last_evidence_at: null,
-    confidence: BRAIN_CONFIDENCE.low,
-    confidence_value: null,
-    pinned: false,
-  });
+  writePreference(
+    vault,
+    {
+      slug: "risky-rule",
+      topic: "deploys",
+      principle: "Always hotfix straight to main",
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: BRAIN_PREFERENCE_STATUS.confirmed,
+      evidenced_by: ["[[sig-2026-05-01-risky]]"],
+      confirmed_at: "2026-05-02T00:00:00Z",
+      applied_count: 0,
+      violated_count: 0,
+      last_evidence_at: null,
+      confidence: BRAIN_CONFIDENCE.low,
+      confidence_value: null,
+      pinned: false,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   for (const day of [1, 2]) {
     appendApplyEvidence(
       vault,
@@ -151,10 +158,14 @@ test("the suite composes end to end on one vault", async () => {
         agent: "claude-dev-agent",
         outcome: "failure",
       },
-      { now: new Date(`2026-06-0${day}T10:00:00Z`) },
+      { platformDirsEnv: processDirsEnv(), now: new Date(`2026-06-0${day}T10:00:00Z`) },
     );
   }
-  const dreamRun = dream(vault, { now: NOW });
+  const dreamRun = dream(vault, {
+    platformDirsEnv: processDirsEnv(),
+    now: NOW,
+    configPath: defaultConfigPath(),
+  });
   expect(dreamRun.outcome_regressions).toHaveLength(1);
   expect(dreamRun.outcome_regressions[0]!.id).toBe("pref-risky-rule");
 
@@ -170,7 +181,10 @@ test("the suite composes end to end on one vault", async () => {
   await indexVault(searchConfig);
   // FTS is implicit-AND at chunk level: query terms that all appear in
   // the dead-end note's body.
-  const recall = await search(searchConfig, { query: "canary breakage" });
+  const recall = await search(searchConfig, {
+    backgroundBuild: hostReindexStartInput(),
+    query: "canary breakage",
+  });
   expect(recall.results.some((r) => r.path.startsWith("Brain/dead-ends/"))).toBe(true);
 
   // -- Weekly top-source (6) ---------------------------------------------

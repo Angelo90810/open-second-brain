@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,44 +37,55 @@ function seedConfirmed(
   principle: string,
   confidence: "low" | "medium" | "high",
 ): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-30T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-05-02T00:00:00Z",
-    evidenced_by: [],
-    applied_count: confidence === "high" ? 10 : 3,
-    violated_count: 0,
-    last_evidence_at: "2026-05-09T00:00:00Z",
-    confidence,
-    scope: "writing",
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-30T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-05-02T00:00:00Z",
+      evidenced_by: [],
+      applied_count: confidence === "high" ? 10 : 3,
+      violated_count: 0,
+      last_evidence_at: "2026-05-09T00:00:00Z",
+      confidence,
+      scope: "writing",
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 function seedQuarantine(slug: string, principle: string): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-30T00:00:00Z",
-    status: "quarantine",
-    confirmed_at: "2026-05-02T00:00:00Z",
-    evidenced_by: [],
-    applied_count: 3,
-    violated_count: 5,
-    last_evidence_at: "2026-05-09T00:00:00Z",
-    confidence: "low",
-    scope: "coding",
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-30T00:00:00Z",
+      status: "quarantine",
+      confirmed_at: "2026-05-02T00:00:00Z",
+      evidenced_by: [],
+      applied_count: 3,
+      violated_count: 5,
+      last_evidence_at: "2026-05-09T00:00:00Z",
+      confidence: "low",
+      scope: "coding",
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 describe("regenerateActive — empty Brain", () => {
   test("produces a file with the Confirmed header and a placeholder line", () => {
-    const result = regenerateActive(vault, { now: new Date("2026-05-15T10:00:00Z") });
+    const result = regenerateActive(vault, {
+      now: new Date("2026-05-15T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
 
     expect(existsSync(result.path)).toBe(true);
     expect(result.counts).toEqual({
@@ -99,7 +112,10 @@ describe("regenerateActive — content rendering", () => {
     seedConfirmed("apple", "High-confidence rule", "high");
     seedConfirmed("middle", "Medium-confidence rule", "medium");
 
-    regenerateActive(vault, { now: new Date("2026-05-15T10:00:00Z") });
+    regenerateActive(vault, {
+      now: new Date("2026-05-15T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const body = readActive();
 
     const confirmedSection = body.split("## Confirmed")[1] ?? "";
@@ -116,7 +132,10 @@ describe("regenerateActive — content rendering", () => {
 
   test("renders Quarantine section with counters and recovery hint", () => {
     seedQuarantine("flaky-rule", "Probationary rule");
-    regenerateActive(vault, { now: new Date("2026-05-15T10:00:00Z") });
+    regenerateActive(vault, {
+      now: new Date("2026-05-15T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const body = readActive();
     expect(body).toContain("## Quarantine (1)");
     expect(body).toContain("applied: 3 / violated: 5");
@@ -147,7 +166,10 @@ describe("regenerateActive — content rendering", () => {
       retired_by: "[[Brain/log/2026-05-14]]",
     });
 
-    regenerateActive(vault, { now: new Date("2026-05-15T10:00:00Z") });
+    regenerateActive(vault, {
+      now: new Date("2026-05-15T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const body = readActive();
     expect(body).toContain("## Recently retired (last 3)");
     // Capped at 3 → "oldest" is omitted.
@@ -166,7 +188,7 @@ describe("regenerateActive — idempotency", () => {
   test("second call with identical state does not rewrite the file", () => {
     seedConfirmed("stable", "Stable rule", "medium");
     const firstNow = new Date("2026-05-15T10:00:00Z");
-    const first = regenerateActive(vault, { now: firstNow });
+    const first = regenerateActive(vault, { now: firstNow, configPath: defaultConfigPath() });
     expect(first.changed).toBe(true);
     const mtimeBefore = statSync(first.path).mtimeMs;
 
@@ -175,7 +197,7 @@ describe("regenerateActive — idempotency", () => {
     // wall-clock delta — we depend on `changed: false` and on the
     // mtime not advancing across the call.)
     const secondNow = new Date("2026-05-15T11:00:00Z");
-    const second = regenerateActive(vault, { now: secondNow });
+    const second = regenerateActive(vault, { now: secondNow, configPath: defaultConfigPath() });
     expect(second.changed).toBe(false);
     const mtimeAfter = statSync(second.path).mtimeMs;
     expect(mtimeAfter).toBe(mtimeBefore);
@@ -183,10 +205,16 @@ describe("regenerateActive — idempotency", () => {
 
   test("body changes when a new pref appears", () => {
     seedConfirmed("a", "Rule A", "medium");
-    regenerateActive(vault, { now: new Date("2026-05-15T10:00:00Z") });
+    regenerateActive(vault, {
+      now: new Date("2026-05-15T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
 
     seedConfirmed("b", "Rule B", "medium");
-    const result = regenerateActive(vault, { now: new Date("2026-05-15T11:00:00Z") });
+    const result = regenerateActive(vault, {
+      now: new Date("2026-05-15T11:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     expect(result.changed).toBe(true);
     const body = readActive();
     expect(body).toContain("pref-a");
@@ -200,7 +228,10 @@ describe("regenerateActive — corruption tolerance", () => {
     // Drop a broken file directly into preferences/.
     atomicWriteFileSync(preferencePath(vault, "corrupted"), "not valid frontmatter\n");
 
-    const result = regenerateActive(vault, { now: new Date("2026-05-15T10:00:00Z") });
+    const result = regenerateActive(vault, {
+      now: new Date("2026-05-15T10:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     expect(result.counts.confirmed).toBe(1);
     const body = readActive();
     expect(body).toContain("pref-healthy");
@@ -233,7 +264,10 @@ function seedAppliedEvidence(
 describe("regenerateActive — Most-applied (30d) section", () => {
   test("section absent when no apply-evidence events lie inside the window", () => {
     seedConfirmed("a", "Rule A", "medium");
-    const result = regenerateActive(vault, { now: new Date("2026-05-20T00:00:00Z") });
+    const result = regenerateActive(vault, {
+      now: new Date("2026-05-20T00:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const body = readActive();
     expect(body).not.toContain("## Most-applied");
     expect(result.counts.most_applied_30d).toBe(0);
@@ -243,7 +277,10 @@ describe("regenerateActive — Most-applied (30d) section", () => {
     seedConfirmed("a", "Rule A", "medium");
     seedAppliedEvidence("pref-a", "2026-05-15T10:00:00Z");
     seedAppliedEvidence("pref-a", "2026-05-16T10:00:00Z");
-    const result = regenerateActive(vault, { now: new Date("2026-05-20T00:00:00Z") });
+    const result = regenerateActive(vault, {
+      now: new Date("2026-05-20T00:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const body = readActive();
     expect(body).toContain("## Most-applied (30d) (1)");
     expect(body).toContain("`pref-a` (scope: writing, applied_in_window: 2)");
@@ -256,7 +293,10 @@ describe("regenerateActive — Most-applied (30d) section", () => {
     // real vault that duplication was 31% of the injected bytes.
     seedConfirmed("a", "Rule A unique principle body", "medium");
     seedAppliedEvidence("pref-a", "2026-05-15T10:00:00Z");
-    regenerateActive(vault, { now: new Date("2026-05-20T00:00:00Z") });
+    regenerateActive(vault, {
+      now: new Date("2026-05-20T00:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const body = readActive();
     const line = body
       .split("\n")
@@ -270,7 +310,10 @@ describe("regenerateActive — Most-applied (30d) section", () => {
     seedConfirmed("a", "Confirmed rule", "high");
     seedQuarantine("q", "Quarantined rule");
     seedAppliedEvidence("pref-a", "2026-05-15T10:00:00Z");
-    regenerateActive(vault, { now: new Date("2026-05-20T00:00:00Z") });
+    regenerateActive(vault, {
+      now: new Date("2026-05-20T00:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const body = readActive();
     const confirmedIdx = body.indexOf("## Confirmed");
     const mostAppliedIdx = body.indexOf("## Most-applied");
@@ -283,11 +326,17 @@ describe("regenerateActive — Most-applied (30d) section", () => {
   test("idempotent rerender with no log change leaves the file untouched", () => {
     seedConfirmed("a", "Rule A", "medium");
     seedAppliedEvidence("pref-a", "2026-05-15T10:00:00Z");
-    const first = regenerateActive(vault, { now: new Date("2026-05-20T00:00:00Z") });
+    const first = regenerateActive(vault, {
+      now: new Date("2026-05-20T00:00:00Z"),
+      configPath: defaultConfigPath(),
+    });
     const mtimeBefore = statSync(first.path).mtimeMs;
     // Bump `now` so the frontmatter timestamp would differ if a write
     // happened. The body must be identical, so `changed: false`.
-    const second = regenerateActive(vault, { now: new Date("2026-05-20T00:30:00Z") });
+    const second = regenerateActive(vault, {
+      now: new Date("2026-05-20T00:30:00Z"),
+      configPath: defaultConfigPath(),
+    });
     expect(second.changed).toBe(false);
     const mtimeAfter = statSync(second.path).mtimeMs;
     expect(mtimeAfter).toBe(mtimeBefore);

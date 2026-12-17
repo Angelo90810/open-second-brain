@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * A write decision taken from the narrowed view (identity-preference): a
  * `brain_feedback` on a topic whose rule an older release filed under the
@@ -11,6 +12,7 @@
  * the control.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { writePreference } from "../../src/core/brain/preference.ts";
@@ -42,16 +44,20 @@ function seed(): { e: LaneEnv; old: string } {
   const e = makeLaneEnv("store", "o2b-lane-identity-preference-");
   lanes.push(e);
   const old = slugify(TOPIC);
-  writePreference(e.vault, {
-    slug: old,
-    topic: TOPIC,
-    principle: `Never use exclamation marks ${REGION}`,
-    created_at: "2026-11-01T00:00:00Z",
-    unconfirmed_until: "2026-11-08T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-11-01T00:00:00Z",
-    evidenced_by: [],
-  });
+  writePreference(
+    e.vault,
+    {
+      slug: old,
+      topic: TOPIC,
+      principle: `Never use exclamation marks ${REGION}`,
+      created_at: "2026-11-01T00:00:00Z",
+      unconfirmed_until: "2026-11-08T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-11-01T00:00:00Z",
+      evidenced_by: [],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   const held = readStoreEntities()?.preferences.get(`pref-${old}`);
   expect(held?.private).toBe(true);
   return { e, old };

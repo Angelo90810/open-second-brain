@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Private `apply-evidence` in the dream pass on a switched machine (task
  * 3.18, design "Private evidence"): an event that lands in `private`
@@ -5,6 +6,7 @@
  * status or confidence, which every machine reads from `shared`; it does
  * move a preference that is itself private.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
@@ -55,7 +57,7 @@ function privateEvidence(e: StoreEnv, slug: string): void {
       result: "applied",
       note: "[[pref-unknown-private]]",
     },
-    { now: EVIDENCE_AT },
+    { platformDirsEnv: processDirsEnv(), now: EVIDENCE_AT },
   );
 }
 
@@ -69,13 +71,25 @@ describe("private evidence in a dream pass on a switched machine", () => {
   test("does not confirm a shared preference or move its confidence", () => {
     env = makeStoreEnv("o2b-dream-private-ev-", { dualWrite: false });
     switchDevice(env.storeRoot);
-    writePreference(env.vault, prefInput("tabs"), { authority: "agent" });
+    writePreference(env.vault, prefInput("tabs"), {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
     // A twin with no evidence at all: what the shared fields must read like.
-    writePreference(env.vault, prefInput("twin"), { authority: "agent" });
+    writePreference(env.vault, prefInput("twin"), {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
     privateEvidence(env, "tabs");
     privateEvidence(env, "tabs");
 
-    const summary = dream(env.vault, { now: NOW });
+    const summary = dream(env.vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(summary.confirmed).not.toContain("pref-tabs");
     const judged = (slug: string) => {
       const fields = sharedView(env!, slug);
@@ -94,7 +108,11 @@ describe("private evidence in a dream pass on a switched machine", () => {
   test("a shared event next to it still counts", () => {
     env = makeStoreEnv("o2b-dream-private-ev-shared-", { dualWrite: false });
     switchDevice(env.storeRoot);
-    writePreference(env.vault, prefInput("tabs"), { authority: "agent" });
+    writePreference(env.vault, prefInput("tabs"), {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
     privateEvidence(env, "tabs");
     appendApplyEvidence(
       env.vault,
@@ -104,16 +122,24 @@ describe("private evidence in a dream pass on a switched machine", () => {
         agent: "claude",
         result: "applied",
       },
-      { now: EVIDENCE_AT },
+      { platformDirsEnv: processDirsEnv(), now: EVIDENCE_AT },
     );
-    dream(env.vault, { now: NOW });
+    dream(env.vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(sharedView(env, "tabs")["status"]).toBe("confirmed");
   });
 
   test("settles: the pass after the one that read the evidence changes nothing", () => {
     env = makeStoreEnv("o2b-dream-private-ev-settle-", { dualWrite: false });
     switchDevice(env.storeRoot);
-    writePreference(env.vault, prefInput("tabs"), { authority: "agent" });
+    writePreference(env.vault, prefInput("tabs"), {
+      platformDirsEnv: processDirsEnv(),
+      authority: "agent",
+      configPath: defaultConfigPath(),
+    });
     appendApplyEvidence(
       env.vault,
       {
@@ -122,13 +148,21 @@ describe("private evidence in a dream pass on a switched machine", () => {
         agent: "claude",
         result: "applied",
       },
-      { now: EVIDENCE_AT },
+      { platformDirsEnv: processDirsEnv(), now: EVIDENCE_AT },
     );
     privateEvidence(env, "tabs");
-    dream(env.vault, { now: NOW });
+    dream(env.vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     const shared = () => readPartition(join(env!.storeRoot, "shared")).flatMap((s) => s.records);
     const before = shared().length;
-    const again = dream(env.vault, { now: new Date(NOW.getTime() + 60_000) });
+    const again = dream(env.vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date(NOW.getTime() + 60_000),
+      configPath: defaultConfigPath(),
+    });
     expect(again.changed).toBe(false);
     expect(shared()).toHaveLength(before);
   });
@@ -137,10 +171,18 @@ describe("private evidence in a dream pass on a switched machine", () => {
     env = makeStoreEnv("o2b-dream-private-ev-own-", { dualWrite: false });
     switchDevice(env.storeRoot);
     withOperationPrivacy(true, () =>
-      writePreference(env!.vault, prefInput("hush"), { authority: "agent" }),
+      writePreference(env!.vault, prefInput("hush"), {
+        platformDirsEnv: processDirsEnv(),
+        authority: "agent",
+        configPath: defaultConfigPath(),
+      }),
     );
     privateEvidence(env, "hush");
-    const summary = dream(env.vault, { now: NOW });
+    const summary = dream(env.vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(summary.confirmed).toContain("pref-hush");
   });
 });
@@ -152,21 +194,29 @@ describe("a merge on a switched machine", () => {
     writePreference(
       env.vault,
       { ...prefInput("keep"), topic: "shared-topic", status: "confirmed" },
-      { authority: "agent" },
+      { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
     );
     writePreference(
       env.vault,
       { ...prefInput("drop"), topic: "shared-topic", status: "confirmed" },
-      { authority: "agent" },
+      { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
     );
-    appendApplyEvidence(env.vault, {
-      pref_id: "pref-drop",
-      artifact: "[[notes/open]]",
-      agent: "claude",
-      result: "applied",
-    });
+    appendApplyEvidence(
+      env.vault,
+      {
+        pref_id: "pref-drop",
+        artifact: "[[notes/open]]",
+        agent: "claude",
+        result: "applied",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     privateEvidence(env, "drop");
-    mergePreferences(env.vault, "pref-keep", "pref-drop", { bypassEntityGuard: true });
+    mergePreferences(env.vault, "pref-keep", "pref-drop", {
+      platformDirsEnv: processDirsEnv(),
+      bypassEntityGuard: true,
+      configPath: defaultConfigPath(),
+    });
     const shared = readPartition(join(env.storeRoot, "shared")).flatMap((s) => s.records);
     expect(JSON.stringify(shared)).not.toContain("notes/work");
     const merge = shared.find(
@@ -189,15 +239,19 @@ describe("a merge retried after its copies partly landed", () => {
       writePreference(
         env.vault,
         { ...prefInput(slug), topic: "shared-topic", status: "confirmed" },
-        { authority: "agent" },
+        { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
       );
     }
-    appendApplyEvidence(env.vault, {
-      pref_id: "pref-drop",
-      artifact: "[[notes/open]]",
-      agent: "claude",
-      result: "applied",
-    });
+    appendApplyEvidence(
+      env.vault,
+      {
+        pref_id: "pref-drop",
+        artifact: "[[notes/open]]",
+        agent: "claude",
+        result: "applied",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     const shared = () => readPartition(join(env!.storeRoot, "shared")).flatMap((s) => s.records);
     const source = shared().find(
       (r) => r.kind === "preference-evidence" && r.body["preference"] === "pref-drop",
@@ -215,7 +269,11 @@ describe("a merge retried after its copies partly landed", () => {
         merged_from: source.id,
       },
     });
-    const plan = mergePreferences(env.vault, "pref-keep", "pref-drop", { bypassEntityGuard: true });
+    const plan = mergePreferences(env.vault, "pref-keep", "pref-drop", {
+      platformDirsEnv: processDirsEnv(),
+      bypassEntityGuard: true,
+      configPath: defaultConfigPath(),
+    });
     expect(plan.applied_sum).toBe(1);
     const merge = shared().find(
       (r) => r.kind === "log-event" && (r.body["event_type"] as string) === "merge",
@@ -232,22 +290,30 @@ describe("a merge into a private keep", () => {
       writePreference(
         env!.vault,
         { ...prefInput("keep"), topic: "shared-topic", status: "confirmed" },
-        { authority: "agent" },
+        { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
       ),
     );
     writePreference(
       env.vault,
       { ...prefInput("drop"), topic: "shared-topic", status: "confirmed" },
-      { authority: "agent" },
+      { platformDirsEnv: processDirsEnv(), authority: "agent", configPath: defaultConfigPath() },
     );
-    appendApplyEvidence(env.vault, {
-      pref_id: "pref-drop",
-      artifact: "[[notes/open]]",
-      agent: "claude",
-      result: "applied",
-    });
+    appendApplyEvidence(
+      env.vault,
+      {
+        pref_id: "pref-drop",
+        artifact: "[[notes/open]]",
+        agent: "claude",
+        result: "applied",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     privateEvidence(env, "drop");
-    const plan = mergePreferences(env.vault, "pref-keep", "pref-drop", { bypassEntityGuard: true });
+    const plan = mergePreferences(env.vault, "pref-keep", "pref-drop", {
+      platformDirsEnv: processDirsEnv(),
+      bypassEntityGuard: true,
+      configPath: defaultConfigPath(),
+    });
     expect(plan.applied_sum).toBe(2);
   });
 });

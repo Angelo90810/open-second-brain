@@ -33,6 +33,7 @@
  * surface because `failed_gates` flips).
  */
 
+import type { PlatformDirsEnv } from "../paths/index.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -173,6 +174,8 @@ export interface DreamBundleInfo {
 }
 
 export interface DreamStageOptions {
+  /** Platform directories of the host, forwarded to the dream pass. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   readonly now: Date;
   /** Host pass steps and heal operation; required by the live apply. */
   readonly host?: DreamHost;
@@ -190,9 +193,9 @@ export interface DreamStageOptions {
   readonly readable?: DreamOptions["readable"];
   /**
    * The machine config the dream owner gate reads the store and the
-   * device id from (`dream-owner/gate.ts`); absent: the default config.
+   * device id from (`dream-owner/gate.ts`).
    */
-  readonly configPath?: string;
+  readonly configPath: string;
 }
 
 /**
@@ -414,6 +417,8 @@ export function stageDream(vault: string, opts: DreamStageOptions): DreamStageBu
     vault,
     {
       now: opts.now,
+      configPath: opts.configPath,
+      platformDirsEnv: opts.platformDirsEnv,
       dryRun: true,
       ...(opts.safeguard !== undefined ? { safeguard: opts.safeguard } : {}),
       ...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {}),
@@ -587,6 +592,8 @@ export function validateDreamBundle(
     vault,
     {
       now: opts.now,
+      configPath: opts.configPath,
+      platformDirsEnv: opts.platformDirsEnv,
       dryRun: true,
       ...(opts.safeguard !== undefined ? { safeguard: opts.safeguard } : {}),
       ...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {}),
@@ -629,10 +636,11 @@ export function applyDreamBundle(
     vault,
     {
       now: opts.now,
+      configPath: opts.configPath,
+      platformDirsEnv: opts.platformDirsEnv,
       ...(opts.safeguard !== undefined ? { safeguard: opts.safeguard } : {}),
       ...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {}),
       ...(opts.agentName !== undefined ? { agentName: opts.agentName } : {}),
-      ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
     },
     host,
   );
@@ -814,7 +822,7 @@ export function retriageDreamBundle(
     }
     const staged = readStagedSalience(runId, manifest["salience"]);
 
-    const cfg = loadBrainConfig(vault);
+    const cfg = loadBrainConfig(vault, opts.configPath);
     const currentThreshold = resolveSalienceThreshold(cfg);
     const items = collectSalienceFoldSet({
       vault,
@@ -891,12 +899,8 @@ export function retriageDreamBundle(
 }
 
 /** Remove one staged bundle. True when it existed. */
-export function discardDreamBundle(
-  vault: string,
-  runId: string,
-  opts: Pick<DreamStageOptions, "configPath"> = {},
-): boolean {
-  const gate = assertStagedOwner(vault, opts.configPath);
+export function discardDreamBundle(vault: string, configPath: string, runId: string): boolean {
+  const gate = assertStagedOwner(vault, configPath);
   return withStagedOwnerLock(gate, () => {
     // Vault-identity write guard (context-integrity-gates, Unit J).
     assertLaneWrite(vault);

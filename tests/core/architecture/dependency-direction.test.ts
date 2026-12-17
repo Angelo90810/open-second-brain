@@ -712,8 +712,6 @@ const DOCTOR_BINDINGS: ReadonlyArray<Binding> = [
 const PENDING_ISO_TIME_PAIRS: ReadonlyArray<Pair> = [
   { from: "src/cli/brain/verbs/health-baseline.ts", to: "src/core/brain/health/iso-time.ts" },
   { from: "src/cli/brain/verbs/query.ts", to: "src/core/brain/health/iso-time.ts" },
-  { from: "src/core/brain/health-baseline.ts", to: "src/core/brain/health/iso-time.ts" },
-  { from: "src/core/search/embeddings/sunset.ts", to: "src/core/brain/health/iso-time.ts" },
   { from: "src/mcp/brain/query-tools.ts", to: "src/core/brain/health/iso-time.ts" },
 ];
 
@@ -3353,7 +3351,7 @@ const STORAGE_OWNERSHIP_CORRECTIONS: ReadonlyArray<{
   {
     path: "src/core/brain/store-record-visibility.ts",
     original: STORAGE_OWNER,
-    corrected: "core/brain/notes",
+    corrected: "core/rules",
   },
 ];
 
@@ -3367,50 +3365,6 @@ const TYPE_NAME_MARK = "type ";
 
 /** The entry {@link NamedPair.names} holds when the importer forwards the target. */
 const FORWARDS_MARK = `(${RE_EXPORT})`;
-
-/**
- * The two temporary storage exceptions of design Decision 2 of
- * `decouple-storage-and-diagnostics`: storage-to-domain pairs that wait for
- * a prerequisite the merged base lacks. Until its end condition holds each
- * must remain exactly as listed, with the value names it takes: a new pair
- * fails, so does a listed pair that takes any other name, type or namespace,
- * and so does a listed one that left without its entry being removed here. The change that meets an
- * end condition removes the import, its entry and its cycle cut line
- * together.
- *
- *  - The append path's requirement gate: storage reads the requirements
- *    and owns the refusal only once the version comparison lies in kernel
- *    `core/text/semver.ts`, a move `relocate-serving-and-migration`
- *    withheld because the `core/text` door exposes `nearestName` and
- *    `normalizeForDedup` alone. Importing the host comparison from storage
- *    instead would add a host pair outside the recorded residue. Ends when
- *    the kernel text door admits the version comparison, in the change
- *    `kernel-door-sweep`.
- *  - The purge of a lost board page: `leavePartition` takes the board's
- *    cleanup as a required operation, but `purgeLostBoardHtml` is also
- *    called by the dream owner gate, and `core/dream` cannot supply the
- *    board's cleanup (`core/board` imports `core/dream`, so the import
- *    would close a module cycle) without threading it through every caller
- *    of the gate. Ends when the cycle between the board and the dream is
- *    cut, in the change `cut-remaining-cycles`.
- */
-const PENDING_STORAGE_PAIRS: ReadonlyArray<NamedPair> = [
-  {
-    from: "src/core/store/appender.ts",
-    to: "src/core/repairs/requirement-gate.ts",
-    names: ["assertKindsAllowed"],
-  },
-  {
-    from: "src/core/store/partition-leave.ts",
-    to: "src/core/board/session-paths.ts",
-    names: ["clearSessionPaths"],
-  },
-];
-
-/** Whether `pair` is one of {@link PENDING_STORAGE_PAIRS}, whatever names it takes. */
-function isPendingStoragePair(pair: Pair): boolean {
-  return PENDING_STORAGE_PAIRS.some((listed) => samePair(listed, pair));
-}
 
 /**
  * Files no module claims that storage imports on the base of Part 3,
@@ -3755,26 +3709,20 @@ describe("the storage operations on the source tree", () => {
     }
   });
 
-  test("storage imports no domain code under the corrected ownership, the pending pairs aside", () => {
-    expect(storagePairsWithNames(tree, report)).toEqual(
-      [...PENDING_STORAGE_PAIRS].toSorted(byImporter),
-    );
+  test("storage imports no domain code under the corrected ownership", () => {
+    expect(storagePairsWithNames(tree, report)).toEqual([]);
   });
 
   test("under the original mapping the only further pairs are those of the four corrected files", () => {
     const original = storageDirections(tree, originalStorageOwners(tree));
     const corrected = new Set(STORAGE_OWNERSHIP_CORRECTIONS.map((correction) => correction.path));
-    const further = [...storagePairs(original.unit), ...storagePairs(original.rest)].filter(
-      (pair) => !isPendingStoragePair(pair),
-    );
+    const further = [...storagePairs(original.unit), ...storagePairs(original.rest)];
     expect(further.filter((pair) => !corrected.has(pair.from))).toEqual([]);
     expect(further.length).toBeGreaterThan(0);
   });
 
-  test("the dormant relocation shim of the state migration is listed apart, and nothing imports it", () => {
-    expect(report.shimForwards).toEqual([
-      { from: "src/core/state/migrate.ts", to: "src/core/store-migration/state-migrate.ts" },
-    ]);
+  test("no dormant relocation shim of the state migration remains, and nothing imports the old path", () => {
+    expect(report.shimForwards).toEqual([]);
     expect(tree.graph.edges.filter((edge) => edge.to === "src/core/state/migrate.ts")).toEqual([]);
   });
 

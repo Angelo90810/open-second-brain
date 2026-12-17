@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../core/config.ts";
 /**
  * Note lifecycle MCP tool: `brain_note_lifecycle` (B2, t_9571a47f).
  *
@@ -25,6 +26,7 @@
  * next move.
  */
 
+import { NOTE_REFRESH_OPERATIONS } from "../../core/search/post-write-refresh.ts";
 import {
   noteLifecycle,
   NoteLifecycleError,
@@ -38,12 +40,11 @@ import {
   isFolderLifecycleAction,
   type FolderLifecycleResult,
 } from "../../core/brain/notes/folder-lifecycle.ts";
+import { scaffoldStub, ScaffoldStubError } from "../../core/brain/notes/scaffold-stub.ts";
 import {
   DANGLING_SCAN_DEFAULT_LIMIT,
   listDanglingTargets,
-  scaffoldStub,
-  ScaffoldStubError,
-} from "../../core/brain/notes/scaffold-stub.ts";
+} from "../../core/search/dangling-targets.ts";
 import { CountGuardError } from "../../core/brain/count-guard.ts";
 import { gatedOwnerScopeView } from "../../core/brain/owner-scope-view.ts";
 import { pageSlice } from "../../core/brain/offset-cursor.ts";
@@ -216,6 +217,9 @@ async function toolBrainNoteLifecycle(
         );
       }
       const res = await folderLifecycle(ctx.vault, {
+        configPath: ctx.configPath ?? defaultConfigPath(),
+        refresh: NOTE_REFRESH_OPERATIONS,
+        refreshSpawn: hostFreshenSpawn,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action,
@@ -236,6 +240,9 @@ async function toolBrainNoteLifecycle(
     const res = await noteLifecycle(
       ctx.vault,
       {
+        configPath: ctx.configPath ?? defaultConfigPath(),
+        refresh: NOTE_REFRESH_OPERATIONS,
+        refreshSpawn: hostFreshenSpawn,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         action,
@@ -253,7 +260,14 @@ async function toolBrainNoteLifecycle(
         // path, like every other search-resolving call in this file.
         ...(ctx.configPath !== null ? { refreshConfigPath: ctx.configPath } : {}),
       },
-      { snapshotGate: withDestructiveSnapshot, traceNoteDerivations },
+      {
+        snapshotGate: (vault, reason, op, opts) =>
+          withDestructiveSnapshot(vault, reason, op, {
+            ...opts,
+            configPath: ctx.configPath ?? defaultConfigPath(),
+          }),
+        traceNoteDerivations,
+      },
     );
     return renderResult(res);
   } catch (err) {
@@ -293,6 +307,12 @@ async function toolBrainNoteLifecycle(
  * parameter two meanings and one vocabulary two shapes.
  */
 const STUB_TOOL = "brain_scaffold_stub";
+
+/** Starts the detached stale-index refresh through the host launch module. */
+async function hostFreshenSpawn(args: string[]): Promise<void> {
+  const { spawnFreshenChild } = await import("../../core/maintenance/o2b-command.ts");
+  spawnFreshenChild(args);
+}
 
 export const STUB_SCAFFOLD_ACTION = Object.freeze({
   /** Read the vault's unresolved targets from the index, or say why not. */
@@ -402,13 +422,17 @@ async function toolBrainScaffoldStub(
     // every dangling target across pages and `next_cursor` continues
     // the walk (null when exhausted).
     const readable = readableAtContextReachOrUndefined(ctx);
-    const scan = await listDanglingTargets(ctx.vault, {
-      platformDirsEnv: processDirsEnv(),
-      protectToOwner: restrictToOwner,
-      limit: Number.MAX_SAFE_INTEGER,
-      ownerScope: gatedOwnerScopeView(ctx.vault, ctx.agentName).scope,
-      ...(readable !== undefined ? { readable } : {}),
-    });
+    const scan = await listDanglingTargets(
+      ctx.vault,
+      {
+        platformDirsEnv: processDirsEnv(),
+        protectToOwner: restrictToOwner,
+        limit: Number.MAX_SAFE_INTEGER,
+        ownerScope: gatedOwnerScopeView(ctx.vault, ctx.agentName, defaultConfigPath()).scope,
+        ...(readable !== undefined ? { readable } : {}),
+      },
+      defaultConfigPath(),
+    );
     // The schema admits `limit: 0` and the pre-cursor surface answered it
     // with an empty list, so a schema-valid zero keeps that meaning: an
     // empty page with the walk already exhausted. `pageSlice` only takes
@@ -450,12 +474,13 @@ async function toolBrainScaffoldStub(
   try {
     const res = scaffoldStub(ctx.vault, {
       ...(readable !== undefined ? { readable } : {}),
+      platformDirsEnv: processDirsEnv(),
       target,
       ...(path !== undefined ? { path } : {}),
       sources: coerceStringArray(args, "sources"),
       ...(ifExists !== undefined ? { ifExists: ifExists as CreateNoteIfExists } : {}),
       ...(apply !== undefined ? { apply } : {}),
-      ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
+      configPath: ctx.configPath ?? defaultConfigPath(),
     });
     return {
       action,

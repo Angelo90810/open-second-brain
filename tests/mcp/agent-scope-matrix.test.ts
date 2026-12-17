@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * Owner-scope isolation regression matrix (context-integrity-gates,
  * Unit A / Task 8).
@@ -91,6 +92,7 @@ import type { ServerContext, ToolDefinition } from "../../src/mcp/tool-contract.
 import type { TransportReach } from "../../src/core/graph/transport-reach.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../src/core/platform-dirs.ts";
+import { hostReindexStartInput } from "../helpers/reindex-start-input.ts";
 
 /**
  * HOME is pinned for THIS file, and nothing pins it globally.
@@ -167,23 +169,27 @@ function makePref(
   owner?: string,
   overrides: Partial<Parameters<typeof writePreference>[1]> = {},
 ): void {
-  writePreference(vault, {
-    slug,
-    topic: slug,
-    principle: `principle for ${slug}`,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: BRAIN_PREFERENCE_STATUS.confirmed,
-    evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
-    confirmed_at: "2026-05-02T00:00:00Z",
-    applied_count: 1,
-    violated_count: 0,
-    last_evidence_at: "2026-05-02T00:00:00Z",
-    confidence: BRAIN_CONFIDENCE.high,
-    confidence_value: 0.8,
-    ...(owner !== undefined ? { owner } : {}),
-    ...overrides,
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: slug,
+      principle: `principle for ${slug}`,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: BRAIN_PREFERENCE_STATUS.confirmed,
+      evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
+      confirmed_at: "2026-05-02T00:00:00Z",
+      applied_count: 1,
+      violated_count: 0,
+      last_evidence_at: "2026-05-02T00:00:00Z",
+      confidence: BRAIN_CONFIDENCE.high,
+      confidence_value: 0.8,
+      ...(owner !== undefined ? { owner } : {}),
+      ...overrides,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 /**
@@ -306,7 +312,7 @@ for (const surface of GATED_CALLS) {
  */
 test("brain_context scopes what it returns without narrowing active.md", async () => {
   setGate(GATE_MODE.fail);
-  regenerateActive(vault);
+  regenerateActive(vault, { configPath: defaultConfigPath() });
   const activePath = brainActivePath(vault);
   const before = readFileSync(activePath, "utf8");
   expect(before).toContain("owned-by-a");
@@ -395,11 +401,11 @@ test("brain_search_expand refuses another owner's chunk as if it were absent", a
     protectToOwner: restrictToOwner,
     platformDirsEnv: processDirsEnv(),
     vault,
-    configPath: ctx.configPath ?? undefined,
+    configPath: ctx.configPath ?? defaultConfigPath(),
   });
-  const hit = (await search(config, { query: QUERY, limit: 20 })).results.find(
-    (r) => r.path === "notes/owned-a.md",
-  );
+  const hit = (
+    await search(config, { backgroundBuild: hostReindexStartInput(), query: QUERY, limit: 20 })
+  ).results.find((r) => r.path === "notes/owned-a.md");
   expect(hit).toBeDefined();
 
   expect(await call("brain_search_expand", { chunk_id: hit!.chunkId })).toContain(
@@ -475,15 +481,19 @@ test("brain_agent_query excludes another owner's preference contributions", asyn
   // A preference contribution only surfaces once its evidence signals
   // exist, because the contribution's agents are read from them.
   for (const slug of ["shared", "owned-by-a"]) {
-    writeSignal(vault, {
-      topic: slug,
-      signal: "positive",
-      agent: "agent-x",
-      principle: `principle for ${slug}`,
-      created_at: "2026-05-01T00:00:00Z",
-      date: "2026-05-01",
-      slug,
-    });
+    writeSignal(
+      vault,
+      {
+        topic: slug,
+        signal: "positive",
+        agent: "agent-x",
+        principle: `principle for ${slug}`,
+        created_at: "2026-05-01T00:00:00Z",
+        date: "2026-05-01",
+        slug,
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
   }
 
   const unscoped = JSON.parse(await call("brain_agent_query", { kind: "preference" }));
@@ -507,15 +517,19 @@ test("brain_agent_query excludes another owner's preference contributions", asyn
  * the preference contribution itself.
  */
 test("brain_agent_query's roster names only what the caller may see", async () => {
-  writeSignal(vault, {
-    topic: "neutral-topic",
-    signal: "positive",
-    agent: "agent-y",
-    principle: "principle for the neutral signal",
-    created_at: "2026-05-01T00:00:00Z",
-    date: "2026-05-01",
-    slug: "secret-pref",
-  });
+  writeSignal(
+    vault,
+    {
+      topic: "neutral-topic",
+      signal: "positive",
+      agent: "agent-y",
+      principle: "principle for the neutral signal",
+      created_at: "2026-05-01T00:00:00Z",
+      date: "2026-05-01",
+      slug: "secret-pref",
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
   makePref("secret-pref", OWNER_A);
 
   const rosterFor = (result: {
@@ -609,16 +623,20 @@ async function seedTwoOwnerFixture(): Promise<void> {
   // no such field), so a marker inside one would be a marker inside a
   // SHARED artifact and every `not.toContain` below would be asserting
   // against something the caller is entitled to read.
-  writeSignal(vault, {
-    topic: NEUTRAL_SIGNAL_SLUG,
-    signal: "positive",
-    agent: OWNER_A,
-    principle: "principle for the neutral evidence signal",
-    created_at: "2026-05-01T00:00:00Z",
-    date: "2026-05-01",
-    slug: NEUTRAL_SIGNAL_SLUG,
-    source: [`[[${SHARED_ID}]]`],
-  });
+  writeSignal(
+    vault,
+    {
+      topic: NEUTRAL_SIGNAL_SLUG,
+      signal: "positive",
+      agent: OWNER_A,
+      principle: "principle for the neutral evidence signal",
+      created_at: "2026-05-01T00:00:00Z",
+      date: "2026-05-01",
+      slug: NEUTRAL_SIGNAL_SLUG,
+      source: [`[[${SHARED_ID}]]`],
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
 
   // `applied_count: 0` is what the hygiene scan's usefulness detector
   // measures, and the finding it emits names the preference by id.
@@ -711,7 +729,7 @@ async function seedTwoOwnerFixture(): Promise<void> {
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
       vault,
-      configPath: ctx.configPath ?? undefined,
+      configPath: ctx.configPath ?? defaultConfigPath(),
     }),
     {
       force: true,
@@ -841,9 +859,10 @@ test("brain_hygiene apply cannot execute a finding the same caller's scan withhe
   await seedTwoOwnerFixture();
   setGate(GATE_MODE.fail);
 
-  const hidden = runHygieneScan(vault, { now: new Date() }).findings.filter((f) =>
-    f.targets.some((t) => t.includes(CROSS_OWNER_MARKER)),
-  );
+  const hidden = runHygieneScan(vault, {
+    now: new Date(),
+    configPath: defaultConfigPath(),
+  }).findings.filter((f) => f.targets.some((t) => t.includes(CROSS_OWNER_MARKER)));
   expect(hidden.length, "the fixture must produce findings over owner-A artifacts").toBeGreaterThan(
     0,
   );
@@ -875,9 +894,10 @@ test("a withheld hygiene finding id answers exactly as an id nobody issued", asy
   await seedTwoOwnerFixture();
   setGate(GATE_MODE.fail);
 
-  const hiddenId = runHygieneScan(vault, { now: new Date() }).findings.find((f) =>
-    f.targets.some((t) => t.includes(CROSS_OWNER_MARKER)),
-  )!.id;
+  const hiddenId = runHygieneScan(vault, {
+    now: new Date(),
+    configPath: defaultConfigPath(),
+  }).findings.find((f) => f.targets.some((t) => t.includes(CROSS_OWNER_MARKER)))!.id;
   const inventedId = "dedup:000000000000";
 
   const withheld = JSON.parse(

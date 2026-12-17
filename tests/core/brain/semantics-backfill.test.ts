@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,7 +49,10 @@ function basePref(
 }
 
 function retire(slug: string, supersededBy?: string): string {
-  const pref = writePreference(vault, basePref(slug));
+  const pref = writePreference(vault, basePref(slug), {
+    platformDirsEnv: processDirsEnv(),
+    configPath: defaultConfigPath(),
+  });
   return moveToRetired(vault, pref.path, BRAIN_RETIRED_REASON.rebutted, {
     now: new Date("2026-06-01T00:00:00Z"),
     retired_by: "[[Brain/log/2026-06-01]]",
@@ -63,6 +68,7 @@ describe("planSemanticsBackfill", () => {
       basePref("new", {
         supersedes: "[[ret-old]]",
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
 
     const plan = planSemanticsBackfill(vault);
@@ -88,6 +94,7 @@ describe("planSemanticsBackfill", () => {
       basePref("new", {
         supersedes: "[[ret-old]]",
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
 
     const plan = planSemanticsBackfill(vault);
@@ -98,8 +105,14 @@ describe("planSemanticsBackfill", () => {
   test("returns proposals in stable source-target order", () => {
     retire("z-old");
     retire("a-old");
-    writePreference(vault, basePref("z-new", { supersedes: "[[ret-z-old]]" }));
-    writePreference(vault, basePref("a-new", { supersedes: "[[ret-a-old]]" }));
+    writePreference(vault, basePref("z-new", { supersedes: "[[ret-z-old]]" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("a-new", { supersedes: "[[ret-a-old]]" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
 
     const plan = planSemanticsBackfill(vault);
 

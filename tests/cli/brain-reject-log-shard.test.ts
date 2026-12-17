@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * `o2b brain reject` writes its retirement provenance into the log shard
  * this device actually appends to (issue #271, CLI side).
@@ -19,6 +20,7 @@
  * file sets outlives a test.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -50,20 +52,24 @@ describe("brain reject retirement log shard", () => {
     config = join(tmp, "config.yaml");
     atomicWriteFileSync(config, `vault: ${vault}\n`);
     bootstrapBrain(vault, { configPath: config });
-    writePreference(vault, {
-      slug: "old",
-      topic: "formatting",
-      principle: "always run the formatter before every commit in this repository",
-      created_at: "2026-06-01T00:00:00Z",
-      confirmed_at: "2026-06-02T00:00:00Z",
-      unconfirmed_until: "2026-06-15T00:00:00Z",
-      status: "confirmed",
-      evidenced_by: ["[[sig-1]]"],
-      applied_count: 1,
-      violated_count: 0,
-      last_evidence_at: "2026-06-02T00:00:00Z",
-      confidence: "low",
-    });
+    writePreference(
+      vault,
+      {
+        slug: "old",
+        topic: "formatting",
+        principle: "always run the formatter before every commit in this repository",
+        created_at: "2026-06-01T00:00:00Z",
+        confirmed_at: "2026-06-02T00:00:00Z",
+        unconfirmed_until: "2026-06-15T00:00:00Z",
+        status: "confirmed",
+        evidenced_by: ["[[sig-1]]"],
+        applied_count: 1,
+        violated_count: 0,
+        last_evidence_at: "2026-06-02T00:00:00Z",
+        confidence: "low",
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
   });
 
   afterEach(() => {

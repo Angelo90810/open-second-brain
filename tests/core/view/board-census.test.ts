@@ -16,6 +16,7 @@
  *    and into the vault root, is a family path, and an intake citing it is
  *    refused as `generated-source`.
  */
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -89,16 +90,12 @@ describe("the static census", () => {
     expect(writers.filter((file) => file !== "src/core/view/board-family.ts")).toEqual([]);
   });
 
-  test("board-names.ts is imported only by the vault guard, the intake, the family and the doctor's board check", () => {
+  test("board-names.ts is imported only by the family and the doctor's board check", () => {
     const importers = all.filter((file) =>
       importsOf(file).includes("src/core/view/board-names.ts"),
     );
     expect(importers).toEqual(
-      [
-        "src/core/brain/doctor/board-check.ts",
-        "src/core/view/board-family.ts",
-        "src/core/view/vault-guard.ts",
-      ].toSorted(),
+      ["src/core/brain/doctor/board-check.ts", "src/core/view/board-family.ts"].toSorted(),
     );
   });
 
@@ -145,7 +142,14 @@ function rendered(prefix: string, atRoot: boolean): { e: StoreEnv; written: stri
   let clock = Date.UTC(2026, 5, 18, 12);
   const now = () => (clock += 1000);
   claimViewWriter(store, { agent: "t", now });
-  const pass = () => runViewPass(store, { target: view, vault: null, agent: "t", now });
+  const pass = () =>
+    runViewPass(store, {
+      pulse: PULSE_VIEW_OPERATIONS,
+      target: view,
+      vault: null,
+      agent: "t",
+      now,
+    });
   pass();
   pass();
   seedSetting(store, now(), "board.vault_board", "on");

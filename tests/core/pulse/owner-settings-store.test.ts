@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The pulse board's owner settings are written to the store the board was
  * read from (closure review of change pulse-project-order, finding 1;
@@ -21,7 +22,7 @@ import { withDeviceId } from "../../helpers/device-id.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
 import { repoProject } from "./fixtures/project.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 
 const PROTECTION = "../../../src/core/store/read/protection-store.ts";
 const DEVICE = "dev-a";
@@ -76,6 +77,7 @@ function boardOfA(): string {
           session: null,
           authority: "agent",
         },
+        configPath: defaultConfigPath(),
       },
       withChangeText({ changes: [{ action: "raise", kind: "notice", summary: "of my app" }] }),
     ),
@@ -97,6 +99,7 @@ describe("a switch of the configuration between the check and the write", () => 
         forgetDreamOwnerCheck: () => {},
         vault: null,
         agent: "owner",
+        configPath: defaultConfigPath(),
       }),
     );
     expect(written.kind).toBe("saved");
@@ -112,6 +115,7 @@ describe("a switch of the configuration between the check and the write", () => 
         vault: null,
         agent: "owner",
         forgetDreamOwnerCheck: () => {},
+        configPath: defaultConfigPath(),
       }),
     );
     expect(written.kind).toBe("saved");

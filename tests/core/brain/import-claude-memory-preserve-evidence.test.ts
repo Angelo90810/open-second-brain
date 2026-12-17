@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,11 +22,13 @@ describe("UPDATE preserves accumulated evidence", () => {
       "utf8",
     );
     importClaudeMemory({
+      platformDirsEnv: processDirsEnv(),
       vault,
       memoryDir: mem,
       mode: "apply",
       allowArbitraryMemoryPath: true,
       now: new Date("2026-05-19T10:00:00Z"),
+      configPath: defaultConfigPath(),
     });
 
     // Simulate accumulated evidence.
@@ -44,11 +48,13 @@ describe("UPDATE preserves accumulated evidence", () => {
       "utf8",
     );
     importClaudeMemory({
+      platformDirsEnv: processDirsEnv(),
       vault,
       memoryDir: mem,
       mode: "apply",
       allowArbitraryMemoryPath: true,
       now: new Date("2026-05-19T10:00:01Z"),
+      configPath: defaultConfigPath(),
     });
 
     const after = readFileSync(prefPath, "utf8");

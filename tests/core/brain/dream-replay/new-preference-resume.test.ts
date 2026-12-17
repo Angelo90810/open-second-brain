@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * A new preference a window planned converges across a resume (design
  * D4.2): the write of its records and the write of its idempotency
@@ -6,6 +7,7 @@
  * frozen effect and must finish the window, not refuse the preference it
  * created itself.
  */
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -38,16 +40,20 @@ function promotingBrain(): DreamReplayFixture {
     ["s2", "codex"],
     ["s3", "hermes"],
   ] as const) {
-    writeSignal(f.vault, {
-      topic: "tabs",
-      signal: "positive",
-      agent,
-      principle: "Indent with tabs in every source file.",
-      created_at: at(1, 9),
-      date: dateOf(1),
-      slug,
-      scope: "coding",
-    });
+    writeSignal(
+      f.vault,
+      {
+        topic: "tabs",
+        signal: "positive",
+        agent,
+        principle: "Indent with tabs in every source file.",
+        created_at: at(1, 9),
+        date: dateOf(1),
+        slug,
+        scope: "coding",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
   }
   return f;
 }
@@ -67,12 +73,22 @@ describe.skipIf(CHMOD_CANNOT_DENY)("dream replay: a new preference across a resu
   test("a pass that fails between the preference and its receipt is finished by the next", () => {
     const f = promotingBrain();
     lockReceipts(f);
-    expect(() => dream(f.vault, { now: new Date(`${dateOf(2)}T23:00:00.000Z`) })).toThrow();
+    expect(() =>
+      dream(f.vault, {
+        platformDirsEnv: processDirsEnv(),
+        now: new Date(`${dateOf(2)}T23:00:00.000Z`),
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow();
     // The records of the preference landed; its receipt did not.
     expect(storePreferenceEntry("tabs")).toBeDefined();
     expect(f.replayState().open).not.toBeNull();
     for (const dir of locked.splice(0)) chmodSync(dir, 0o755);
-    dream(f.vault, { now: new Date(`${dateOf(2)}T23:00:00.000Z`) });
+    dream(f.vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: new Date(`${dateOf(2)}T23:00:00.000Z`),
+      configPath: defaultConfigPath(),
+    });
     expect(f.replayState().lastCovered).toBe(dateOf(2));
     expect(f.replayState().open).toBeNull();
   });
@@ -80,7 +96,13 @@ describe.skipIf(CHMOD_CANNOT_DENY)("dream replay: a new preference across a resu
   test("the resume keeps the owner the create stamped, whoever runs it", () => {
     const f = promotingBrain();
     setBrainSetting(
-      { forgetDreamOwnerCheck: () => {}, vault: f.vault, authority: "human", agent: "test" },
+      {
+        configPath: defaultConfigPath(),
+        forgetDreamOwnerCheck: () => {},
+        vault: f.vault,
+        authority: "human",
+        agent: "test",
+      },
       "integrity.owner_scope_delivery",
       "warn",
     );
@@ -88,11 +110,21 @@ describe.skipIf(CHMOD_CANNOT_DENY)("dream replay: a new preference across a resu
     try {
       process.env["VAULT_AGENT_NAME"] = "@alice-agent";
       lockReceipts(f);
-      expect(() => dream(f.vault, { now: new Date(`${dateOf(2)}T23:00:00.000Z`) })).toThrow();
+      expect(() =>
+        dream(f.vault, {
+          platformDirsEnv: processDirsEnv(),
+          now: new Date(`${dateOf(2)}T23:00:00.000Z`),
+          configPath: defaultConfigPath(),
+        }),
+      ).toThrow();
       expect(storePreferenceEntry("tabs")?.state.fields["owner"]).toBe("@alice-agent");
       for (const dir of locked.splice(0)) chmodSync(dir, 0o755);
       process.env["VAULT_AGENT_NAME"] = "@bob-agent";
-      dream(f.vault, { now: new Date(`${dateOf(2)}T23:00:00.000Z`) });
+      dream(f.vault, {
+        platformDirsEnv: processDirsEnv(),
+        now: new Date(`${dateOf(2)}T23:00:00.000Z`),
+        configPath: defaultConfigPath(),
+      });
     } finally {
       if (saved === undefined) delete process.env["VAULT_AGENT_NAME"];
       else process.env["VAULT_AGENT_NAME"] = saved;

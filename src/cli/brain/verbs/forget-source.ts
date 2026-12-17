@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../core/config.ts";
 /**
  * `o2b brain forget-source <source>` (C6 / t_edde2198): find and surgically
  * remove everything derived from one EXACT source file.
@@ -12,6 +13,7 @@
  * that could not remove an entry names it in both outputs and exits 1.
  */
 
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import { deleteBySource } from "../../../core/brain/source-cleanup.ts";
 import { CountGuardError, assertExpectedCount } from "../../../core/brain/count-guard.ts";
 import { brainVerbContext, fail, info, ok, okJson, parse } from "../helpers.ts";
@@ -56,11 +58,16 @@ export async function cmdBrainForgetSource(argv: string[]): Promise<number> {
     const preview = deleteBySource(
       vault,
       sourceFile,
-      { snapshotGate: withDestructiveSnapshot, storeUnreachable },
+      {
+        snapshotGate: (vault, reason, op, opts) =>
+          withDestructiveSnapshot(vault, reason, op, { ...opts, configPath: defaultConfigPath() }),
+        storeUnreachable,
+      },
       {
         confirm: false,
         includeOriginals,
         now,
+        platformDirsEnv: processDirsEnv(),
       },
     );
     assertExpectedCount({
@@ -78,8 +85,15 @@ export async function cmdBrainForgetSource(argv: string[]): Promise<number> {
       ? deleteBySource(
           vault,
           sourceFile,
-          { snapshotGate: withDestructiveSnapshot, storeUnreachable },
-          { confirm: true, includeOriginals, now },
+          {
+            snapshotGate: (vault, reason, op, opts) =>
+              withDestructiveSnapshot(vault, reason, op, {
+                ...opts,
+                configPath: defaultConfigPath(),
+              }),
+            storeUnreachable,
+          },
+          { confirm: true, includeOriginals, now, platformDirsEnv: processDirsEnv() },
         )
       : preview;
 

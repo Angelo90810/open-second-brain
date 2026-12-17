@@ -44,6 +44,7 @@ import { atomicWriteText } from "../../fs-atomic.ts";
 import { ensureInsideVault } from "../../path-safety.ts";
 import { formatFrontmatter, parseFrontmatter, resolveTitleSlug } from "../../vault.ts";
 import { ingestSource } from "../ingest/ingest.ts";
+import type { PlatformDirsEnv } from "../../paths/index.ts";
 import type { MarkdownNeutralizeMode } from "../text/neutralize-markdown.ts";
 import { CAPACITY_GATE_DECISION, type CapacityGateDecisionKind } from "./capacity-remedy.ts";
 import { MAINTENANCE_CAPACITY_REMEDY } from "./capacity-remedy.ts";
@@ -105,11 +106,13 @@ export interface DrainReport {
 }
 
 export interface DrainOptions {
+  /** Platform directories of the host, forwarded to every source ingest. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   readonly apply: boolean;
   readonly agent: string;
   readonly now: Date;
   /** The explicit machine-config file the admission census resolves the store from. */
-  readonly configPath?: string;
+  readonly configPath: string;
   /**
    * Reads the mode of the write-time markdown neutralization gate,
    * supplied by the entry code (`runtime/markdown-neutralize-mode.ts`) and
@@ -136,7 +139,8 @@ export interface DrainOptions {
    */
   readonly admitIngest: (
     vault: string,
-    opts: { readonly now: Date; readonly configPath?: string },
+    configPath: string,
+    opts: { readonly now: Date },
   ) => DrainIngestAdmission;
 }
 
@@ -284,6 +288,7 @@ function planSource(
           agent: opts.agent,
           now: opts.now,
           readMarkdownNeutralizeMode: opts.readMarkdownNeutralizeMode,
+          platformDirsEnv: opts.platformDirsEnv,
         },
       ).summaryPath,
   };
@@ -438,9 +443,8 @@ export function drainInbox(vault: string, opts: DrainOptions): DrainReport {
   // the same run. A null decision with no config refusal means no wall
   // stands this pass (no configured cap); a storage block the wall cannot
   // see through refuses the ingest route by name, like brain_ingest_source.
-  const admission = opts.admitIngest(vault, {
+  const admission = opts.admitIngest(vault, opts.configPath, {
     now: opts.now,
-    ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
   });
 
   for (const note of listStagedCaptures(vault)) {

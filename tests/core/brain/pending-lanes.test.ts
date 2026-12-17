@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The multi-lane pending queue (write-side trust, Task 9).
  *
@@ -14,6 +15,7 @@
  * name rather than truncated into a collision.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -157,7 +159,7 @@ describe("encodePendingTargetPath / decodePendingTargetPath", () => {
 describe("resolveWriteDisposition (write-approval keys)", () => {
   test("every lane publishes when no key is set", () => {
     for (const lane of ["signals", "notes", "ingest"] as const) {
-      const d = resolveWriteDisposition(vault, lane);
+      const d = resolveWriteDisposition(vault, lane, processDirsEnv());
       expect(d.verdict).toBe("publish");
       expect(d.source).toBe("write_approval.enabled");
     }
@@ -169,7 +171,7 @@ describe("resolveWriteDisposition (write-approval keys)", () => {
       configPath,
       `vault: ${vault}\nagent_name: test-agent\nwrite_approval.notes: true\n`,
     );
-    const d = resolveWriteDisposition(vault, "notes");
+    const d = resolveWriteDisposition(vault, "notes", processDirsEnv());
     expect(d.verdict).toBe("stage");
     expect(d.source).toBe("write_approval.notes");
   });
@@ -177,7 +179,7 @@ describe("resolveWriteDisposition (write-approval keys)", () => {
   test("the master key stages every lane and names the link that decided", () => {
     setEnv("OPEN_SECOND_BRAIN_WRITE_APPROVAL_ENABLED", "true");
     for (const lane of ["signals", "notes", "ingest"] as const) {
-      const d = resolveWriteDisposition(vault, lane);
+      const d = resolveWriteDisposition(vault, lane, processDirsEnv());
       expect(d.verdict).toBe("stage");
       expect(d.source).toBe("OPEN_SECOND_BRAIN_WRITE_APPROVAL_ENABLED");
     }
@@ -185,7 +187,7 @@ describe("resolveWriteDisposition (write-approval keys)", () => {
 
   test("an env-decided lane names its env twin as source", () => {
     enableIngest();
-    const d = resolveWriteDisposition(vault, "ingest");
+    const d = resolveWriteDisposition(vault, "ingest", processDirsEnv());
     expect(d.verdict).toBe("stage");
     expect(d.source).toBe("OPEN_SECOND_BRAIN_WRITE_APPROVAL_INGEST_ENABLED");
   });
@@ -261,15 +263,19 @@ describe("listPendingLane", () => {
   test("lists all lanes sorted by id, with decoded publish targets", () => {
     enableNotes();
     enableIngest();
-    stagePendingSignal(vault, {
-      topic: "fact-url",
-      signal: "positive",
-      agent: "test-agent",
-      principle: "https://techmeat.dev",
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "fact-url",
-    });
+    stagePendingSignal(
+      vault,
+      {
+        topic: "fact-url",
+        signal: "positive",
+        agent: "test-agent",
+        principle: "https://techmeat.dev",
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "fact-url",
+      },
+      processDirsEnv(),
+    );
     stageForReview(vault, "notes", "Notes/Zed.md", () => "zed bytes");
     stageForReview(vault, "ingest", "Brain/sources/src-a-bcdef1234567.md", () => "summary");
 
@@ -380,15 +386,19 @@ describe("applyPendingLane", () => {
   });
 
   test("sig- ids keep applying into Brain/inbox unchanged", () => {
-    const staged = stagePendingSignal(vault, {
-      topic: "compat",
-      signal: "positive",
-      agent: "test-agent",
-      principle: "compat principle",
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "compat",
-    });
+    const staged = stagePendingSignal(
+      vault,
+      {
+        topic: "compat",
+        signal: "positive",
+        agent: "test-agent",
+        principle: "compat principle",
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "compat",
+      },
+      processDirsEnv(),
+    );
     const applied = applyPendingLane(vault, staged.id);
     expect(applied.path.startsWith(brainDirs(vault).inbox)).toBe(true);
   });
@@ -471,15 +481,19 @@ describe("rejectPendingLane", () => {
   });
 
   test("a sig- id rejects into retired with the signals lane stamp", () => {
-    const staged = stagePendingSignal(vault, {
-      topic: "reject-compat",
-      signal: "positive",
-      agent: "test-agent",
-      principle: "compat",
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "reject-compat",
-    });
+    const staged = stagePendingSignal(
+      vault,
+      {
+        topic: "reject-compat",
+        signal: "positive",
+        agent: "test-agent",
+        principle: "compat",
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "reject-compat",
+      },
+      processDirsEnv(),
+    );
     const rejected = rejectPendingLane(vault, staged.id, "nope");
     const [meta] = parseFrontmatter(rejected.path);
     expect(meta["o2b_pending_lane"]).toBe("signals");
@@ -533,7 +547,7 @@ describe("resolveWriteDisposition under a permissions document", () => {
     const subject = { agent: "claude", via: "config" as const };
     let refused: WriteRefusedError | undefined;
     try {
-      resolveWriteDisposition(vault, "notes", subject, { target: "Notes/X.md" });
+      resolveWriteDisposition(vault, "notes", processDirsEnv(), subject, { target: "Notes/X.md" });
     } catch (err) {
       refused = err instanceof WriteRefusedError ? err : undefined;
     }
@@ -558,7 +572,7 @@ describe("resolveWriteDisposition under a permissions document", () => {
 
   test("an ask default stages and records exactly one row naming the rule", () => {
     writeDoc("version: 1\ndefault_action: ask\n");
-    const disposition = resolveWriteDisposition(vault, "notes", {
+    const disposition = resolveWriteDisposition(vault, "notes", processDirsEnv(), {
       agent: "claude",
       via: "config",
     });
@@ -572,12 +586,16 @@ describe("resolveWriteDisposition under a permissions document", () => {
   test("an allow publishes with no row unless the document records allows", () => {
     writeDoc("version: 1\ndefault_action: allow\n");
     const subject = { agent: "claude", via: "config" as const };
-    const quiet = resolveWriteDisposition(vault, "notes", subject, { target: "Notes/Quiet.md" });
+    const quiet = resolveWriteDisposition(vault, "notes", processDirsEnv(), subject, {
+      target: "Notes/Quiet.md",
+    });
     expect(quiet.verdict).toBe("publish");
     expect(quiet.source).toBe("default");
     expect(queryDecisionLedger(vault)).toHaveLength(0);
     writeDoc("version: 1\ndefault_action: allow\nledger:\n  record_allows: true\n");
-    const loud = resolveWriteDisposition(vault, "notes", subject, { target: "Notes/Loud.md" });
+    const loud = resolveWriteDisposition(vault, "notes", processDirsEnv(), subject, {
+      target: "Notes/Loud.md",
+    });
     expect(loud.verdict).toBe("publish");
     const rows = queryDecisionLedger(vault);
     expect(rows).toHaveLength(1);
@@ -604,13 +622,17 @@ describe("resolveWriteDisposition under a permissions document", () => {
       ].join("\n") + "\n",
     );
     const subject = { agent: "claude", via: "config" as const };
-    const admitted = resolveWriteDisposition(vault, "notes", subject, { target: "Notes/Zed.md" });
+    const admitted = resolveWriteDisposition(vault, "notes", processDirsEnv(), subject, {
+      target: "Notes/Zed.md",
+    });
     expect(admitted.verdict).toBe("publish");
     expect(admitted.source).toBe("entry:admit-zed");
     // A different target stays under the default and refuses.
     let refused: WriteRefusedError | undefined;
     try {
-      resolveWriteDisposition(vault, "notes", subject, { target: "Notes/Other.md" });
+      resolveWriteDisposition(vault, "notes", processDirsEnv(), subject, {
+        target: "Notes/Other.md",
+      });
     } catch (err) {
       refused = err instanceof WriteRefusedError ? err : undefined;
     }
@@ -638,7 +660,7 @@ describe("resolveWriteDisposition under a permissions document", () => {
         "    role: reviewers",
       ].join("\n") + "\n",
     );
-    const disposition = resolveWriteDisposition(vault, "notes", {
+    const disposition = resolveWriteDisposition(vault, "notes", processDirsEnv(), {
       agent: "claude",
       via: "config",
     });
@@ -654,12 +676,16 @@ describe("resolveWriteDisposition under a permissions document", () => {
     enableNotes();
     writeDoc("version: 1\ndefault_action: allow\n");
     expect(
-      resolveWriteDisposition(vault, "notes", { agent: "claude", via: "config" }).verdict,
+      resolveWriteDisposition(vault, "notes", processDirsEnv(), { agent: "claude", via: "config" })
+        .verdict,
     ).toBe("publish");
     // Lane key on, document ask: still stage, but the deciding source is
     // the document's rule, never the lane key.
     writeDoc("version: 1\ndefault_action: ask\n");
-    const staged = resolveWriteDisposition(vault, "notes", { agent: "claude", via: "config" });
+    const staged = resolveWriteDisposition(vault, "notes", processDirsEnv(), {
+      agent: "claude",
+      via: "config",
+    });
     expect(staged.verdict).toBe("stage");
     expect(staged.source).toBe("default");
   });
@@ -667,14 +693,17 @@ describe("resolveWriteDisposition under a permissions document", () => {
   test("an unreadable document fails closed instead of publishing", () => {
     writeDoc("version: 2\ndefault_action: allow\n");
     expect(() =>
-      resolveWriteDisposition(vault, "notes", { agent: "claude", via: "config" }),
+      resolveWriteDisposition(vault, "notes", processDirsEnv(), { agent: "claude", via: "config" }),
     ).toThrow(PermissionsDocumentError);
     expect(queryDecisionLedger(vault)).toHaveLength(0);
   });
 
   test("an absent document keeps the Task 9 arm and writes no rows", () => {
     enableNotes();
-    const disposition = resolveWriteDisposition(vault, "notes", { agent: "claude", via: "config" });
+    const disposition = resolveWriteDisposition(vault, "notes", processDirsEnv(), {
+      agent: "claude",
+      via: "config",
+    });
     expect(disposition.verdict).toBe("stage");
     expect(disposition.source).toBe("OPEN_SECOND_BRAIN_WRITE_APPROVAL_NOTES_ENABLED");
     expect(queryDecisionLedger(vault)).toHaveLength(0);
@@ -718,7 +747,7 @@ describe("the no-subject fallback resolves the caller's configPath", () => {
     );
     let refused: WriteRefusedError | undefined;
     try {
-      refuseDocumentDeny(vault, "notes", undefined, {
+      refuseDocumentDeny(vault, "notes", processDirsEnv(), undefined, {
         target: "Notes/X.md",
         configPath: altConfig,
       });
@@ -739,7 +768,7 @@ describe("the no-subject fallback resolves the caller's configPath", () => {
     writeDoc("version: 1\ndefault_action: deny\n");
     let refused: WriteRefusedError | undefined;
     try {
-      resolveWriteDisposition(vault, "notes", undefined, {
+      resolveWriteDisposition(vault, "notes", processDirsEnv(), undefined, {
         target: "Notes/Y.md",
         configPath: altConfig,
       });
@@ -769,6 +798,7 @@ describe("the no-subject fallback resolves the caller's configPath", () => {
     let refused: WriteRefusedError | undefined;
     try {
       applyWriteBatch(vault, [{ kind: "update_note", path: "Notes/Any.md", body: "rewritten" }], {
+        platformDirsEnv: processDirsEnv(),
         configPath: altConfig,
       });
     } catch (err) {
@@ -790,9 +820,14 @@ describe("createNote under a permissions document", () => {
 
   test("a deny default refuses the create before any byte", () => {
     writeFileSync(DOC_PATH(), "version: 1\ndefault_action: deny\n", "utf8");
-    expect(() => createNote(vault, { path: "Notes/Denied.md", content: "x" })).toThrow(
-      WriteRefusedError,
-    );
+    expect(() =>
+      createNote(vault, {
+        platformDirsEnv: processDirsEnv(),
+        path: "Notes/Denied.md",
+        content: "x",
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow(WriteRefusedError);
     expect(existsSync(join(vault, "Notes/Denied.md"))).toBe(false);
     expect(existsSync(join(vault, "Brain/pending/notes"))).toBe(false);
     // Exactly one row: the refusal, naming the default rule.
@@ -803,7 +838,12 @@ describe("createNote under a permissions document", () => {
 
   test("an ask default stages the create and records exactly one row", () => {
     writeFileSync(DOC_PATH(), "version: 1\ndefault_action: ask\n", "utf8");
-    const res = createNote(vault, { path: "Notes/Ask First.md", content: "reviewed bytes" });
+    const res = createNote(vault, {
+      platformDirsEnv: processDirsEnv(),
+      path: "Notes/Ask First.md",
+      content: "reviewed bytes",
+      configPath: defaultConfigPath(),
+    });
     expect(res.outcome).toBe("staged");
     if (res.outcome !== "staged") throw new Error("unreachable");
     expect(existsSync(join(vault, "Notes/Ask First.md"))).toBe(false);
@@ -845,7 +885,10 @@ describe("disposition ledger rows that cannot land", () => {
     }) as typeof process.stderr.write;
     let disposition: ReturnType<typeof resolveWriteDisposition>;
     try {
-      disposition = resolveWriteDisposition(vault, "notes", { agent: "claude", via: "config" });
+      disposition = resolveWriteDisposition(vault, "notes", processDirsEnv(), {
+        agent: "claude",
+        via: "config",
+      });
     } finally {
       process.stderr.write = original;
     }

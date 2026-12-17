@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../core/config.ts";
 /**
  * `o2b brain receipts` - scan / compact over the receipt ledgers
  * (storage-lifecycle, Lane 3 task 3.4).
@@ -13,6 +14,7 @@
  * brain_receipts tool cannot drift apart.
  */
 
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import {
   compactReceiptLedgers,
   type ReceiptCompactResult,
@@ -191,8 +193,11 @@ export async function cmdBrainReceipts(argv: string[]): Promise<number> {
       subject: { agent: resolveBrainAgent(flags, config), via: "config" },
       configPath: config,
       resolveAgent: () => resolveAgentName(config),
-      refuseDocumentDeny,
-      withDestructiveSnapshot,
+      platformDirsEnv: processDirsEnv(),
+      refuseDocumentDeny: (vault, lane, platformDirsEnv, subject) =>
+        refuseDocumentDeny(vault, lane, platformDirsEnv, subject),
+      withDestructiveSnapshot: (vault, reason, op, opts) =>
+        withDestructiveSnapshot(vault, reason, op, { ...opts, configPath: defaultConfigPath() }),
     });
   } catch (exc) {
     return fail(`receipt compaction failed: ${(exc as Error).message ?? exc}`);

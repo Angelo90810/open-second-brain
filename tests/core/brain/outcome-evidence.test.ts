@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Outcome-tied apply-evidence (t_d478df53): an optional
  * success|failure|unknown outcome rides on apply-evidence events, and
@@ -8,6 +9,7 @@
  * absent outcomes keep every existing number byte-identical.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,22 +46,26 @@ afterEach(() => {
 });
 
 function seedPref(slug: string): void {
-  writePreference(vault, {
-    slug,
-    topic: `topic-${slug}`,
-    principle: `Rule for ${slug}`,
-    created_at: "2026-05-01T00:00:00Z",
-    unconfirmed_until: "2026-05-08T00:00:00Z",
-    status: BRAIN_PREFERENCE_STATUS.confirmed,
-    evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
-    confirmed_at: "2026-05-02T00:00:00Z",
-    applied_count: 0,
-    violated_count: 0,
-    last_evidence_at: null,
-    confidence: BRAIN_CONFIDENCE.low,
-    confidence_value: null,
-    pinned: false,
-  });
+  writePreference(
+    vault,
+    {
+      slug,
+      topic: `topic-${slug}`,
+      principle: `Rule for ${slug}`,
+      created_at: "2026-05-01T00:00:00Z",
+      unconfirmed_until: "2026-05-08T00:00:00Z",
+      status: BRAIN_PREFERENCE_STATUS.confirmed,
+      evidenced_by: [`[[sig-2026-05-01-${slug}]]`],
+      confirmed_at: "2026-05-02T00:00:00Z",
+      applied_count: 0,
+      violated_count: 0,
+      last_evidence_at: null,
+      confidence: BRAIN_CONFIDENCE.low,
+      confidence_value: null,
+      pinned: false,
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
 }
 
 function evidence(slug: string, day: number, outcome?: "success" | "failure" | "unknown"): void {
@@ -72,7 +78,7 @@ function evidence(slug: string, day: number, outcome?: "success" | "failure" | "
       agent: "claude",
       ...(outcome !== undefined ? { outcome } : {}),
     },
-    { now: new Date(`2026-06-0${day}T10:00:00Z`) },
+    { platformDirsEnv: processDirsEnv(), now: new Date(`2026-06-0${day}T10:00:00Z`) },
   );
 }
 
@@ -94,13 +100,17 @@ describe("appendApplyEvidence outcome field", () => {
   test("an invalid outcome throws", () => {
     seedPref("beta");
     expect(() =>
-      appendApplyEvidence(vault, {
-        pref_id: "pref-beta",
-        artifact: "[[x]]",
-        result: "applied",
-        agent: "claude",
-        outcome: "exploded" as never,
-      }),
+      appendApplyEvidence(
+        vault,
+        {
+          pref_id: "pref-beta",
+          artifact: "[[x]]",
+          result: "applied",
+          agent: "claude",
+          outcome: "exploded" as never,
+        },
+        { platformDirsEnv: processDirsEnv() },
+      ),
     ).toThrow(/outcome/);
   });
 
@@ -123,7 +133,11 @@ describe("dream outcome regression", () => {
       evidence("hurting", day, "failure");
       evidence("control", day);
     }
-    const res = dream(vault, { now: NOW });
+    const res = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(res.outcome_regressions).toHaveLength(1);
     const regression = res.outcome_regressions[0]!;
     expect(regression.id).toBe("pref-hurting");
@@ -147,7 +161,11 @@ describe("dream outcome regression", () => {
     evidence("mixed", 1, "failure");
     evidence("mixed", 2, "success");
     evidence("mixed", 3, "success");
-    const res = dream(vault, { now: NOW });
+    const res = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(res.outcome_regressions).toHaveLength(0);
   });
 
@@ -155,16 +173,28 @@ describe("dream outcome regression", () => {
     seedPref("once");
     evidence("once", 1, "failure");
     evidence("once", 2);
-    const res = dream(vault, { now: NOW });
+    const res = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(res.outcome_regressions).toHaveLength(0);
   });
 
   test("outcome-free vaults keep outcome_regressions empty and rerun as no-op", () => {
     seedPref("plain");
     evidence("plain", 1);
-    const first = dream(vault, { now: NOW });
+    const first = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(first.outcome_regressions).toEqual([]);
-    const rerun = dream(vault, { now: NOW });
+    const rerun = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(rerun.changed).toBe(false);
     expect(rerun.outcome_regressions).toEqual([]);
   });
@@ -172,8 +202,12 @@ describe("dream outcome regression", () => {
   test("a regression run is idempotent on rerun", () => {
     seedPref("hurting");
     for (const day of [1, 2]) evidence("hurting", day, "failure");
-    dream(vault, { now: NOW });
-    const rerun = dream(vault, { now: NOW });
+    dream(vault, { platformDirsEnv: processDirsEnv(), now: NOW, configPath: defaultConfigPath() });
+    const rerun = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(rerun.changed).toBe(false);
   });
 });

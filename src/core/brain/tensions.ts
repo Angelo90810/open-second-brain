@@ -26,6 +26,7 @@
  * log / vault helpers, never the reverse.
  */
 
+import { requirePlatformDirsEnv, type PlatformDirsEnv } from "../paths/index.ts";
 import { createHash } from "node:crypto";
 
 import { normalizeAgentArgument } from "../agent-identity.ts";
@@ -197,14 +198,20 @@ export type ResolveTensionAgent = (configPath?: string) => string;
  * supplies it (`TENSION_NOTE_WALK` of `notes/note-walk.ts`).
  */
 export interface TensionNoteWalk {
-  /** `resolveNoteRoots(vault, paths)`: the roots to walk; empty when none is configured. */
-  readonly roots: (vault: string, paths?: ReadonlyArray<string>) => ReadonlyArray<string>;
+  /** `resolveNoteRoots(vault, platformDirsEnv, paths)`: the roots to walk; empty when none is configured. */
+  readonly roots: (
+    vault: string,
+    configPath: string,
+    platformDirsEnv: PlatformDirsEnv,
+    paths?: ReadonlyArray<string>,
+  ) => ReadonlyArray<string>;
   /**
    * `walkMarkdownFiles(vault, roots, buildNoteWalkRules(vault), opts)`: the
    * markdown files under the roots, the walk rules built at the call.
    */
   readonly files: (
     vault: string,
+    configPath: string,
     roots: ReadonlyArray<string>,
     opts?: { readonly maxFileSizeBytes?: number },
   ) => Iterable<{ readonly relPath: string; readonly absPath: string }>;
@@ -597,6 +604,8 @@ export function detectTensions(
 }
 
 export interface DetectTensionsInVaultOptions {
+  /** Platform directories of the host, for the note roots read. */
+  readonly platformDirsEnv: PlatformDirsEnv;
   /** The walk over the note roots (required; see {@link TensionNoteWalk}). */
   readonly noteWalk: TensionNoteWalk;
   /** The host's agent resolver (required; see {@link ResolveTensionAgent}). */
@@ -617,7 +626,7 @@ export interface DetectTensionsInVaultOptions {
   readonly negationMarkers?: ReadonlySet<string>;
   readonly agent?: string;
   readonly now?: Date;
-  readonly configPath?: string;
+  readonly configPath: string;
   /** Byte cap per scanned file; defaults to {@link NOTE_SCAN_MAX_BYTES}. */
   readonly maxFileSizeBytes?: number;
   /**
@@ -659,13 +668,16 @@ export function detectTensionsInVault(
   ) {
     throw new TypeError("detectTensionsInVault: the note walk and the agent resolver are required");
   }
-  const roots = opts.noteWalk.roots(vault, opts.paths);
+  requirePlatformDirsEnv(opts.platformDirsEnv, "detectTensionsInVault");
+  const roots = opts.noteWalk.roots(vault, opts.configPath, opts.platformDirsEnv, opts.paths);
   if (roots.length === 0) return { records: [], created: 0, updated: 0, scannedFiles: 0 };
 
   const cap = opts.maxFileSizeBytes ?? NOTE_SCAN_MAX_BYTES;
   const notes: NoteForContradiction[] = [];
   const visibilityById = new Map<string, ReadonlyArray<string>>();
-  for (const file of opts.noteWalk.files(vault, roots, { maxFileSizeBytes: cap })) {
+  for (const file of opts.noteWalk.files(vault, opts.configPath, roots, {
+    maxFileSizeBytes: cap,
+  })) {
     if (opts.readable !== undefined && !opts.readable(file.relPath)) continue;
     let meta: FrontmatterMap;
     let body: string;

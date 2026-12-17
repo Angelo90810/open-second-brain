@@ -1,4 +1,6 @@
+import { defaultConfigPath } from "../../../core/config.ts";
 import { readFileSync } from "node:fs";
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import { recordOriginOf } from "../../../core/brain/record-origin.ts";
 import { relative } from "node:path";
 
@@ -84,9 +86,12 @@ export async function cmdBrainFeedback(argv: string[]): Promise<number> {
   // only when the call passes no explicit --scope. Compute one effective
   // scope so the signal, its mirror, and any force-confirmed preference
   // all land on the same scope.
-  const defaultScope = loadFeedbackDefaultScopeSafe(vault);
+  const defaultScope = loadFeedbackDefaultScopeSafe(vault, defaultConfigPath());
   const effectiveScope = resolveEffectiveScope(flags["scope"] as string | undefined, defaultScope);
-  const writeOpts = defaultScope !== undefined ? { defaultScope } : {};
+  const writeOpts = {
+    platformDirsEnv: processDirsEnv(),
+    ...(defaultScope !== undefined ? { defaultScope } : {}),
+  };
 
   let raw: string | undefined;
   const rawFile = flags["raw-file"] as string | undefined;
@@ -200,7 +205,7 @@ export async function cmdBrainFeedback(argv: string[]): Promise<number> {
   }
   // t_936a1a61: fail-soft mirror into the shared namespace AFTER the
   // primary write; surfaced only when the key is configured.
-  const sharedNamespace = resolveSharedNamespace(config);
+  const sharedNamespace = resolveSharedNamespace(processDirsEnv(), config);
   // The mirror copies from a vault, so there is none without one.
   const mirror =
     sharedNamespace === null || vault === null
@@ -276,7 +281,7 @@ export async function cmdBrainFeedback(argv: string[]): Promise<number> {
         // Ownership is resolved by the writer from the CLI's own config,
         // never echoed from `--agent`: the flag is caller-supplied, and a
         // caller must not be able to name whose memory this becomes.
-        { overwrite: false, configPath: config },
+        { overwrite: false, configPath: config, platformDirsEnv: processDirsEnv() },
       );
     } catch (exc) {
       const message = `failed to force-confirm preference: ${(exc as Error).message ?? exc}`;

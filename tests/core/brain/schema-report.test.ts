@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,17 +103,22 @@ describe("buildSchemaReport", () => {
       basePref("research-pref", {
         schema_type: "research",
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
-    writeSignal(vault, {
-      topic: "research",
-      signal: BRAIN_SIGNAL_SIGN.positive,
-      agent: "tester",
-      principle: "unknown signal schema type",
-      created_at: "2026-05-30T12:00:00Z",
-      date: "2026-05-30",
-      slug: "external",
-      schema_type: "external",
-    });
+    writeSignal(
+      vault,
+      {
+        topic: "research",
+        signal: BRAIN_SIGNAL_SIGN.positive,
+        agent: "tester",
+        principle: "unknown signal schema type",
+        created_at: "2026-05-30T12:00:00Z",
+        date: "2026-05-30",
+        slug: "external",
+        schema_type: "external",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     mkdirSync(join(vault, "Papers"), { recursive: true });
     writeFileSync(
       join(vault, "Papers", "paper.md"),
@@ -129,7 +136,7 @@ describe("buildSchemaReport", () => {
       "utf8",
     );
 
-    const report = buildSchemaReport(vault, SCHEMA_REPORT_READS);
+    const report = buildSchemaReport(vault, SCHEMA_REPORT_READS, defaultConfigPath());
 
     expect(report.vocabulary.preference_types).toEqual(["preference", "research", "decision"]);
     expect(report.vocabulary.signal_types).toEqual(["feedback", "observation"]);
@@ -174,7 +181,10 @@ describe("buildSchemaReport", () => {
     writeBrainConfig(
       ["schema_version: 1", "schema:", "  preference_types: [research, decision]"].join("\n"),
     );
-    writePreference(vault, basePref("research-pref", { schema_type: "research" }));
+    writePreference(vault, basePref("research-pref", { schema_type: "research" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     // Missing `retired_at`: `parseRetired` raises with the absolute path.
     writeFileSync(
       join(vault, "Brain", "retired", "ret-broken.md"),
@@ -184,7 +194,7 @@ describe("buildSchemaReport", () => {
       "utf8",
     );
 
-    const report = buildSchemaReport(vault, SCHEMA_REPORT_READS);
+    const report = buildSchemaReport(vault, SCHEMA_REPORT_READS, defaultConfigPath());
 
     expect(report.findings).toContainEqual({
       kind: "unreadable-artifact",
@@ -204,7 +214,7 @@ describe("buildSchemaReport", () => {
   test("default vault has built-in vocabulary and no findings", () => {
     writeBrainConfig("schema_version: 1\n");
 
-    const report = buildSchemaReport(vault, SCHEMA_REPORT_READS);
+    const report = buildSchemaReport(vault, SCHEMA_REPORT_READS, defaultConfigPath());
 
     expect(report.vocabulary.preference_types).toEqual(["preference"]);
     expect(report.usage.preference_types).toEqual([]);
@@ -234,7 +244,7 @@ test("a log event header inside a fenced code block of an event body is not coun
     ].join("\n"),
     "utf8",
   );
-  const report = buildSchemaReport(vault, SCHEMA_REPORT_READS);
+  const report = buildSchemaReport(vault, SCHEMA_REPORT_READS, defaultConfigPath());
   expect(report.usage.log_event_kinds).toEqual([{ token: MILESTONE, count: 1 }]);
   expect(
     report.findings.filter((f) => "category" in f && f.category === "log_event_kinds"),

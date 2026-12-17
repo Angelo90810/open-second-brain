@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Tests for `mergePreferences` — the §12 mutating writer.
  *
@@ -8,6 +9,7 @@
  * back through `parsePreference`/`parseRetired`/`parseLogDay`.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,16 +73,30 @@ function basePref(
 
 describe("mergePreferences — guards", () => {
   test("rejects when keep id equals drop id", () => {
-    writePreference(vault, basePref("a"));
-    expect(() => mergePreferences(vault, "pref-a", "pref-a", { now: NOW })).toThrow(
-      BrainMergeError,
-    );
+    writePreference(vault, basePref("a"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    expect(() =>
+      mergePreferences(vault, "pref-a", "pref-a", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow(BrainMergeError);
   });
 
   test("rejects when keep is missing", () => {
-    writePreference(vault, basePref("b"));
+    writePreference(vault, basePref("b"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     try {
-      mergePreferences(vault, "pref-missing", "pref-b", { now: NOW });
+      mergePreferences(vault, "pref-missing", "pref-b", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (e) {
       expect(e).toBeInstanceOf(BrainMergeError);
@@ -89,9 +105,16 @@ describe("mergePreferences — guards", () => {
   });
 
   test("rejects when drop is missing", () => {
-    writePreference(vault, basePref("a"));
+    writePreference(vault, basePref("a"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     try {
-      mergePreferences(vault, "pref-a", "pref-missing", { now: NOW });
+      mergePreferences(vault, "pref-a", "pref-missing", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (e) {
       expect(e).toBeInstanceOf(BrainMergeError);
@@ -100,10 +123,20 @@ describe("mergePreferences — guards", () => {
   });
 
   test("rejects mismatched topic", () => {
-    writePreference(vault, basePref("a", { topic: "x" }));
-    writePreference(vault, basePref("b", { topic: "y" }));
+    writePreference(vault, basePref("a", { topic: "x" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("b", { topic: "y" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     try {
-      mergePreferences(vault, "pref-a", "pref-b", { now: NOW });
+      mergePreferences(vault, "pref-a", "pref-b", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (e) {
       expect(e).toBeInstanceOf(BrainMergeError);
@@ -112,10 +145,20 @@ describe("mergePreferences — guards", () => {
   });
 
   test("rejects mismatched scope (string vs null)", () => {
-    writePreference(vault, basePref("a", { scope: "writing" }));
-    writePreference(vault, basePref("b"));
+    writePreference(vault, basePref("a", { scope: "writing" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("b"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     try {
-      mergePreferences(vault, "pref-a", "pref-b", { now: NOW });
+      mergePreferences(vault, "pref-a", "pref-b", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (e) {
       expect(e).toBeInstanceOf(BrainMergeError);
@@ -124,10 +167,20 @@ describe("mergePreferences — guards", () => {
   });
 
   test("rejects when drop is pinned and keep is not", () => {
-    writePreference(vault, basePref("a"));
-    writePreference(vault, basePref("b", { pinned: true }));
+    writePreference(vault, basePref("a"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("b", { pinned: true }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     try {
-      mergePreferences(vault, "pref-a", "pref-b", { now: NOW });
+      mergePreferences(vault, "pref-a", "pref-b", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (e) {
       expect(e).toBeInstanceOf(BrainMergeError);
@@ -142,10 +195,18 @@ describe("mergePreferences — guards", () => {
         status: BRAIN_PREFERENCE_STATUS.unconfirmed,
         confirmed_at: null,
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
-    writePreference(vault, basePref("b"));
+    writePreference(vault, basePref("b"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     try {
-      mergePreferences(vault, "pref-a", "pref-b", { now: NOW });
+      mergePreferences(vault, "pref-a", "pref-b", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
       throw new Error("expected throw");
     } catch (e) {
       expect(e).toBeInstanceOf(BrainMergeError);
@@ -154,9 +215,21 @@ describe("mergePreferences — guards", () => {
   });
 
   test("accepts when both are pinned", () => {
-    writePreference(vault, basePref("a", { pinned: true }));
-    writePreference(vault, basePref("b", { pinned: true }));
-    expect(() => mergePreferences(vault, "pref-a", "pref-b", { now: NOW })).not.toThrow();
+    writePreference(vault, basePref("a", { pinned: true }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("b", { pinned: true }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    expect(() =>
+      mergePreferences(vault, "pref-a", "pref-b", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      }),
+    ).not.toThrow();
   });
 });
 
@@ -171,6 +244,7 @@ describe("mergePreferences — happy path", () => {
         last_evidence_at: "2026-05-10T00:00:00Z",
         principle: "Use imperative voice in commit subjects",
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     writePreference(
       vault,
@@ -181,12 +255,15 @@ describe("mergePreferences — happy path", () => {
         last_evidence_at: "2026-05-12T00:00:00Z",
         principle: "Write commit subjects in imperative voice",
       }),
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
-    regenerateActiveQuiet(vault, { now: NOW });
+    regenerateActiveQuiet(vault, { now: NOW, configPath: defaultConfigPath() });
 
     const plan = mergePreferences(vault, "pref-keep", "pref-drop", {
+      platformDirsEnv: processDirsEnv(),
       now: NOW,
       agentName: "test-agent",
+      configPath: defaultConfigPath(),
     });
 
     expect(plan.keep_id).toBe("pref-keep");
@@ -243,12 +320,20 @@ describe("mergePreferences — happy path", () => {
   });
 
   test("dryRun returns plan but writes nothing", () => {
-    writePreference(vault, basePref("keep"));
-    writePreference(vault, basePref("drop"));
+    writePreference(vault, basePref("keep"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("drop"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const before = readFileSync(join(vault, "Brain", "preferences", "pref-keep.md"), "utf8");
     const plan = mergePreferences(vault, "pref-keep", "pref-drop", {
+      platformDirsEnv: processDirsEnv(),
       now: NOW,
       dryRun: true,
+      configPath: defaultConfigPath(),
     });
     expect(plan.applied_sum).toBe(2);
     // Disk unchanged.
@@ -258,9 +343,19 @@ describe("mergePreferences — happy path", () => {
   });
 
   test("preserves keep.pinned across merge", () => {
-    writePreference(vault, basePref("keep", { pinned: true }));
-    writePreference(vault, basePref("drop", { pinned: true }));
-    mergePreferences(vault, "pref-keep", "pref-drop", { now: NOW });
+    writePreference(vault, basePref("keep", { pinned: true }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    writePreference(vault, basePref("drop", { pinned: true }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
+    mergePreferences(vault, "pref-keep", "pref-drop", {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     const keep = parsePreference(join(vault, "Brain", "preferences", "pref-keep.md"));
     expect(keep.pinned).toBe(true);
   });
@@ -268,7 +363,10 @@ describe("mergePreferences — happy path", () => {
 
 describe("mergePreferences — legacy keep scope", () => {
   test("a keep record with a pre-v1.78.0 invalid scope still merges, tagging the slug", () => {
-    const { path } = writePreference(vault, basePref("keep", { scope: "frontend" }));
+    const { path } = writePreference(vault, basePref("keep", { scope: "frontend" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writeFileSync(
       path,
       readFileSync(path, "utf8")
@@ -280,7 +378,10 @@ describe("mergePreferences — legacy keep scope", () => {
     expect(edited).toContain("scope: front end");
     expect(edited).toContain('"brain/scope/front end"');
     // Merge requires matching scopes; the drop record carries the same legacy value.
-    const { path: dropPath } = writePreference(vault, basePref("drop", { scope: "frontend" }));
+    const { path: dropPath } = writePreference(vault, basePref("drop", { scope: "frontend" }), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writeFileSync(
       dropPath,
       readFileSync(dropPath, "utf8")
@@ -288,7 +389,13 @@ describe("mergePreferences — legacy keep scope", () => {
         .replace("brain/scope/frontend", '"brain/scope/front end"'),
     );
 
-    expect(() => mergePreferences(vault, "pref-keep", "pref-drop", { now: NOW })).not.toThrow();
+    expect(() =>
+      mergePreferences(vault, "pref-keep", "pref-drop", {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      }),
+    ).not.toThrow();
 
     const raw = readFileSync(path, "utf8");
     expect(raw).toContain("brain/scope/front-end");

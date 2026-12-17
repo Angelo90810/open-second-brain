@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../core/config.ts";
 /**
  * `o2b brain inbox-drain` (Knowledge intake suite, I2, t_b0bba8cb): the
  * classify-and-route pass over staged captures.
@@ -10,6 +11,7 @@
  */
 
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../core/runtime/markdown-neutralize-mode.ts";
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import {
   drainInbox,
   type DrainItem,
@@ -55,12 +57,13 @@ export async function cmdBrainInboxDrain(argv: string[]): Promise<number> {
   const { config, vault } = brainVerbContext(flags);
   const agent = resolveBrainAgent(flags, config);
   const report = drainInbox(vault, {
+    platformDirsEnv: processDirsEnv(),
     apply: flags["apply"] === true,
     agent,
     now: new Date(),
     configPath: config,
     readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-    stageIdeaHub: createIdeaHubStager(),
+    stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
     obligations: CAPTURE_DRAIN_OBLIGATIONS,
     admitIngest: evaluateIngestAdmission,
   });

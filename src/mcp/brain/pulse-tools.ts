@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../core/config.ts";
 /**
  * `brain_pulse` (design D8): the pulse board on the always-loaded
  * writer server. `read` shows the board (the caller's project, or every
@@ -54,7 +55,7 @@ import type { PulseChangeInput } from "../../core/pulse/outcomes.ts";
 import { PULSE_REPLACES_MAX } from "../../core/pulse/replace-plan.ts";
 import { readCallerTranscript } from "../../core/pulse/rename.ts";
 import { BOARD_HOST } from "../../core/install/board-host.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../core/maintenance/pulse-operations.ts";
 import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
 import { coerceStr, unknownOperationError } from "../coerce.ts";
 import { INVALID_PARAMS, MCPError } from "../protocol.ts";
@@ -312,7 +313,7 @@ async function toolBrainPulse(ctx: ServerContext, args: Record<string, unknown>)
   const op = coerceStr(args, "op", true)!;
   if (!(OPS as ReadonlyArray<string>).includes(op))
     throw unknownOperationError(`${TOOL}: 'op' must be one of ${OPS.join(", ")}`);
-  const configPath = ctx.configPath !== null ? { configPath: ctx.configPath } : {};
+  const configPath = { configPath: ctx.configPath ?? defaultConfigPath() };
   if (op === "read")
     return pulseRead(
       { caller: callerOf(ctx), ...configPath, view: PULSE_VIEW_OPERATIONS },

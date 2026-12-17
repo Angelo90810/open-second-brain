@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * A forced confirmation whose rule a private preference holds at the same
  * slug (fifth closure round, finding 7).
@@ -8,6 +9,7 @@
  * before the signal is written, so nothing is half done.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { writePreference } from "../../src/core/brain/preference.ts";
@@ -27,16 +29,20 @@ afterEach(() => {
 function seed(): LaneEnv {
   const e = makeLaneEnv("store", "o2b-lane-round5-feedback-");
   lanes.push(e);
-  writePreference(e.vault, {
-    slug: SLUG,
-    topic: TOPIC,
-    principle: `Use bun ${REGION}`,
-    created_at: "2026-11-01T00:00:00Z",
-    unconfirmed_until: "2026-11-08T00:00:00Z",
-    status: "confirmed",
-    confirmed_at: "2026-11-01T00:00:00Z",
-    evidenced_by: [],
-  });
+  writePreference(
+    e.vault,
+    {
+      slug: SLUG,
+      topic: TOPIC,
+      principle: `Use bun ${REGION}`,
+      created_at: "2026-11-01T00:00:00Z",
+      unconfirmed_until: "2026-11-08T00:00:00Z",
+      status: "confirmed",
+      confirmed_at: "2026-11-01T00:00:00Z",
+      evidenced_by: [],
+    },
+    { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+  );
   expect(readStoreEntities()?.preferences.get(`pref-${SLUG}`)?.private).toBe(true);
   return e;
 }

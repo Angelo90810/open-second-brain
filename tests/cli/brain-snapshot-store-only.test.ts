@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The legacy snapshot verbs on a switched vault whose `Brain/` tree was
  * removed. A snapshot there (taken by a destructive operation) holds only
@@ -7,6 +8,7 @@
  * nothing of the memory; the listing still works, and no `Brain/` folder
  * is written into the vault.
  */
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,10 +43,13 @@ test("rollback and a live diff refuse on a switched vault; the listing still wor
     join(vault, "Brain", "sources", "x.md"),
     "---\nkind: brain-source\nsource_path: notes/x.md\n---\n\nSummary.\n",
   );
-  expect(runMigration(vault, { settleMs: 0 }).ok).toBe(true);
+  expect(runMigration(vault, { settleMs: 0, configPath: defaultConfigPath() }).ok).toBe(true);
   expect(removeLegacy(vault, { force: true }).removed).toBe(true);
   // A destructive operation on the switched machine takes a snapshot.
-  const done = deleteBySource(vault, "notes/x.md", SOURCE_CLEANUP_EFFECTS, { confirm: true });
+  const done = deleteBySource(vault, "notes/x.md", SOURCE_CLEANUP_EFFECTS, {
+    platformDirsEnv: processDirsEnv(),
+    confirm: true,
+  });
   const runId = done.snapshotRunId;
   expect(runId).not.toBeNull();
 

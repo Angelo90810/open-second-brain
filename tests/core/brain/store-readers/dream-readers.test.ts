@@ -1,9 +1,11 @@
+import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Dream readers on a switched machine (task 2.10): the scan, the refresh
  * inputs and the archive scan answer from the store's folds what they
  * answer from the legacy pages on an unswitched twin built by the same
  * writers.
  */
+import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { join } from "node:path";
@@ -59,7 +61,12 @@ describe("scanBrain", () => {
 describe("a dream pass", () => {
   test("a dry run plans the same moves on both twins", () => {
     const { legacy, switched } = onBoth(twins, (env) => {
-      const summary = dream(env.vault, { dryRun: true, now: FIXTURE_NOW });
+      const summary = dream(env.vault, {
+        platformDirsEnv: processDirsEnv(),
+        dryRun: true,
+        now: FIXTURE_NOW,
+        configPath: defaultConfigPath(),
+      });
       return normalized(
         {
           new_unconfirmed: summary.new_unconfirmed,
@@ -86,7 +93,11 @@ describe("a dream pass", () => {
       useEnv(own.switched);
       const brain = join(own.switched.vault, "Brain");
       const before = digestVaultTree(brain);
-      const summary = dream(own.switched.vault, { now: FIXTURE_NOW });
+      const summary = dream(own.switched.vault, {
+        platformDirsEnv: processDirsEnv(),
+        now: FIXTURE_NOW,
+        configPath: defaultConfigPath(),
+      });
       // The pass had work to do (the unconfirmed preference is past its
       // window), so an unchanged tree is not an idle pass.
       expect(summary.retired.some((r) => r.id.endsWith("ret-drafty"))).toBe(true);

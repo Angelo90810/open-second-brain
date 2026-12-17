@@ -30,7 +30,12 @@ import {
 import { Database } from "bun:sqlite";
 
 import { defaultConfigPath } from "../config.ts";
-import { o2bCommand, spawnSelfDetached, spawnSelfDetachedChild } from "./o2b-command.ts";
+import {
+  o2bCommand,
+  spawnFreshenChild,
+  spawnSelfDetached,
+  spawnSelfDetachedChild,
+} from "./o2b-command.ts";
 import { brainConfigPath } from "../brain/paths.ts";
 import { resolveSearchConfig } from "../search/index.ts";
 import { healIndex, owesRepairBeyondUpgrade, planIndexRepair } from "../search/self-heal.ts";
@@ -230,7 +235,7 @@ export interface EnsureCurrentOptions {
    * `defaultConfigPath()`. Threading this ensures the index that is checked and
    * (re)built matches the one the caller's server actually uses, e.g. under
    * `o2b mcp --config <custom>`. */
-  readonly configPath?: string;
+  readonly configPath: string;
   /** Test seam: replaces the detached spawn of a freshen-on-read run. */
   readonly freshenSpawn?: (argv: string[]) => void;
   readonly protectToOwner: OwnerProtection;
@@ -738,7 +743,7 @@ async function ensureVaultCurrentJudged(
   // layout. Its index steps still run once a store is set up.
   const mode = storeOnlyMode({
     vault,
-    ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
+    configPath: opts.configPath,
   });
   const switched = mode.storeOnly;
 
@@ -817,7 +822,7 @@ async function ensureVaultCurrentJudged(
       try {
         runAutoStoreMigration(vault, {
           host: opts.storeMigrationHost,
-          ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
+          configPath: opts.configPath,
         });
         migrationSpawn = AUTO_MIGRATION_SPAWN.foreground;
       } catch (e) {
@@ -841,7 +846,7 @@ async function ensureVaultCurrentJudged(
       } else {
         runAutoStoreMigration(vault, {
           host: opts.storeMigrationHost,
-          ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
+          configPath: opts.configPath,
         });
         migrationSpawn = AUTO_MIGRATION_SPAWN.foreground;
       }
@@ -864,10 +869,10 @@ async function ensureVaultCurrentJudged(
     });
     // 3. A current index that has gone stale: catch it up in the
     //    background so the session's first read is not the one that pays.
-    const freshenIfStale = (): void => {
-      freshen = maybeFreshenIndex(config, {
+    const freshenIfStale = async (): Promise<void> => {
+      freshen = await maybeFreshenIndex(config, {
         lastIndexedAt: readLastIndexedAt(config.dbPath),
-        ...(opts.freshenSpawn !== undefined ? { spawn: opts.freshenSpawn } : {}),
+        spawn: opts.freshenSpawn ?? spawnFreshenChild,
       });
     };
     // ONE decision about what a stale index needs (`planIndexRepair`),
@@ -912,10 +917,10 @@ async function ensureVaultCurrentJudged(
         // An in-place upgrade (or a heal another process finished) touches
         // no document, so files changed since the last index run are still
         // stale - the full rebuild this replaced used to pick them up.
-        if (!reindexTriggered) freshenIfStale();
+        if (!reindexTriggered) await freshenIfStale();
       }
     } else {
-      freshenIfStale();
+      await freshenIfStale();
     }
   } catch (e) {
     errors.push(`search-reindex: ${message(e)}`);
@@ -937,7 +942,10 @@ async function ensureVaultCurrentJudged(
   //    never while a migration owns this start (the worker would find the
   //    gate closed). Skipped when the kill switch says all.
   if (background && !migrationOwnsUpgrade(migrationSpawn)) {
-    repairsAtStart(opts.configPath !== undefined ? { configPath: opts.configPath } : {});
+    repairsAtStart({
+      configPath: opts.configPath,
+      launcher: hostDetachedLauncher(),
+    });
   }
 
   return {

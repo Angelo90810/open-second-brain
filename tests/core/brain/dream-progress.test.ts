@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * A consolidation pass reports while it runs (nothing-runs-unwatched, U1).
  *
@@ -14,6 +15,7 @@
  * release. Absence of an observer is not a feature flag.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,16 +59,20 @@ afterEach(() => {
 /** Three same-sign signals on one topic: enough to plan a promotion. */
 function seedPromotion(topic = "progress-topic"): void {
   for (const [i, date] of ["2026-05-20", "2026-05-21", "2026-05-22"].entries()) {
-    writeSignal(vault, {
-      topic,
-      signal: "positive",
-      agent: "claude",
-      principle: `Prefer the ${topic} approach`,
-      created_at: `${date}T10:00:00Z`,
-      date,
-      slug: `${topic}-${i}`,
-      scope: "writing",
-    });
+    writeSignal(
+      vault,
+      {
+        topic,
+        signal: "positive",
+        agent: "claude",
+        principle: `Prefer the ${topic} approach`,
+        created_at: `${date}T10:00:00Z`,
+        date,
+        slug: `${topic}-${i}`,
+        scope: "writing",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
   }
 }
 
@@ -80,7 +86,12 @@ describe("dream progress", () => {
     seedPromotion();
     const { events, sink } = record();
 
-    dream(vault, { now: NOW, onProgress: sink });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      onProgress: sink,
+      configPath: defaultConfigPath(),
+    });
 
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.operation === OPERATION.dream)).toBe(true);
@@ -95,10 +106,15 @@ describe("dream progress", () => {
 
   test("a no-op rerun still terminates its stream", () => {
     seedPromotion();
-    dream(vault, { now: NOW });
+    dream(vault, { platformDirsEnv: processDirsEnv(), now: NOW, configPath: defaultConfigPath() });
 
     const { events, sink } = record();
-    dream(vault, { now: NOW, onProgress: sink });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      onProgress: sink,
+      configPath: defaultConfigPath(),
+    });
 
     expect(events.at(-1)?.kind).toBe(PROGRESS_KIND.finished);
   });
@@ -108,7 +124,13 @@ describe("dream progress", () => {
     const before = digestVaultTree(vault);
 
     const { events, sink } = record();
-    dream(vault, { now: NOW, dryRun: true, onProgress: sink });
+    dream(vault, {
+      platformDirsEnv: processDirsEnv(),
+      now: NOW,
+      dryRun: true,
+      onProgress: sink,
+      configPath: defaultConfigPath(),
+    });
 
     expect(events.at(-1)?.kind).toBe(PROGRESS_KIND.finished);
     expect(digestVaultTree(vault)).toEqual(before);
@@ -126,9 +148,18 @@ describe("dream progress", () => {
     try {
       cpSync(vault, observed, { recursive: true });
 
-      const silent = dream(vault, { now: NOW });
+      const silent = dream(vault, {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        configPath: defaultConfigPath(),
+      });
       const { events, sink } = record();
-      const watched = dream(observed, { now: NOW, onProgress: sink });
+      const watched = dream(observed, {
+        platformDirsEnv: processDirsEnv(),
+        now: NOW,
+        onProgress: sink,
+        configPath: defaultConfigPath(),
+      });
 
       expect(events.length).toBeGreaterThan(0);
       expect(watched.changed).toBe(silent.changed);
@@ -204,9 +235,11 @@ describe("dream progress", () => {
 
     expect(() =>
       dream(vault, {
+        platformDirsEnv: processDirsEnv(),
         now: NOW,
         onProgress: sink,
         safeguard: createSafeguard({ operation: OPERATION.dream, signal: controller.signal }),
+        configPath: defaultConfigPath(),
       }),
     ).toThrow(SafeguardAbortError);
 
@@ -222,11 +255,13 @@ describe("dream progress", () => {
     seedPromotion();
     let calls = 0;
     const summary = dream(vault, {
+      platformDirsEnv: processDirsEnv(),
       now: NOW,
       onProgress: () => {
         calls += 1;
         throw new Error("stream closed");
       },
+      configPath: defaultConfigPath(),
     });
     expect(summary.changed).toBe(true);
     // Detached after the first failure: a stream that fails on the first

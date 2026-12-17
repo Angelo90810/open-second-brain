@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * A refusal below local reach comes before the call's first durable step,
  * for a source ingest (change `lane-reach-residuals`, package 6, design
@@ -17,6 +18,7 @@
  * control on the same kind of store.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,7 +65,13 @@ function env(prefix: string): LaneEnv {
 /** A permissions document that stages every ingest, set by the operator. */
 function askForEveryIngest(e: LaneEnv): void {
   setBrainSetting(
-    { forgetDreamOwnerCheck: () => {}, vault: e.vault, authority: "human", agent: "operator" },
+    {
+      configPath: defaultConfigPath(),
+      forgetDreamOwnerCheck: () => {},
+      vault: e.vault,
+      authority: "human",
+      agent: "operator",
+    },
     PERMISSIONS_DOCUMENT_SETTING,
     ASK_ALL,
   );
@@ -107,6 +115,7 @@ function seedPrivateEntity(e: LaneEnv, category: string, name: string): string {
     agent: AGENT,
     now: new Date(),
     body: `# ${name}\n\n${REGION}`,
+    platformDirsEnv: processDirsEnv(),
   });
   expect(laneEntryInPrivate(e.vault, res.entity.path)).toBe(true);
   return res.entity.id;
@@ -119,6 +128,7 @@ function seedSharedEntity(e: LaneEnv, category: string, name: string): string {
     name,
     agent: "zqledger-seeder",
     now: new Date(),
+    platformDirsEnv: processDirsEnv(),
   });
   expect(laneEntryInPrivate(e.vault, res.entity.path)).toBe(false);
   return res.entity.id;
@@ -266,6 +276,7 @@ describe("an ingest on a fold that may miss a record writes no source archive", 
           readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
           agent: AGENT,
           now: new Date(),
+          platformDirsEnv: processDirsEnv(),
         }),
       );
     } catch (err) {
@@ -284,6 +295,7 @@ describe("an ingest on a fold that may miss a record writes no source archive", 
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: AGENT,
       now: new Date(),
+      platformDirsEnv: processDirsEnv(),
     });
     expect({
       created: res.created,

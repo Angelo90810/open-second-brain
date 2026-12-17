@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Every record of a board write goes to the store the board was read from
  * and checked against (review of change pulse-project-names, finding 2):
@@ -20,7 +21,7 @@ import { withChangeText } from "./fixtures/change-text.ts";
 import { putRecords } from "./fixtures/machines.ts";
 import { repoProject } from "./fixtures/project.ts";
 import { claimAndItem, closeRec, ref } from "./fixtures/records.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 
 const OUTCOMES = "../../../src/core/pulse/outcomes.ts";
 const SNAPSHOT = "../../../src/core/pulse/snapshot.ts";
@@ -86,7 +87,7 @@ describe("a switch of the configuration while a board write runs", () => {
     await switchAfter(OUTCOMES, "planChange");
     const answer = withDeviceId(DEVICE, () =>
       pulseWrite(
-        { view: PULSE_VIEW_OPERATIONS, caller: fromZz },
+        { view: PULSE_VIEW_OPERATIONS, caller: fromZz, configPath: defaultConfigPath() },
         withChangeText({
           changes: [{ action: "raise", kind: "notice", summary: "from the folder" }],
           owner_language: "en",
@@ -119,14 +120,20 @@ describe("a switch of the configuration while a board write runs", () => {
     };
     const lines = withDeviceId(DEVICE, () =>
       pulseWrite(
-        { view: PULSE_VIEW_OPERATIONS, caller: inMyApp },
+        { view: PULSE_VIEW_OPERATIONS, caller: inMyApp, configPath: defaultConfigPath() },
         withChangeText({ lines: { now: "working on the host" } }),
       ),
     );
     expect(lines.status).toBe("ok");
     await switchAfter(SNAPSHOT, "refreshPulse");
     expect(
-      withDeviceId(DEVICE, () => pulseSessionEnd({ view: PULSE_VIEW_OPERATIONS, caller: inMyApp })),
+      withDeviceId(DEVICE, () =>
+        pulseSessionEnd({
+          view: PULSE_VIEW_OPERATIONS,
+          caller: inMyApp,
+          configPath: defaultConfigPath(),
+        }),
+      ),
     ).toBe("recorded");
     expect(ofKind(a.root, "pulse-session-end")).toHaveLength(1);
     expect(records(b.root, "pulse")).toEqual([]);

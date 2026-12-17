@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Tiered frontmatter field protection (t_3f92d3f1), part 1: the tier
  * model and the tier-respecting merge. Four tiers - identity (join
@@ -10,6 +11,7 @@
  * is never constrained.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -193,20 +195,34 @@ describe("writePreference integration", () => {
   }
 
   test("a hand-added user field survives a framework rewrite", () => {
-    const { path } = writePreference(vault, pref("Use spaces"));
+    const { path } = writePreference(vault, pref("Use spaces"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const withUserKey = readFileSync(path, "utf8").replace("---\n", "---\nmy_note: hands off\n");
     writeFileSync(path, withUserKey);
-    writePreference(vault, pref("Use spaces, always"), { overwrite: true });
+    writePreference(vault, pref("Use spaces, always"), {
+      platformDirsEnv: processDirsEnv(),
+      overwrite: true,
+      configPath: defaultConfigPath(),
+    });
     const rewritten = readFileSync(path, "utf8");
     expect(rewritten).toContain("my_note: hands off");
     expect(rewritten).toContain("Use spaces, always");
   });
 
   test("a hand-edited id makes the next framework rewrite throw", () => {
-    const { path } = writePreference(vault, pref("Use spaces"));
+    const { path } = writePreference(vault, pref("Use spaces"), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writeFileSync(path, readFileSync(path, "utf8").replace("id: pref-spaces", "id: pref-tabs"));
-    expect(() => writePreference(vault, pref("Use spaces, v2"), { overwrite: true })).toThrow(
-      FrontmatterTierConflictError,
-    );
+    expect(() =>
+      writePreference(vault, pref("Use spaces, v2"), {
+        platformDirsEnv: processDirsEnv(),
+        overwrite: true,
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow(FrontmatterTierConflictError);
   });
 });

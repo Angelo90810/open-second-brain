@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The later-machine path and the transition (task 2.4): two and three
  * devices, each with its own copy of the vault and of the store, synced
@@ -7,6 +8,7 @@
  * machine imports those writes exactly once, naming the machine as still
  * on the legacy layout.
  */
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, realpathSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -168,15 +170,19 @@ describe("a dual write the first machine matched", () => {
     process.env[STORE_DUAL_WRITE_ENV] = "1";
     let written = "";
     try {
-      written = writeSignal(a.vault, {
-        topic: "dw",
-        signal: "positive",
-        agent: "@dw",
-        principle: "Dual written on A",
-        created_at: "2026-11-03T10:00:00Z",
-        date: "2026-11-03",
-        slug: "dw-sig",
-      }).path;
+      written = writeSignal(
+        a.vault,
+        {
+          topic: "dw",
+          signal: "positive",
+          agent: "@dw",
+          principle: "Dual written on A",
+          created_at: "2026-11-03T10:00:00Z",
+          date: "2026-11-03",
+          slug: "dw-sig",
+        },
+        { platformDirsEnv: processDirsEnv() },
+      ).path;
     } finally {
       if (prior === undefined) delete process.env[STORE_DUAL_WRITE_ENV];
       else process.env[STORE_DUAL_WRITE_ENV] = prior;
@@ -328,6 +334,7 @@ describe("a transition import", () => {
     const outcome = migrateStore(a.vault, {
       ...FAST,
       hooks: { afterItemAppended: grow },
+      configPath: defaultConfigPath(),
     });
     expect(outcome.mode).toBe("transition");
     if (outcome.mode !== "transition") throw new Error("unreachable");

@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The config-declared write binding over caller-named write paths
  * (provenance-at-the-boundary, unit B).
@@ -28,6 +29,7 @@
  *      the environment variable underneath the same call.
  */
 
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   mkdirSync,
@@ -125,14 +127,14 @@ afterEach(() => rmSync(vault, { recursive: true, force: true }));
 
 describe("the binding is absent unless the operator declares it", () => {
   test("a vault with no Brain config has no binding", () => {
-    expect(resolveWriteBinding(vault)).toBeNull();
-    expect(checkWriteBinding(vault, OUTSIDE_PATH)).toBeNull();
+    expect(resolveWriteBinding(vault, defaultConfigPath())).toBeNull();
+    expect(checkWriteBinding(vault, OUTSIDE_PATH, defaultConfigPath())).toBeNull();
   });
 
   test("a config without the block has no binding", () => {
     writeBrainConfig(vault, "schema_version: 1\n");
-    expect(resolveWriteBinding(vault)).toBeNull();
-    expect(checkWriteBinding(vault, OUTSIDE_PATH)).toBeNull();
+    expect(resolveWriteBinding(vault, defaultConfigPath())).toBeNull();
+    expect(checkWriteBinding(vault, OUTSIDE_PATH, defaultConfigPath())).toBeNull();
   });
 
   test("a block that declares no path_prefixes has no binding", () => {
@@ -140,8 +142,8 @@ describe("the binding is absent unless the operator declares it", () => {
     // the binding is made of is absent, exactly as `vault:` treats a
     // missing `ignore_paths`.
     writeBrainConfig(vault, "schema_version: 1\nwrite_binding:\n  other_key: 1\n");
-    expect(resolveWriteBinding(vault)).toBeNull();
-    expect(checkWriteBinding(vault, OUTSIDE_PATH)).toBeNull();
+    expect(resolveWriteBinding(vault, defaultConfigPath())).toBeNull();
+    expect(checkWriteBinding(vault, OUTSIDE_PATH, defaultConfigPath())).toBeNull();
   });
 
   test("an empty prefix list is refused at load rather than silently admitting nothing", () => {
@@ -159,12 +161,25 @@ describe("the binding is absent unless the operator declares it", () => {
 describe("absent binding is byte-identical on every caller-named write path", () => {
   /** Run the three caller-named write arms and return what landed. */
   function runAllWritePaths(root: string): Record<string, string> {
-    createNote(root, { path: OUTSIDE_PATH, frontmatter: { title: "T" }, content: "body" });
-    applyWriteBatch(root, [
-      { kind: "update_note", path: OUTSIDE_PATH, frontmatter: { tag: "x" } },
-      { kind: "create_note", path: INSIDE_PATH, content: "inside" },
-    ]);
-    applyWriteBatch(root, [{ kind: "append_note", path: OUTSIDE_PATH, content: "more" }]);
+    createNote(root, {
+      platformDirsEnv: processDirsEnv(),
+      path: OUTSIDE_PATH,
+      frontmatter: { title: "T" },
+      content: "body",
+      configPath: defaultConfigPath(),
+    });
+    applyWriteBatch(
+      root,
+      [
+        { kind: "update_note", path: OUTSIDE_PATH, frontmatter: { tag: "x" } },
+        { kind: "create_note", path: INSIDE_PATH, content: "inside" },
+      ],
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
+    applyWriteBatch(root, [{ kind: "append_note", path: OUTSIDE_PATH, content: "more" }], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     return {
       outside: readFileSync(join(root, OUTSIDE_PATH), "utf8"),
       inside: readFileSync(join(root, INSIDE_PATH), "utf8"),
@@ -219,15 +234,32 @@ describe("a declared binding refuses caller-named writes outside it", () => {
   beforeEach(() => writeBrainConfig(vault, declaredBindingYaml(PREFIX)));
 
   test("createNote refuses outside and admits inside", () => {
-    expect(() => createNote(vault, { path: OUTSIDE_PATH, content: "x" })).toThrow(CreateNoteError);
-    const res = createNote(vault, { path: INSIDE_PATH, content: "x" });
+    expect(() =>
+      createNote(vault, {
+        platformDirsEnv: processDirsEnv(),
+        path: OUTSIDE_PATH,
+        content: "x",
+        configPath: defaultConfigPath(),
+      }),
+    ).toThrow(CreateNoteError);
+    const res = createNote(vault, {
+      platformDirsEnv: processDirsEnv(),
+      path: INSIDE_PATH,
+      content: "x",
+      configPath: defaultConfigPath(),
+    });
     expect(res.created).toBe(true);
   });
 
   test("the refusal carries the registered code and names the declared prefixes", () => {
     let caught: CreateNoteError | null = null;
     try {
-      createNote(vault, { path: OUTSIDE_PATH, content: "x" });
+      createNote(vault, {
+        platformDirsEnv: processDirsEnv(),
+        path: OUTSIDE_PATH,
+        content: "x",
+        configPath: defaultConfigPath(),
+      });
     } catch (err) {
       caught = err as CreateNoteError;
     }
@@ -240,7 +272,7 @@ describe("a declared binding refuses caller-named writes outside it", () => {
   test("the refusal names the exit its registered code resolves to", () => {
     const step = resolveNextStep(WRITE_BINDING_REFUSED_CODE);
     expect(step).not.toBeNull();
-    const refusal = checkWriteBinding(vault, OUTSIDE_PATH);
+    const refusal = checkWriteBinding(vault, OUTSIDE_PATH, defaultConfigPath());
     expect(refusal).not.toBeNull();
     expect(refusal!.code).toBe(WRITE_BINDING_REFUSED_CODE);
     expect(refusal!.nextCommand).toBe(step!.nextCommand);
@@ -248,7 +280,12 @@ describe("a declared binding refuses caller-named writes outside it", () => {
   });
 
   test("the batch update and append arms are refused before any write", () => {
-    createNote(vault, { path: INSIDE_PATH, content: "x" });
+    createNote(vault, {
+      platformDirsEnv: processDirsEnv(),
+      path: INSIDE_PATH,
+      content: "x",
+      configPath: defaultConfigPath(),
+    });
     // Seed a target outside the binding by hand, so the refusal cannot be
     // mistaken for a missing-target error.
     mkdirSync(join(vault, "Elsewhere"), { recursive: true });
@@ -261,7 +298,10 @@ describe("a declared binding refuses caller-named writes outside it", () => {
     ] as const) {
       let caught: WriteBatchError | null = null;
       try {
-        applyWriteBatch(vault, [op]);
+        applyWriteBatch(vault, [op], {
+          platformDirsEnv: processDirsEnv(),
+          configPath: defaultConfigPath(),
+        });
       } catch (err) {
         caught = err as WriteBatchError;
       }
@@ -274,10 +314,14 @@ describe("a declared binding refuses caller-named writes outside it", () => {
 
   test("a batch aborts entirely when one operation lands outside the binding", () => {
     expect(() =>
-      applyWriteBatch(vault, [
-        { kind: "create_note", path: INSIDE_PATH, content: "inside" },
-        { kind: "create_note", path: OUTSIDE_PATH, content: "outside" },
-      ]),
+      applyWriteBatch(
+        vault,
+        [
+          { kind: "create_note", path: INSIDE_PATH, content: "inside" },
+          { kind: "create_note", path: OUTSIDE_PATH, content: "outside" },
+        ],
+        { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+      ),
     ).toThrow(WriteBatchError);
     // Validate-all-then-commit: the admitted operation must not have run.
     expect(() => readFileSync(join(vault, INSIDE_PATH), "utf8")).toThrow();
@@ -294,10 +338,14 @@ describe("the caller's claimed identity cannot widen the binding", () => {
     // refused with the same code whichever name rides along.
     const codes = ["agent", "someone-else", ""].map((agent) => {
       try {
-        applyWriteBatch(vault, [
-          { kind: "append_log_line", input: { text: "note", agent } },
-          { kind: "create_note", path: OUTSIDE_PATH, content: "x" },
-        ]);
+        applyWriteBatch(
+          vault,
+          [
+            { kind: "append_log_line", input: { text: "note", agent } },
+            { kind: "create_note", path: OUTSIDE_PATH, content: "x" },
+          ],
+          { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+        );
         return "not-refused";
       } catch (err) {
         return (err as WriteBatchError).code;
@@ -311,7 +359,7 @@ describe("the caller's claimed identity cannot widen the binding", () => {
     try {
       for (const name of ["agent", "operator", "root"]) {
         process.env[AGENT_ENV] = name;
-        const refusal = checkWriteBinding(vault, OUTSIDE_PATH);
+        const refusal = checkWriteBinding(vault, OUTSIDE_PATH, defaultConfigPath());
         expect(refusal?.code).toBe(WRITE_BINDING_REFUSED_CODE);
       }
     } finally {
@@ -347,7 +395,7 @@ describe("the registered exit answers the question the refusal raises", () => {
     // The third state. Reporting `admits: true` for a vault that never
     // declared a binding would tell an operator a boundary is holding
     // when none exists.
-    expect(resolveWriteBinding(vault)).toBeNull();
+    expect(resolveWriteBinding(vault, defaultConfigPath())).toBeNull();
   });
 });
 
@@ -369,7 +417,7 @@ describe("prefix declarations are validated at load", () => {
 
   test("a declared prefix normalises to its POSIX vault-relative form", () => {
     writeBrainConfig(vault, declaredBindingYaml("./Projects/"));
-    expect(resolveWriteBinding(vault)?.pathPrefixes).toEqual(["Projects"]);
+    expect(resolveWriteBinding(vault, defaultConfigPath())?.pathPrefixes).toEqual(["Projects"]);
   });
 });
 
@@ -392,7 +440,12 @@ describe("the binding is checked against where the bytes land, not the name give
     linkProjectsToJournal(vault);
     let caught: CreateNoteError | null = null;
     try {
-      createNote(vault, { path: LINK_PATH, content: "x" });
+      createNote(vault, {
+        platformDirsEnv: processDirsEnv(),
+        path: LINK_PATH,
+        content: "x",
+        configPath: defaultConfigPath(),
+      });
     } catch (err) {
       caught = err as CreateNoteError;
     }
@@ -403,7 +456,7 @@ describe("the binding is checked against where the bytes land, not the name give
   test("the refusal names the destination the bytes would have reached", () => {
     writeBrainConfig(vault, declaredBindingYaml(PREFIX));
     linkProjectsToJournal(vault);
-    const refusal = checkWriteBinding(vault, LINK_PATH);
+    const refusal = checkWriteBinding(vault, LINK_PATH, defaultConfigPath());
     expect(refusal).not.toBeNull();
     expect(refusal!.resolvedRelPath).toBe("Journal/escaped.md");
     expect(refusal!.message).toContain("Journal/escaped.md");
@@ -414,7 +467,7 @@ describe("the binding is checked against where the bytes land, not the name give
     writeBrainConfig(vault, declaredBindingYaml(PREFIX));
     mkdirSync(join(vault, "Projects", "real"), { recursive: true });
     symlinkSync(join(vault, "Projects", "real"), join(vault, "Projects", "alias"));
-    expect(checkWriteBinding(vault, "Projects/alias/Note.md")).toBeNull();
+    expect(checkWriteBinding(vault, "Projects/alias/Note.md", defaultConfigPath())).toBeNull();
   });
 
   test("with no binding declared the same symlink write is untouched", () => {
@@ -422,7 +475,12 @@ describe("the binding is checked against where the bytes land, not the name give
     // only once a binding exists, so an unbound vault behaves exactly as
     // it did before the key existed.
     linkProjectsToJournal(vault);
-    const res = createNote(vault, { path: LINK_PATH, content: "x" });
+    const res = createNote(vault, {
+      platformDirsEnv: processDirsEnv(),
+      path: LINK_PATH,
+      content: "x",
+      configPath: defaultConfigPath(),
+    });
     expect(res.path).toBe(LINK_PATH);
     expect(readdirSync(join(vault, "Journal"))).toEqual(["escaped.md"]);
   });
@@ -433,7 +491,7 @@ describe("a destination that cannot be resolved is refused, not raised", () => {
     writeBrainConfig(vault, declaredBindingYaml(PREFIX));
     mkdirSync(join(vault, "Projects"), { recursive: true });
     writeFileSync(join(vault, "Projects", "existing.md"), "x\n");
-    const refusal = checkWriteBinding(vault, "Projects/existing.md/x.md");
+    const refusal = checkWriteBinding(vault, "Projects/existing.md/x.md", defaultConfigPath());
     expect(refusal).not.toBeNull();
     expect(refusal!.code).toBe(WRITE_BINDING_REFUSED_CODE);
     expect(refusal!.message).toContain("cannot be resolved");
@@ -444,15 +502,15 @@ describe("a destination that cannot be resolved is refused, not raised", () => {
     mkdirSync(join(vault, "Projects"), { recursive: true });
     symlinkSync(join(vault, "Projects", "b"), join(vault, "Projects", "a"));
     symlinkSync(join(vault, "Projects", "a"), join(vault, "Projects", "b"));
-    const refusal = checkWriteBinding(vault, "Projects/a/x.md");
+    const refusal = checkWriteBinding(vault, "Projects/a/x.md", defaultConfigPath());
     expect(refusal?.message).toContain("cannot be resolved");
   });
 
   test("governCallerNamedWritePath refuses with its typed error", () => {
     writeFileSync(join(vault, "existing.md"), "x\n");
-    expect(() => governCallerNamedWritePath(vault, "existing.md/x.md", "test surface")).toThrow(
-      GovernedPathWriteRefusedError,
-    );
+    expect(() =>
+      governCallerNamedWritePath(vault, "existing.md/x.md", "test surface", defaultConfigPath()),
+    ).toThrow(GovernedPathWriteRefusedError);
   });
 });
 
@@ -480,7 +538,12 @@ describe("a config that does not load is a typed refusal, not a server fault", (
     writeBrainConfig(vault, MALFORMED);
     let caught: CreateNoteError | null = null;
     try {
-      createNote(vault, { path: INSIDE_PATH, content: "x" });
+      createNote(vault, {
+        platformDirsEnv: processDirsEnv(),
+        path: INSIDE_PATH,
+        content: "x",
+        configPath: defaultConfigPath(),
+      });
     } catch (err) {
       caught = err as CreateNoteError;
     }
@@ -497,7 +560,10 @@ describe("a config that does not load is a typed refusal, not a server fault", (
     writeBrainConfig(vault, MALFORMED);
     let caught: WriteBatchError | null = null;
     try {
-      applyWriteBatch(vault, [{ kind: "create_note", path: INSIDE_PATH, content: "x" }]);
+      applyWriteBatch(vault, [{ kind: "create_note", path: INSIDE_PATH, content: "x" }], {
+        platformDirsEnv: processDirsEnv(),
+        configPath: defaultConfigPath(),
+      });
     } catch (err) {
       caught = err as WriteBatchError;
     }
@@ -513,11 +579,11 @@ describe("a re-declared binding takes effect on the next call", () => {
     // re-validating the whole config once per operation: the cached
     // answer must never outlive the file it was read from.
     writeBrainConfig(vault, declaredBindingYaml(PREFIX));
-    expect(checkWriteBinding(vault, INSIDE_PATH)).toBeNull();
-    expect(checkWriteBinding(vault, OUTSIDE_PATH)).not.toBeNull();
+    expect(checkWriteBinding(vault, INSIDE_PATH, defaultConfigPath())).toBeNull();
+    expect(checkWriteBinding(vault, OUTSIDE_PATH, defaultConfigPath())).not.toBeNull();
     writeBrainConfig(vault, declaredBindingYaml("Elsewhere"));
-    expect(checkWriteBinding(vault, OUTSIDE_PATH)).toBeNull();
-    expect(checkWriteBinding(vault, INSIDE_PATH)).not.toBeNull();
+    expect(checkWriteBinding(vault, OUTSIDE_PATH, defaultConfigPath())).toBeNull();
+    expect(checkWriteBinding(vault, INSIDE_PATH, defaultConfigPath())).not.toBeNull();
   });
 
   test("a same-size edit in place with mtime put back changes what is admitted", () => {
@@ -529,10 +595,10 @@ describe("a re-declared binding takes effect on the next call", () => {
     writeBrainConfig(vault, declaredBindingYaml("Aaaaa"));
     const mtime = Math.floor(Date.now() / 1000) - 3600;
     utimesSync(path, mtime, mtime);
-    expect(checkWriteBinding(vault, "Aaaaa/note.md")).toBeNull();
+    expect(checkWriteBinding(vault, "Aaaaa/note.md", defaultConfigPath())).toBeNull();
     writeFileSync(path, declaredBindingYaml("Bbbbb"), "utf8");
     utimesSync(path, mtime, mtime);
-    expect(checkWriteBinding(vault, "Aaaaa/note.md")).not.toBeNull();
-    expect(checkWriteBinding(vault, "Bbbbb/note.md")).toBeNull();
+    expect(checkWriteBinding(vault, "Aaaaa/note.md", defaultConfigPath())).not.toBeNull();
+    expect(checkWriteBinding(vault, "Bbbbb/note.md", defaultConfigPath())).toBeNull();
   });
 });

@@ -31,7 +31,7 @@ import { readTopicQuestionState } from "./decide-operations.ts";
 import { withBackgroundLockWait } from "../store/local-lock.ts";
 import { produceTopicQuestions } from "./decide-produce.ts";
 import type { OwnerProtection } from "../brain/secrets/owner-protection.ts";
-import type { PlatformDirsEnv } from "../paths/index.ts";
+import type { BoardHost, PlatformDirsEnv } from "../paths/index.ts";
 
 /** The model budget of a live pass when `dream.model_budget_ms` is unset. */
 export const DREAM_MODEL_BUDGET_MS = 20_000;
@@ -39,10 +39,12 @@ export const DREAM_MODEL_BUDGET_MS = 20_000;
 export interface PrepareClosedQuestionsOptions {
   readonly protectToOwner: OwnerProtection;
   readonly platformDirsEnv: PlatformDirsEnv;
+  /** The board's host operations the queue serves a `board-candidates` item with. */
+  readonly boardHost: BoardHost;
   /** Builds this checkout's CLI argv prefix for managed model-work sessions. */
   readonly o2bCommand: () => ReadonlyArray<string>;
-  /** The machine config naming the store (absent: the process's own). */
-  readonly configPath?: string;
+  /** The machine config naming the store. */
+  readonly configPath: string;
   /** Wall clock (default `Date.now`): the budget runs on it. */
   readonly now?: () => number;
   /** The date the dream run is for (its `now`), when it has one. */
@@ -83,9 +85,9 @@ export function decideBudgetWithin(
 }
 
 /** The model budget of `vault`'s live passes, in ms. */
-export function dreamModelBudgetMs(vault: string | null): number {
+export function dreamModelBudgetMs(vault: string | null, configPath: string): number {
   try {
-    return loadBrainConfig(vault).dream.model_budget_ms ?? DREAM_MODEL_BUDGET_MS;
+    return loadBrainConfig(vault, configPath).dream.model_budget_ms ?? DREAM_MODEL_BUDGET_MS;
   } catch {
     return DREAM_MODEL_BUDGET_MS;
   }
@@ -102,14 +104,15 @@ export async function prepareClosedQuestions(
   options: PrepareClosedQuestionsOptions,
 ): Promise<ClosedQuestionsRun | undefined> {
   try {
-    const configOpt = options.configPath !== undefined ? { configPath: options.configPath } : {};
+    const configPath = options.configPath;
+    const configOpt = { configPath };
     const gate = assertDreamOwner(vault, { live: true, ...configOpt });
     if (gate.status !== "owner") return undefined;
     if (readDeviceId(options.configPath) === null) return undefined;
     const clock = options.now ?? Date.now;
     const startedAt = Date.now();
     const budget = Math.min(
-      dreamModelBudgetMs(vault),
+      dreamModelBudgetMs(vault, configPath),
       options.deadlineMs ?? Number.POSITIVE_INFINITY,
     );
     const until = clock() + budget;
@@ -117,6 +120,7 @@ export async function prepareClosedQuestions(
       vault,
       writer: options.agent ?? resolveAgentName(options.configPath),
       ...configOpt,
+      boardHost: options.boardHost,
     });
     const at = options.runAt?.getTime() ?? clock();
     const state = readTopicQuestionState(gate.store, at);
@@ -125,15 +129,19 @@ export async function prepareClosedQuestions(
     // never stuck behind a pass that finds nothing else to change.
     const produce = () => produceTopicQuestions(queue, state, { until, clock });
     const produced = options.background === true ? withBackgroundLockWait(produce) : produce();
-    const executed = await runDecisionExecutor(queue, {
-      until,
-      clock,
-      protectToOwner: options.protectToOwner,
-      platformDirsEnv: options.platformDirsEnv,
-      ...configOpt,
-      ...(options.env !== undefined ? { env: options.env } : {}),
-      ...(options.provider !== undefined ? { provider: options.provider } : {}),
-    });
+    const executed = await runDecisionExecutor(
+      queue,
+      {
+        until,
+        clock,
+        protectToOwner: options.protectToOwner,
+        platformDirsEnv: options.platformDirsEnv,
+        ...configOpt,
+        ...(options.env !== undefined ? { env: options.env } : {}),
+        ...(options.provider !== undefined ? { provider: options.provider } : {}),
+      },
+      options.configPath,
+    );
     // The launched agent (change `dream-launched-agent`, design D4): what
     // only an agent may answer, under its own budget, clamped to what the
     // caller has left.

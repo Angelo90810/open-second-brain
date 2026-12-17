@@ -50,26 +50,43 @@ function person(name: string, opts: { aliases?: string[]; untrusted?: boolean } 
     agent: "a",
     now: NOW,
     ...(opts.untrusted === true ? { untrustedOrigin: true } : {}),
+    platformDirsEnv: processDirsEnv(),
   }).entity.id;
 }
 
 describe("doctor entity lints", () => {
   test("clean registry produces no entity issues", () => {
-    upsertEntity(vault, { category: "people", name: "Ada", agent: "a", now: NOW });
-    const out = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
+    upsertEntity(vault, {
+      category: "people",
+      name: "Ada",
+      agent: "a",
+      now: NOW,
       platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
     });
+    const out = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+      },
+      defaultConfigPath(),
+    );
     const all = [...out.warnings, ...out.errors];
     expect(all.filter((i) => i.code.includes("entity"))).toEqual([]);
   });
 
   test("duplicate identity claims surface as duplicate-entity warnings", () => {
-    upsertEntity(vault, { category: "people", name: "Ada", agent: "a", now: NOW });
+    upsertEntity(vault, {
+      category: "people",
+      name: "Ada",
+      agent: "a",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
     entityFile("ent-people-ada-dup.md", [
       "---",
       "kind: brain-entity",
@@ -83,14 +100,18 @@ describe("doctor entity lints", () => {
       "",
       "# dup",
     ]);
-    const out = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-    });
+    const out = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+      },
+      defaultConfigPath(),
+    );
     const dup = out.warnings.filter((i) => i.code === "duplicate-entity");
     expect(dup).toHaveLength(1);
     expect(dup[0]!.severity).toBe("warning");
@@ -98,37 +119,69 @@ describe("doctor entity lints", () => {
   });
 
   test("alias-merge candidate lint is off by default (byte-identical report)", () => {
-    upsertEntity(vault, { category: "org", name: "Google LLC", agent: "a", now: NOW });
-    upsertEntity(vault, { category: "org", name: "Google Inc", agent: "a", now: NOW });
-    const out = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
+    upsertEntity(vault, {
+      category: "org",
+      name: "Google LLC",
+      agent: "a",
+      now: NOW,
       platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
     });
-    expect(
-      [...out.warnings, ...out.errors].filter((i) => i.code === "entity-alias-candidate"),
-    ).toEqual([]);
-  });
-
-  test("enabled: lexical variants surface as an entity-alias-candidate warning", () => {
-    upsertEntity(vault, { category: "org", name: "Google LLC", agent: "a", now: NOW });
-    upsertEntity(vault, { category: "org", name: "Google Inc", agent: "a", now: NOW });
-    const prevEnabled = process.env["OPEN_SECOND_BRAIN_ENTITY_SEMANTIC_DEDUP_ENABLED"];
-    const prevThreshold = process.env["OPEN_SECOND_BRAIN_ENTITY_SEMANTIC_DEDUP_LEXICAL_THRESHOLD"];
-    process.env["OPEN_SECOND_BRAIN_ENTITY_SEMANTIC_DEDUP_ENABLED"] = "1";
-    process.env["OPEN_SECOND_BRAIN_ENTITY_SEMANTIC_DEDUP_LEXICAL_THRESHOLD"] = "0.3";
-    try {
-      const cand = runDoctor(vault, {
+    upsertEntity(vault, {
+      category: "org",
+      name: "Google Inc",
+      agent: "a",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
+    const out = runDoctor(
+      vault,
+      {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      }).warnings.filter((i) => i.code === "entity-alias-candidate");
+      },
+      defaultConfigPath(),
+    );
+    expect(
+      [...out.warnings, ...out.errors].filter((i) => i.code === "entity-alias-candidate"),
+    ).toEqual([]);
+  });
+
+  test("enabled: lexical variants surface as an entity-alias-candidate warning", () => {
+    upsertEntity(vault, {
+      category: "org",
+      name: "Google LLC",
+      agent: "a",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
+    upsertEntity(vault, {
+      category: "org",
+      name: "Google Inc",
+      agent: "a",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
+    const prevEnabled = process.env["OPEN_SECOND_BRAIN_ENTITY_SEMANTIC_DEDUP_ENABLED"];
+    const prevThreshold = process.env["OPEN_SECOND_BRAIN_ENTITY_SEMANTIC_DEDUP_LEXICAL_THRESHOLD"];
+    process.env["OPEN_SECOND_BRAIN_ENTITY_SEMANTIC_DEDUP_ENABLED"] = "1";
+    process.env["OPEN_SECOND_BRAIN_ENTITY_SEMANTIC_DEDUP_LEXICAL_THRESHOLD"] = "0.3";
+    try {
+      const cand = runDoctor(
+        vault,
+        {
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        },
+        defaultConfigPath(),
+      ).warnings.filter((i) => i.code === "entity-alias-candidate");
       expect(cand).toHaveLength(1);
       expect(cand[0]!.message).toContain("[lexical");
       expect(cand[0]!.message).toContain("never auto-merged");
@@ -143,8 +196,20 @@ describe("doctor entity lints", () => {
   });
 
   test("a relation pointing at a missing entity surfaces as broken-entity-relation", () => {
-    upsertEntity(vault, { category: "people", name: "Ada", agent: "a", now: NOW });
-    upsertEntity(vault, { category: "projects", name: "Open Second Brain", agent: "a", now: NOW });
+    upsertEntity(vault, {
+      category: "people",
+      name: "Ada",
+      agent: "a",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
+    upsertEntity(vault, {
+      category: "projects",
+      name: "Open Second Brain",
+      agent: "a",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
     relateEntities(vault, {
       from: { category: "people", query: "Ada" },
       relation: "related",
@@ -153,14 +218,18 @@ describe("doctor entity lints", () => {
     });
     // Healthy relation: no issue.
     expect(
-      runDoctor(vault, {
-        protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
-        readIndexStamp: attestationIndexStamp,
-        configPath: defaultConfigPath(),
-        env: process.env,
-        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      }).warnings.filter((i) => i.code === "broken-entity-relation"),
+      runDoctor(
+        vault,
+        {
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        },
+        defaultConfigPath(),
+      ).warnings.filter((i) => i.code === "broken-entity-relation"),
     ).toEqual([]);
 
     // Hand-author a relation to a non-existent entity.
@@ -178,14 +247,18 @@ describe("doctor entity lints", () => {
       "",
       "# orphan",
     ]);
-    const broken = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-    }).warnings.filter((i) => i.code === "broken-entity-relation");
+    const broken = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+      },
+      defaultConfigPath(),
+    ).warnings.filter((i) => i.code === "broken-entity-relation");
     expect(broken).toHaveLength(1);
     expect(broken[0]!.message).toContain("ent-systems-ghost");
   });
@@ -193,14 +266,18 @@ describe("doctor entity lints", () => {
 
 describe("doctor derived-variant collisions (write-honesty-egress-consent F3/C5)", () => {
   function aliasCandidateWarnings() {
-    return runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-    }).warnings.filter((i) => i.code === "entity-alias-candidate");
+    return runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+      },
+      defaultConfigPath(),
+    ).warnings.filter((i) => i.code === "entity-alias-candidate");
   }
 
   test("a nickname derived from one person colliding with another person's name surfaces one warning", () => {
@@ -249,7 +326,13 @@ describe("doctor derived-variant collisions (write-honesty-egress-consent F3/C5)
   });
 
   test("non-person records never collide on person variants", () => {
-    upsertEntity(vault, { category: "org", name: "Ada Lovelace Ltd", agent: "a", now: NOW });
+    upsertEntity(vault, {
+      category: "org",
+      name: "Ada Lovelace Ltd",
+      agent: "a",
+      now: NOW,
+      platformDirsEnv: processDirsEnv(),
+    });
     person("Ada Lovelace");
     writeNicknames({ "ada lovelace ltd": ["Ada Lovelace"] });
 
@@ -269,14 +352,18 @@ describe("doctor derived-variant collisions (write-honesty-egress-consent F3/C5)
     person("Ada");
     atomicWriteFileSync(join(vault, PERSON_NICKNAMES_ARTIFACT_REL), "{ not json");
 
-    const out = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-    });
+    const out = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+      },
+      defaultConfigPath(),
+    );
     expect(out.warnings.filter((i) => i.code === "entity-alias-candidate")).toEqual([]);
     // The other entity lints of the same check still ran: the registry
     // is clean apart from the two distinct persons, so nothing else
@@ -292,14 +379,18 @@ describe("doctor derived-variant collisions (write-honesty-egress-consent F3/C5)
     person("Ada");
     atomicWriteFileSync(join(vault, PERSON_NICKNAMES_ARTIFACT_REL), '{ "quoted-bytes" broken');
 
-    const warnings = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-    }).warnings.filter((i) => i.code === "person-nicknames-unreadable");
+    const warnings = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+      },
+      defaultConfigPath(),
+    ).warnings.filter((i) => i.code === "person-nicknames-unreadable");
     expect(warnings).toHaveLength(1);
     expect(warnings[0]!.severity).toBe("warning");
     expect(warnings[0]!.path).toContain("person-nicknames.json");
@@ -318,14 +409,18 @@ describe("doctor derived-variant collisions (write-honesty-egress-consent F3/C5)
       JSON.stringify({ ada: ["Ada Lovelace"] }),
     );
     expect(
-      runDoctor(vault, {
-        protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
-        readIndexStamp: attestationIndexStamp,
-        configPath: defaultConfigPath(),
-        env: process.env,
-        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      }).warnings.filter((i) => i.code === "person-nicknames-unreadable"),
+      runDoctor(
+        vault,
+        {
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        },
+        defaultConfigPath(),
+      ).warnings.filter((i) => i.code === "person-nicknames-unreadable"),
     ).toEqual([]);
   });
 
@@ -336,14 +431,18 @@ describe("doctor derived-variant collisions (write-honesty-egress-consent F3/C5)
       JSON.stringify({ al: ["Alan Lovelace"] }),
     );
     expect(
-      runDoctor(vault, {
-        protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
-        readIndexStamp: attestationIndexStamp,
-        configPath: defaultConfigPath(),
-        env: process.env,
-        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      }).warnings.filter((i) => i.code === "person-nicknames-entry-skipped"),
+      runDoctor(
+        vault,
+        {
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        },
+        defaultConfigPath(),
+      ).warnings.filter((i) => i.code === "person-nicknames-entry-skipped"),
     ).toEqual([]);
   });
 
@@ -359,14 +458,18 @@ describe("doctor derived-variant collisions (write-honesty-egress-consent F3/C5)
       }),
     );
 
-    const warnings = runDoctor(vault, {
-      protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
-      readIndexStamp: attestationIndexStamp,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-    }).warnings.filter((i) => i.code === "person-nicknames-entry-skipped");
+    const warnings = runDoctor(
+      vault,
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        readIndexStamp: attestationIndexStamp,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+      },
+      defaultConfigPath(),
+    ).warnings.filter((i) => i.code === "person-nicknames-entry-skipped");
     // Entries #1 (empty nickname), #2 (no usable value) and #4 (the
     // nickname equals the name it stands for) are each named by
     // position; #3, the usable two-letter nickname, is not a skip.
@@ -383,14 +486,18 @@ describe("doctor derived-variant collisions (write-honesty-egress-consent F3/C5)
   test("a missing nickname file raises no skipped-entry warning", () => {
     person("Ada Lovelace");
     expect(
-      runDoctor(vault, {
-        protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
-        readIndexStamp: attestationIndexStamp,
-        configPath: defaultConfigPath(),
-        env: process.env,
-        readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
-      }).warnings.filter((i) => i.code === "person-nicknames-entry-skipped"),
+      runDoctor(
+        vault,
+        {
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+        },
+        defaultConfigPath(),
+      ).warnings.filter((i) => i.code === "person-nicknames-entry-skipped"),
     ).toEqual([]);
   });
 });

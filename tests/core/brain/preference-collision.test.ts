@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Collision-detection expectations for `writePreferenceTxn`. Three
  * factory functions cover the typed collision modes that depend on
@@ -5,6 +6,7 @@
  * acquire itself and is exercised in `preference-txn.test.ts`.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,7 +49,10 @@ const baseInput = (overrides: Record<string, unknown> = {}) => ({
 
 describe("expectRevision", () => {
   test("passes when stored revision matches expected", () => {
-    writePreferenceTxn(vault, baseInput({ revision: 3 }), [], {});
+    writePreferenceTxn(vault, baseInput({ revision: 3 }), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     // Same revision -> ok.
     writePreferenceTxn(
       vault,
@@ -56,18 +61,23 @@ describe("expectRevision", () => {
         principle: "the original long-form principle text revised slightly",
       }),
       [expectRevision(3)],
-      { overwrite: true },
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
     );
     const text = readFileSync(preferencePath(vault, "collision-rule"), "utf8");
     expect(text).toContain("_revision: 4");
   });
 
   test("raises BrainCollisionError(StaleUpdate) when stored revision differs", () => {
-    writePreferenceTxn(vault, baseInput({ revision: 5 }), [], {});
+    writePreferenceTxn(vault, baseInput({ revision: 5 }), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     let caught: unknown;
     try {
       writePreferenceTxn(vault, baseInput({ revision: 6 }), [expectRevision(2)], {
+        platformDirsEnv: processDirsEnv(),
         overwrite: true,
+        configPath: defaultConfigPath(),
       });
     } catch (err) {
       caught = err;
@@ -80,7 +90,10 @@ describe("expectRevision", () => {
     // Bypass the txn for the baseline so the smart-default auto-stamp
     // does not kick in. This mirrors a legacy preference written by a
     // pre-v0.12.0 dream pass.
-    writePreference(vault, baseInput({}));
+    writePreference(vault, baseInput({}), {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writePreferenceTxn(
       vault,
       baseInput({
@@ -88,7 +101,7 @@ describe("expectRevision", () => {
         principle: "edited principle text after the no-revision baseline",
       }),
       [expectRevision(0)],
-      { overwrite: true },
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
     );
     const text = readFileSync(preferencePath(vault, "collision-rule"), "utf8");
     expect(text).toContain("_revision: 1");
@@ -101,13 +114,16 @@ describe("noUnsafeShrink", () => {
       vault,
       baseInput({ slug: "fresh", principle: "short" }),
       [noUnsafeShrink(0.5)],
-      {},
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
     expect(require("node:fs").existsSync(preferencePath(vault, "fresh"))).toBe(true);
   });
 
   test("passes when new principle is the same length or longer", () => {
-    writePreferenceTxn(vault, baseInput({}), [], {});
+    writePreferenceTxn(vault, baseInput({}), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writePreferenceTxn(
       vault,
       baseInput({
@@ -115,16 +131,21 @@ describe("noUnsafeShrink", () => {
           "the original long-form principle text that has plenty of length, now with an extension",
       }),
       [noUnsafeShrink(0.5)],
-      { overwrite: true },
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
     );
   });
 
   test("raises BrainCollisionError(UnsafeShrink) when new principle drops below the ratio", () => {
-    writePreferenceTxn(vault, baseInput({}), [], {});
+    writePreferenceTxn(vault, baseInput({}), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     let caught: unknown;
     try {
       writePreferenceTxn(vault, baseInput({ principle: "tiny" }), [noUnsafeShrink(0.5)], {
+        platformDirsEnv: processDirsEnv(),
         overwrite: true,
+        configPath: defaultConfigPath(),
       });
     } catch (err) {
       caught = err;
@@ -134,11 +155,16 @@ describe("noUnsafeShrink", () => {
   });
 
   test("the existing on-disk content is not modified when the shrink gate fires", () => {
-    const r = writePreferenceTxn(vault, baseInput({}), [], {});
+    const r = writePreferenceTxn(vault, baseInput({}), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     const before = readFileSync(r.path, "utf8");
     try {
       writePreferenceTxn(vault, baseInput({ principle: "x" }), [noUnsafeShrink(0.5)], {
+        platformDirsEnv: processDirsEnv(),
         overwrite: true,
+        configPath: defaultConfigPath(),
       });
     } catch {
       // expected
@@ -150,7 +176,10 @@ describe("noUnsafeShrink", () => {
 
 describe("noDuplicateWriteWithin", () => {
   test("passes when the existing preference has no content_hash (legacy)", () => {
-    writePreferenceTxn(vault, baseInput({}), [], {});
+    writePreferenceTxn(vault, baseInput({}), [], {
+      platformDirsEnv: processDirsEnv(),
+      configPath: defaultConfigPath(),
+    });
     writePreferenceTxn(
       vault,
       baseInput({
@@ -158,7 +187,7 @@ describe("noDuplicateWriteWithin", () => {
         last_evidence_at: "2026-05-26T12:00:00Z",
       }),
       [noDuplicateWriteWithin(60_000, () => new Date("2026-05-26T12:00:30Z"))],
-      { overwrite: true },
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
     );
   });
 
@@ -173,7 +202,7 @@ describe("noDuplicateWriteWithin", () => {
         last_evidence_at: "2026-05-26T12:00:00Z",
       }),
       [],
-      {},
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
 
     let caught: unknown;
@@ -186,7 +215,7 @@ describe("noDuplicateWriteWithin", () => {
           last_evidence_at: "2026-05-26T12:00:00Z",
         }),
         [noDuplicateWriteWithin(60_000, () => new Date("2026-05-26T12:00:30Z"))],
-        { overwrite: true },
+        { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
       );
     } catch (err) {
       caught = err;
@@ -206,7 +235,7 @@ describe("noDuplicateWriteWithin", () => {
         last_evidence_at: "2026-05-26T12:00:00Z",
       }),
       [],
-      {},
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
     );
 
     writePreferenceTxn(
@@ -223,7 +252,7 @@ describe("noDuplicateWriteWithin", () => {
           () => new Date("2026-05-26T12:01:10Z"),
         ),
       ],
-      { overwrite: true },
+      { platformDirsEnv: processDirsEnv(), overwrite: true, configPath: defaultConfigPath() },
     );
   });
 });

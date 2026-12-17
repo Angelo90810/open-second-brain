@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The `capture-scope` hygiene detector. A retrievable page of active
  * knowledge whose every cited source is CURRENTLY `url-only` rests on a
@@ -9,6 +10,7 @@
  * marker already names the condition.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -184,6 +186,7 @@ describe("detectCaptureScope", () => {
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         agent: "claude",
         now: NOW,
+        platformDirsEnv: processDirsEnv(),
       },
     );
 
@@ -261,7 +264,11 @@ describe("capture-scope when the filesystem refuses a source", () => {
       );
       chmodSync(locked, 0o000);
       try {
-        const report = runHygieneScan(vault, { now: NOW, detectors: [CAPTURE_SCOPE_DETECTOR_ID] });
+        const report = runHygieneScan(vault, {
+          now: NOW,
+          detectors: [CAPTURE_SCOPE_DETECTOR_ID],
+          configPath: defaultConfigPath(),
+        });
         expect(report.errors).toEqual([]);
         expect(report.counts[CAPTURE_SCOPE_DETECTOR_ID]).toBe(1);
         expect(findingsFor("Brain/reports/a.md")).toHaveLength(1);
@@ -279,7 +286,7 @@ describe("capture-scope in the hygiene sweep", () => {
     expect(DEFAULT_SCAN_IDS).toContain(CAPTURE_SCOPE_DETECTOR_ID);
     writeEntity("active", URL_A);
 
-    const report = runHygieneScan(vault, { now: NOW });
+    const report = runHygieneScan(vault, { now: NOW, configPath: defaultConfigPath() });
 
     expect(report.detectors_run).toContain(CAPTURE_SCOPE_DETECTOR_ID);
     expect(report.counts[CAPTURE_SCOPE_DETECTOR_ID]).toBe(1);

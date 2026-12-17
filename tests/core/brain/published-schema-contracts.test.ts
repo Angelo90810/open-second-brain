@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The published `schemas/brain/*.schema.json` contracts, checked against the
  * REAL output of the report generators they describe.
@@ -12,6 +13,7 @@
  * validated against the file on disk, so a drift on either side fails.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -219,15 +221,19 @@ describe("the published schema set", () => {
 
 describe("brain.intent_review.v1", () => {
   function signal(topic: string, sign: "positive" | "negative", index: number): void {
-    writeSignal(vault, {
-      topic,
-      signal: sign,
-      agent: index % 2 === 0 ? "claude" : "codex",
-      principle: `${topic} ${sign} principle`,
-      created_at: `2026-05-2${index}T10:00:00Z`,
-      date: `2026-05-2${index}`,
-      slug: `${topic}-${index}`,
-    });
+    writeSignal(
+      vault,
+      {
+        topic,
+        signal: sign,
+        agent: index % 2 === 0 ? "claude" : "codex",
+        principle: `${topic} ${sign} principle`,
+        created_at: `2026-05-2${index}T10:00:00Z`,
+        date: `2026-05-2${index}`,
+        slug: `${topic}-${index}`,
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
   }
 
   beforeEach(() => {
@@ -240,7 +246,11 @@ describe("brain.intent_review.v1", () => {
   });
 
   test("buildIntentReview output matches the published schema", () => {
-    const report = buildIntentReview(vault, { now: new Date("2026-05-28T00:00:00Z") });
+    const report = buildIntentReview(
+      vault,
+      { now: new Date("2026-05-28T00:00:00Z") },
+      defaultConfigPath(),
+    );
     // Guard against a vacuous pass on an empty review list.
     expect(new Set(report.reviews.map((r) => r.decision)).size).toBeGreaterThanOrEqual(3);
     expectValid(loadSchema("intent-review.schema.json"), report);
@@ -255,19 +265,23 @@ describe("brain.intent_review.v1", () => {
 
 describe("brain.retention_review.v1", () => {
   beforeEach(() => {
-    writePreference(vault, {
-      slug: "useful-rule",
-      topic: "useful-rule",
-      principle: "keep useful retired rules visible",
-      created_at: "2026-05-01T00:00:00Z",
-      unconfirmed_until: "2026-05-08T00:00:00Z",
-      confirmed_at: "2026-05-08T00:00:00Z",
-      status: "confirmed",
-      evidenced_by: [],
-      applied_count: 3,
-      violated_count: 0,
-      last_evidence_at: "2026-05-20T00:00:00Z",
-    });
+    writePreference(
+      vault,
+      {
+        slug: "useful-rule",
+        topic: "useful-rule",
+        principle: "keep useful retired rules visible",
+        created_at: "2026-05-01T00:00:00Z",
+        unconfirmed_until: "2026-05-08T00:00:00Z",
+        confirmed_at: "2026-05-08T00:00:00Z",
+        status: "confirmed",
+        evidenced_by: [],
+        applied_count: 3,
+        violated_count: 0,
+        last_evidence_at: "2026-05-20T00:00:00Z",
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     moveToRetired(
       vault,
       preferencePath(vault, "useful-rule"),
@@ -279,15 +293,19 @@ describe("brain.retention_review.v1", () => {
         evidenceViolated: [],
       },
     );
-    writeSignal(vault, {
-      topic: "discarded-signal",
-      signal: "negative",
-      agent: "test",
-      principle: "old one-off signal",
-      created_at: "2026-04-01T00:00:00Z",
-      date: "2026-04-01",
-      slug: "discarded-signal",
-    });
+    writeSignal(
+      vault,
+      {
+        topic: "discarded-signal",
+        signal: "negative",
+        agent: "test",
+        principle: "old one-off signal",
+        created_at: "2026-04-01T00:00:00Z",
+        date: "2026-04-01",
+        slug: "discarded-signal",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     renameSync(
       signalPath(vault, "2026-04-01", "discarded-signal"),
       processedSignalPath(vault, "2026-04-01", "discarded-signal"),

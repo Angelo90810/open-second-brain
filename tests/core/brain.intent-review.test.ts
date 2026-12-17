@@ -1,3 +1,5 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
+import { processDirsEnv } from "../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,15 +25,19 @@ afterEach(() => {
 });
 
 function signal(topic: string, sign: "positive" | "negative", index: number): void {
-  writeSignal(vault, {
-    topic,
-    signal: sign,
-    agent: index % 2 === 0 ? "claude" : "codex",
-    principle: `${topic} ${sign} principle`,
-    created_at: `2026-05-2${index}T10:00:00Z`,
-    date: `2026-05-2${index}`,
-    slug: `${topic}-${index}`,
-  });
+  writeSignal(
+    vault,
+    {
+      topic,
+      signal: sign,
+      agent: index % 2 === 0 ? "claude" : "codex",
+      principle: `${topic} ${sign} principle`,
+      created_at: `2026-05-2${index}T10:00:00Z`,
+      date: `2026-05-2${index}`,
+      slug: `${topic}-${index}`,
+    },
+    { platformDirsEnv: processDirsEnv() },
+  );
 }
 
 describe("buildIntentReview", () => {
@@ -45,9 +51,13 @@ describe("buildIntentReview", () => {
     signal("conflicted-topic", "negative", 3);
     signal("conflicted-topic", "negative", 4);
 
-    const report = buildIntentReview(vault, {
-      now: new Date("2026-05-28T00:00:00Z"),
-    });
+    const report = buildIntentReview(
+      vault,
+      {
+        now: new Date("2026-05-28T00:00:00Z"),
+      },
+      defaultConfigPath(),
+    );
 
     expect(report.schema_version).toBe(1);
     expect(report.reviews.map((review) => review.topic)).toEqual([
@@ -67,19 +77,23 @@ describe("buildIntentReview", () => {
   });
 
   test("excludes future signals and surfaces user-rejected retired suppressors", () => {
-    writePreference(vault, {
-      slug: "rejected-topic",
-      topic: "rejected-topic",
-      principle: "do not regrow rejected rules",
-      created_at: "2026-05-01T00:00:00Z",
-      unconfirmed_until: "2026-05-08T00:00:00Z",
-      confirmed_at: "2026-05-08T00:00:00Z",
-      status: "confirmed",
-      evidenced_by: [],
-      applied_count: 1,
-      violated_count: 0,
-      last_evidence_at: "2026-05-08T00:00:00Z",
-    });
+    writePreference(
+      vault,
+      {
+        slug: "rejected-topic",
+        topic: "rejected-topic",
+        principle: "do not regrow rejected rules",
+        created_at: "2026-05-01T00:00:00Z",
+        unconfirmed_until: "2026-05-08T00:00:00Z",
+        confirmed_at: "2026-05-08T00:00:00Z",
+        status: "confirmed",
+        evidenced_by: [],
+        applied_count: 1,
+        violated_count: 0,
+        last_evidence_at: "2026-05-08T00:00:00Z",
+      },
+      { platformDirsEnv: processDirsEnv(), configPath: defaultConfigPath() },
+    );
     moveToRetired(
       vault,
       preferencePath(vault, "rejected-topic"),
@@ -95,9 +109,13 @@ describe("buildIntentReview", () => {
     signal("future-topic", "positive", 9);
     signal("rejected-topic", "positive", 1);
 
-    const report = buildIntentReview(vault, {
-      now: new Date("2026-05-28T00:00:00Z"),
-    });
+    const report = buildIntentReview(
+      vault,
+      {
+        now: new Date("2026-05-28T00:00:00Z"),
+      },
+      defaultConfigPath(),
+    );
 
     expect(report.reviews.map((review) => review.topic)).toEqual(["rejected-topic"]);
     expect(report.reviews[0]).toMatchObject({

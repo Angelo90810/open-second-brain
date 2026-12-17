@@ -100,10 +100,10 @@ import { ensureInsideVault, realVaultRelative, toPosix } from "../../path-safety
 import { pathCovers } from "../../vault-scope/defaults.ts";
 import { assertExpectedCount } from "../count-guard.ts";
 import { classifyRecoverability, type RecoverabilityVerdict } from "../gates/recoverability.ts";
-import { minimalSpellingFor } from "../link-graph/minimal-spelling.ts";
+import { minimalSpellingFor } from "./minimal-spelling.ts";
 import { retargetWikilinks } from "./wikilink-retarget.ts";
 import { BRAIN_LOG_REL, BRAIN_CONFIG_FILE, BRAIN_ROOT_REL, isUnderBrainRoot } from "../paths.ts";
-import { viewFolderRefusal } from "../../view/vault-guard.ts";
+import { viewFolderRefusalWith } from "../gates/view-guard.ts";
 import { BrainConfigError } from "../policy.ts";
 import { requireNextStep } from "../next-step.ts";
 import { assertNoteVaultForWrite } from "../../vault-adapter/index.ts";
@@ -119,7 +119,6 @@ import {
   namesSameEntry,
   NOTE_LIFECYCLE_ACTION,
   NoteLifecycleError,
-  readIndexEvidence,
   relocateFileBytes,
   type IndexEvidence,
   type IndexRefresh,
@@ -130,9 +129,9 @@ import {
 // vocabulary and the evidence read are, for reporters): sibling writers
 // import it from the module that owns it, exactly as the create and
 // content-update writers do.
-import { claimPostWriteRefresh } from "./index-refresh.ts";
 import { CreateNoteError, NOTE_CONFIG_INVALID_CODE } from "./create-note.ts";
 import { type OwnerProtection, requireOwnerProtection } from "../secrets/owner-protection.ts";
+import { type NoteRefreshOperations, requireNoteRefreshOperations } from "./index-refresh.ts";
 import { type PlatformDirsEnv, requirePlatformDirsEnv } from "../../paths/index.ts";
 
 // ----- What a caller may ask for --------------------------------------------
@@ -176,6 +175,10 @@ export function isFolderLifecycleAction(value: unknown): value is FolderLifecycl
 // ----- Inputs, results, refusals --------------------------------------------
 
 export interface FolderLifecycleInput {
+  /** The machine config path host or entry code resolved. */
+  readonly configPath: string;
+  /** The post-write index operations, supplied by host or entry code. */
+  readonly refresh: NoteRefreshOperations;
   /** `move-folder` or `rename-folder`; every other action is refused. */
   readonly action: NoteLifecycleAction;
   /** Vault-relative path of the subject folder. */
@@ -206,8 +209,8 @@ export interface FolderLifecycleInput {
    * Absent, every file counts (the CLI, which reads the vault directly).
    */
   readonly readable?: (rel: string) => boolean;
-  /** Test seam: replaces the detached spawn of the post-write index refresh. */
-  readonly refreshSpawn?: (argv: string[]) => void;
+  /** The host-supplied detached spawn of the post-write index refresh; required. */
+  readonly refreshSpawn: (argv: string[]) => void;
   /**
    * Test seam: the byte relocation itself, defaulting to the shared
    * {@link relocateFileBytes}. A stand-in produces faults the host cannot
@@ -219,6 +222,7 @@ export interface FolderLifecycleInput {
   /**
    * The config file the post-write refresh resolves the search config
    * through - the caller's `--config` (or the MCP server's config path).
+   * Absent, the required `configPath` is used.
    */
   readonly refreshConfigPath?: string;
   /**
@@ -389,7 +393,9 @@ function scopeRefusal(scope: VaultScope, inspected: InspectResult): string {
  */
 function resolveFolderTarget(
   vault: string,
+  configPath: string,
   path: string,
+  platformDirsEnv: PlatformDirsEnv,
   opts: { readonly allowVaultRoot?: boolean } = {},
 ): { relPath: string; abs: string } {
   if (path.startsWith(posix.sep) || path.startsWith(FOLDER_WINDOWS_SEP)) {
@@ -397,7 +403,7 @@ function resolveFolderTarget(
   }
   assertHostPathSeparators(path);
 
-  const scope = withConfigFault(() => resolveVaultScope(vault));
+  const scope = withConfigFault(() => resolveVaultScope(vault, configPath));
   let inspected;
   try {
     inspected = inspectPath(path, scope, vault);
@@ -454,13 +460,13 @@ function resolveFolderTarget(
   // The human view folder in the vault is the view writer's
   // (`core/view/vault-guard.ts`): no folder moves into or out of it.
   for (const rel of new Set([relPath, landsAt])) {
-    const viewRefusal = viewFolderRefusal(vault, rel, "the folder lifecycle");
+    const viewRefusal = viewFolderRefusalWith(vault, rel, "the folder lifecycle", platformDirsEnv);
     if (viewRefusal !== null) throw new CreateNoteError("excluded", viewRefusal);
   }
   if (inspected.excluded) {
     throw new CreateNoteError("excluded", `${scopeRefusal(scope, inspected)}: ${relPath}`);
   }
-  const refusal = withConfigFault(() => checkWriteBinding(vault, relPath));
+  const refusal = withConfigFault(() => checkWriteBinding(vault, relPath, configPath));
   if (refusal !== null) {
     throw new CreateNoteError("write_binding", refusal.message);
   }
@@ -663,7 +669,15 @@ function resolveFolderDestination(
       : { relPath: real, abs: ensureInsideVault(join(vault, real), vault) };
   };
   if (action === FOLDER_LIFECYCLE_ACTION.moveFolder) {
-    const destinationDirectory = resolveFolderTarget(vault, input.to, { allowVaultRoot: true });
+    const destinationDirectory = resolveFolderTarget(
+      vault,
+      input.configPath,
+      input.to,
+      input.platformDirsEnv,
+      {
+        allowVaultRoot: true,
+      },
+    );
     const destinationReal = realSpelling(vault, destinationDirectory.relPath);
     // A destination directory inside the source's own subtree nests the
     // tree inside itself: every planned path stays a strict descendant of
@@ -710,7 +724,9 @@ function resolveFolderDestination(
     const destination = landing(
       resolveFolderTarget(
         vault,
+        input.configPath,
         posix.join(destinationDirectory.relPath, folderBasename(source.relPath)),
+        input.platformDirsEnv,
       ),
     );
     if (destination.relPath === source.relPath) {
@@ -734,7 +750,12 @@ function resolveFolderDestination(
     return destination;
   }
   const destination = landing(
-    resolveFolderTarget(vault, posix.join(folderParent(source.relPath), input.to)),
+    resolveFolderTarget(
+      vault,
+      input.configPath,
+      posix.join(folderParent(source.relPath), input.to),
+      input.platformDirsEnv,
+    ),
   );
   if (destination.relPath === source.relPath) {
     throw new NoteLifecycleError(
@@ -911,6 +932,7 @@ export async function folderLifecycle(
   // index after the mutation landed.
   requireOwnerProtection(input.protectToOwner);
   requirePlatformDirsEnv(input.platformDirsEnv, "folderLifecycle");
+  requireNoteRefreshOperations(input.refresh, "folderLifecycle");
 
   if (!isFolderLifecycleAction(input.action)) {
     throw new NoteLifecycleError(
@@ -920,11 +942,17 @@ export async function folderLifecycle(
     );
   }
   const action = input.action;
-  const source = resolveFolderTarget(vault, input.path);
+  const source = resolveFolderTarget(vault, input.configPath, input.path, input.platformDirsEnv);
   // A folder that holds the view folder moves the view's pages with it.
-  const holdsView = viewFolderRefusal(vault, source.relPath, "the folder lifecycle", {
-    container: true,
-  });
+  const holdsView = viewFolderRefusalWith(
+    vault,
+    source.relPath,
+    "the folder lifecycle",
+    input.platformDirsEnv,
+    {
+      container: true,
+    },
+  );
   if (holdsView !== null) throw new CreateNoteError("excluded", holdsView);
   const sourceStat = statOrNull(source.abs);
   if (sourceStat === null || !sourceStat.isDirectory()) {
@@ -945,7 +973,10 @@ export async function folderLifecycle(
   // the post-move population the minimal spellings are computed against,
   // and the filesScanned denominator - one walk, so no two of those can
   // see different vaults.
-  const walk = retargetWikilinks(vault, [], { root: VAULT_ROOT_REL, apply: false });
+  const walk = retargetWikilinks(vault, input.configPath, [], {
+    root: VAULT_ROOT_REL,
+    apply: false,
+  });
   const vaultFiles = walk.files;
   // The move set is the walked files whose REAL LOCATION is inside the
   // source's real path, carried under that real spelling. The walk lists
@@ -1087,6 +1118,7 @@ export async function folderLifecycle(
 
   const probe = retargetWikilinks(
     vault,
+    input.configPath,
     plannedPairs.map((pair) => ({ from: pair.from })),
     { root: VAULT_ROOT_REL, apply: false },
   );
@@ -1291,7 +1323,7 @@ export async function folderLifecycle(
       moved.some((entry) => entry.from === move.fromRel),
     );
     appliedPairs = pairsFor(movedPlanned);
-    const pass = retargetWikilinks(vault, appliedPairs, {
+    const pass = retargetWikilinks(vault, input.configPath, appliedPairs, {
       root: VAULT_ROOT_REL,
       apply: true,
       neverRewrite: APPEND_ONLY_REL,
@@ -1316,10 +1348,10 @@ export async function folderLifecycle(
     },
   });
 
-  const index: IndexEvidence = await readIndexEvidence(
+  const index: IndexEvidence = await input.refresh.readIndexEvidence(
     vault,
     apply,
-    input.refreshConfigPath,
+    input.refreshConfigPath ?? input.configPath,
     input.protectToOwner,
     input.platformDirsEnv,
   );
@@ -1330,14 +1362,14 @@ export async function folderLifecycle(
   let refresh: IndexRefresh;
   let refreshReason: string | null;
   if (apply) {
-    const claim = await claimPostWriteRefresh(
+    const claim = await input.refresh.claimPostWriteRefresh(
       vault,
       index,
       input.protectToOwner,
       input.platformDirsEnv,
       input.refreshSpawn,
+      input.refreshConfigPath ?? input.configPath,
       input.now,
-      input.refreshConfigPath,
     );
     refresh = claim.refresh;
     refreshReason = claim.refreshReason;

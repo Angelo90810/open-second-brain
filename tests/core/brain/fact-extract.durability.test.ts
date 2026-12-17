@@ -8,6 +8,7 @@
  * operator `brain_feedback` path (a direct `writeSignal`) is NOT gated.
  */
 
+import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -58,16 +59,21 @@ describe("routeExtractedFacts durability gate", () => {
       { family: "quantity", text: "load 500ms render 200ms", line: 2 }, // transient
     ];
     const dedup = new Map<string, DedupIndexEntry>();
-    const result = routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts,
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "session#turn-1",
-      dedup,
-    });
+    const result = routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts,
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "session#turn-1",
+        dedup,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
 
     expect(result.created).toBe(1);
     expect(result.deduped).toBe(0);
@@ -94,16 +100,21 @@ describe("routeExtractedFacts durability gate", () => {
     const dedup = new Map<string, DedupIndexEntry>([
       [factDedupHash(transient), { id: "sig-existing", path: "Brain/inbox/sig-existing.md" }],
     ]);
-    const result = routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [transient],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "session#turn-2",
-      dedup,
-    });
+    const result = routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [transient],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "session#turn-2",
+        dedup,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
 
     expect(result.deduped).toBe(1);
     expect(result.durabilityRejected).toBe(0);
@@ -113,17 +124,22 @@ describe("routeExtractedFacts durability gate", () => {
 
   test("an operator-supplied denylist regex extends the gate", () => {
     const denylist = compileDurabilityDenylist("^scratch:");
-    const result = routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [{ family: "url", text: "scratch: https://throwaway.dev", line: 1 }],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "session#turn-3",
-      dedup: new Map(),
-      durabilityDenylist: denylist,
-    });
+    const result = routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [{ family: "url", text: "scratch: https://throwaway.dev", line: 1 }],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "session#turn-3",
+        dedup: new Map(),
+        durabilityDenylist: denylist,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(result.created).toBe(0);
     expect(result.durabilityRejected).toBe(1);
     const skip = readLogDay(vault, "2026-07-18").entries.find(
@@ -135,33 +151,42 @@ describe("routeExtractedFacts durability gate", () => {
   test("the operator writeSignal path is NOT gated by durability", () => {
     // brain_feedback writes go straight through writeSignal (not
     // routeExtractedFacts). A transient-looking principle must still land.
-    const res = writeSignal(vault, {
-      topic: "fact-check",
-      signal: "positive",
-      agent: "claude-dev-agent",
-      principle: "load 500ms render 200ms", // would be rejected on the extracted path
-      created_at: "2026-07-18T12:00:00Z",
-      date: "2026-07-18",
-      slug: "fact-check",
-    });
+    const res = writeSignal(
+      vault,
+      {
+        topic: "fact-check",
+        signal: "positive",
+        agent: "claude-dev-agent",
+        principle: "load 500ms render 200ms", // would be rejected on the extracted path
+        created_at: "2026-07-18T12:00:00Z",
+        date: "2026-07-18",
+        slug: "fact-check",
+      },
+      { platformDirsEnv: processDirsEnv() },
+    );
     expect(res.id).toContain("sig-2026-07-18-fact-check");
     expect(inboxSignalNames().length).toBe(1);
   });
 
   test("all-durable facts leave durabilityRejected at zero", () => {
-    const result = routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [
-        { family: "email", text: "ada@example.com", line: 1 },
-        { family: "url", text: "https://techmeat.dev/blog", line: 2 },
-      ],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "session#turn-4",
-      dedup: new Map(),
-    });
+    const result = routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [
+          { family: "email", text: "ada@example.com", line: 1 },
+          { family: "url", text: "https://techmeat.dev/blog", line: 2 },
+        ],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "session#turn-4",
+        dedup: new Map(),
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(result.created).toBe(2);
     expect(result.durabilityRejected).toBe(0);
   });
@@ -171,20 +196,25 @@ describe("routeExtractedFacts durability gate", () => {
     // gate: with `guardrails.ambient_writeback: false` nothing is classified,
     // so even a transient fact is never durability-counted or skip-logged -
     // the whole capture is withheld under one `ambient-withheld` event.
-    const result = routeExtractedFacts(vault, {
-      host: FACT_ROUTE_HOST,
-      configPath: defaultConfigPath(),
-      env: process.env,
-      facts: [
-        { family: "quantity", text: "load 500ms render 200ms", line: 1 }, // transient
-        { family: "url", text: "https://techmeat.dev", line: 2 }, // durable
-      ],
-      agent: "claude-dev-agent",
-      now: NOW,
-      sessionRef: "session#turn-5",
-      dedup: new Map(),
-      ambientWriteback: false,
-    });
+    const result = routeExtractedFacts(
+      vault,
+      {
+        host: FACT_ROUTE_HOST,
+        configPath: defaultConfigPath(),
+        env: process.env,
+        facts: [
+          { family: "quantity", text: "load 500ms render 200ms", line: 1 }, // transient
+          { family: "url", text: "https://techmeat.dev", line: 2 }, // durable
+        ],
+        agent: "claude-dev-agent",
+        now: NOW,
+        sessionRef: "session#turn-5",
+        dedup: new Map(),
+        ambientWriteback: false,
+        platformDirsEnv: processDirsEnv(),
+      },
+      defaultConfigPath(),
+    );
     expect(result.created).toBe(0);
     expect(result.durabilityRejected).toBe(0);
     expect(result.ambientWithheld).toBe(2);

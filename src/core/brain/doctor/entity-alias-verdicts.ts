@@ -63,15 +63,16 @@ export async function annotateEntityAliasIssues<T extends IssueLike>(
   vault: string,
   warnings: ReadonlyArray<T>,
   opts: AdvisoryDecisionOptions,
+  configPath: string,
 ): Promise<ReadonlyArray<AnnotatedItem<T>> | null> {
   if (!warnings.some((w) => w.code === ENTITY_ALIAS_CANDIDATE_CODE)) return null;
-  const cfg = advisoryDecisionConfig(vault, opts);
+  const cfg = advisoryDecisionConfig(vault, opts, configPath);
   if (!advisoryUseActive(cfg, "dedup")) return null;
 
   let byMessage: Map<string, EntityAliasCandidate>;
   let entities: Map<string, BrainEntity>;
   try {
-    const dedupCfg = resolveEntitySemanticDedupConfig();
+    const dedupCfg = resolveEntitySemanticDedupConfig(opts.platformDirsEnv);
     byMessage = new Map(
       entityLexicalAliasCandidates(vault, { threshold: dedupCfg.lexicalThreshold }).map((c) => [
         entityAliasCandidateMessage(c),

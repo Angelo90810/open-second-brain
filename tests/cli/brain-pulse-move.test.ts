@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * `o2b brain pulse move <token> <project> [--json]` (change pulse-notices,
  * design D10.1): moves one item to another project (or Outside projects),
@@ -28,7 +29,7 @@ import { withChangeText } from "../core/pulse/fixtures/change-text.ts";
 import { putRecords, type Machine } from "../core/pulse/fixtures/machines.ts";
 import { repoProject } from "../core/pulse/fixtures/project.ts";
 import { closeRec, itemRec, ref, slotRec } from "../core/pulse/fixtures/records.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/view/pulse-page.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -86,7 +87,10 @@ const inProject = (name: string): PulseCaller => ({
 
 function write(caller: PulseCaller, input: PulseWriteInput) {
   return onMachine(() =>
-    pulseWrite({ view: PULSE_VIEW_OPERATIONS, caller }, withChangeText(input)),
+    pulseWrite(
+      { view: PULSE_VIEW_OPERATIONS, caller, configPath: defaultConfigPath() },
+      withChangeText(input),
+    ),
   );
 }
 

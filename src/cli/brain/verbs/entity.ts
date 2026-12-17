@@ -1,3 +1,4 @@
+import { defaultConfigPath } from "../../../core/config.ts";
 /**
  * `o2b brain entity <set|get|list|relate|archive|merge>` - canonical entity
  * registry verbs (Memory Integrity Suite). Writes stay on the CLI;
@@ -5,6 +6,7 @@
  */
 
 import { resolveAgentName } from "../../../core/config.ts";
+import { processDirsEnv } from "../../../core/platform-dirs.ts";
 import {
   archiveEntity,
   getEntity,
@@ -114,6 +116,7 @@ function entitySet(argv: string[]): number {
   const confidence = normalizeFlagString(flags["confidence"]);
   try {
     const out = upsertEntity(vault, {
+      platformDirsEnv: processDirsEnv(),
       category: positional[0]!,
       name: positional[1]!,
       aliases: (flags["alias"] as string[] | undefined) ?? [],
@@ -240,10 +243,12 @@ function entityPrune(argv: string[]): number {
   const includeAdvisory = flags["include-advisory"] === true;
   try {
     const result = pruneEntityLabels(vault, {
+      platformDirsEnv: processDirsEnv(),
       confirm,
       includeAdvisory,
       now: new Date(),
-      withDestructiveSnapshot,
+      withDestructiveSnapshot: (vault, reason, op, opts) =>
+        withDestructiveSnapshot(vault, reason, op, { ...opts, configPath: defaultConfigPath() }),
     });
     if (flags["json"]) {
       okJson({
@@ -605,7 +610,8 @@ async function runEntityMerge(
 
   try {
     const result = applyEntityMerge(vault, refs, {
-      withDestructiveSnapshot,
+      withDestructiveSnapshot: (vault, reason, op, opts) =>
+        withDestructiveSnapshot(vault, reason, op, { ...opts, configPath: defaultConfigPath() }),
       expectHash,
       bypassEntityGuard: force,
       now: new Date(),
