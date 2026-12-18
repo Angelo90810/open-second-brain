@@ -669,6 +669,12 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
             if "inputSchema" in t and "parameters" not in t:
                 t = dict(t)
                 t["parameters"] = t.pop("inputSchema")
+            # Hermes forwards this dict straight to the model as an OpenAI
+            # function tool. MCP-only fields such as "outputSchema" are not
+            # part of that shape and strict endpoints (Gemini/Antigravity)
+            # reject the whole request with HTTP 400 Unknown name
+            # "outputSchema"; keep only the OpenAI function shape.
+            t = {k: t[k] for k in ("name", "description", "parameters") if k in t}
             filtered.append(t)
         return filtered
 
