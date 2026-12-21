@@ -39,6 +39,7 @@ import {
   removeLanePage,
   writeLaneText,
 } from "../../store/lane-pages.ts";
+import type { DestructiveSnapshotGate } from "../types.ts";
 
 export const COMMUNITY_DEFAULT_MIN_SIZE = 4;
 export const COMMUNITY_MAX_ITERATIONS = 20;
@@ -73,7 +74,7 @@ export interface DetectCommunitiesOptions {
    * Cooperative deadline (t_06784b8d): checkpointed at entry and once
    * per propagation sweep.
    */
-  readonly safeguard?: import("../safeguard.ts").Safeguard;
+  readonly safeguard?: import("../policy/index.ts").Safeguard;
   /**
    * Live progress observer (nothing-runs-unwatched, U1). Emitted at the
    * same boundaries the deadline is checked at; absence means nobody
@@ -294,6 +295,7 @@ function clustersDir(vault: string): string {
 export function materializeClusterNotes(
   vault: string,
   communities: ReadonlyArray<Community>,
+  snapshotGate: DestructiveSnapshotGate,
   opts: MaterializeClusterNotesOptions,
 ): MaterializeClusterNotesResult {
   // Vault-identity write guard (context-integrity-gates, Unit J).
@@ -357,7 +359,7 @@ export function materializeClusterNotes(
     const full = join(dir, file);
     const [meta] = parseLanePage(vault, full);
     if (meta["kind"] !== GENERATED_KIND) continue;
-    removeLanePage(vault, full);
+    removeLanePage(vault, full, snapshotGate);
     removed.push(`Brain/clusters/${file}`);
   }
 

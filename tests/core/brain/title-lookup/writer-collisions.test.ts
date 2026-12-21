@@ -11,6 +11,7 @@
  *    name twice.
  */
 
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,18 +19,22 @@ import { join } from "node:path";
 import {
   openDecision,
   resolveOpenDecision,
-} from "../../../../src/core/brain/decisions/open-store.ts";
+} from "../../../../src/core/commitments/decisions/open-store.ts";
 import {
   ensureReviewObligation,
   recordDecision,
-} from "../../../../src/core/brain/decisions/record.ts";
+} from "../../../../src/core/commitments/decisions/record.ts";
 import {
   addObligation,
   resolveObligationTarget,
   showObligation,
-} from "../../../../src/core/brain/obligations.ts";
-import { intakePledges } from "../../../../src/core/brain/pledge-intake.ts";
-import { addPledge, pledgeSlugCandidates, showPledge } from "../../../../src/core/brain/pledges.ts";
+} from "../../../../src/core/commitments/obligations.ts";
+import { intakePledges } from "../../../../src/core/commitments/pledge-intake.ts";
+import {
+  addPledge,
+  pledgeSlugCandidates,
+  showPledge,
+} from "../../../../src/core/commitments/pledges.ts";
 import { slugify, titleSlug } from "../../../../src/core/vault.ts";
 import { wordsOutsideLatin } from "../../../helpers/unicode-samples.ts";
 import { dropVault, makeVault, NOW } from "./lanes.ts";
@@ -220,6 +225,7 @@ describe("pledges: intake of a promise stored under its old slug", () => {
     const res = intakePledges(
       vault,
       { source: SOURCE, pledges: [{ title: first, due: "2026-08-10", evidence: [QUOTE] }] },
+      SNAPSHOT_GATE,
       { agent: "t", now: NOW },
     );
     expect(res.created).toEqual([]);

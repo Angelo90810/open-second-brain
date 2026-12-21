@@ -11,12 +11,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { assertLifecycleWrite } from "../../../../src/core/brain/lifecycle/memory-target.ts";
+import { assertLifecycleWrite } from "../../../../src/core/rules/lifecycle/memory-target.ts";
 import { storeCommit } from "../../../../src/core/brain/policy/settings-store-commit.ts";
 import { resolveSettingName } from "../../../../src/core/brain/policy/settings-names.ts";
-import { applySchemaMutationsToStore } from "../../../../src/core/brain/schema-mutate-store.ts";
+import { applySchemaMutationsToStore } from "../../../../src/core/claims/schema-mutate-store.ts";
 import { resolveAgentName } from "../../../../src/core/config.ts";
-import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import {
   resetFreezeMarkerCache,
   VaultFrozenError,
@@ -40,6 +40,7 @@ import { openStore } from "../../../../src/core/store/store-open.ts";
 import { newUlid } from "../../../../src/core/store/ulid.ts";
 import { makeStoreEnv, type StoreEnv } from "../../store/fixtures/store-env.ts";
 import { partitionRecords, switchDevice } from "./fixtures.ts";
+import { writeSharedSettingEntries } from "../../../helpers/policy-capabilities.ts";
 
 const MARKER_REL = join("Brain", ".state", "frozen.json");
 
@@ -295,6 +296,7 @@ describe("the content writers above the door settle a backup-only marker and ref
         now: new Date("2026-11-06T10:05:00Z"),
         next: (current) => current,
         configPath: defaultConfigPath(),
+        writeSharedSettingEntries,
       });
     } catch (err) {
       caught = err;

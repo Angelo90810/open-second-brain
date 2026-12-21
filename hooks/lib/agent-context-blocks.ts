@@ -29,16 +29,23 @@ import { homedir } from "node:os";
 
 import { projectKeyOf } from "../../src/core/brain/project-identity.ts";
 import { discoverConfig } from "../../src/core/config.ts";
-import { resolveDecisionModelConfig } from "../../src/core/decision-model/config.ts";
+import {
+  decisionThresholdsPathFor,
+  resolveDecisionModelConfig,
+} from "../../src/core/decision-model/config.ts";
 import type { DecisionProvider } from "../../src/core/decision-model/contract.ts";
-import { runHeadSelect } from "../../src/core/agent-context/head-select.ts";
-import { buildHeadsBlock, candidateTopicHeads } from "../../src/core/agent-context/heads.ts";
-import { budgetCutLine } from "../../src/core/agent-context/budget-line.ts";
-import { buildPinnedBlock } from "../../src/core/agent-context/pinned-block.ts";
+import { runHeadSelect } from "../../src/core/delivery/agent-context/head-select.ts";
+import {
+  buildHeadsBlock,
+  candidateTopicHeads,
+} from "../../src/core/delivery/agent-context/heads.ts";
+import { budgetCutLine } from "../../src/core/delivery/agent-context/budget-line.ts";
+import { buildPinnedBlock } from "../../src/core/delivery/agent-context/pinned-block.ts";
 import { configuredStore } from "../../src/core/store/read/store-entities.ts";
 import { PULSE_HOOK_LOCK_BUDGET_MS } from "../../src/core/pulse/constants.ts";
 import { pulseSessionBlock } from "../../src/core/pulse/session-block.ts";
 import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
+import { servedPulseWebAddress } from "../../src/core/pages/pulse/watch-state.ts";
 import { readTopicsOf } from "../../src/core/topics/read.ts";
 import { resolveBoardProject } from "../../src/core/board/project-resolver.ts";
 import {
@@ -53,7 +60,9 @@ import type { InjectionMeter } from "./standing-block.ts";
 import { LANE_BUDGETED } from "./standing-block.ts";
 import type { InjectionLimits } from "./active-context.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
+const { resolveNamedSecret: hookResolveSecret } =
+  await import("../../src/core/brain/secrets/index.ts");
 
 /** The `head_select` options the glue hands on (an injected provider in tests). */
 export interface AgentContextBlocksOptions {
@@ -234,12 +243,16 @@ async function buildHeads(
     // A decision step that fails (an unreadable config, a rejected
     // request) keeps the deterministic order: the heads still show.
     try {
+      const env = options.env ?? process.env;
       const config = resolveDecisionModelConfig(
         {
-          platformDirsEnv: processDirsEnv(),
+          markSource: processDirsEnv(),
           protectToOwner: restrictToOwner,
           config: discoverConfig(options.configPath).data,
           vault: options.vault,
+          env,
+          thresholdsPath: decisionThresholdsPathFor(env, defaultConfigPath()),
+          resolveSecret: hookResolveSecret,
         },
         defaultConfigPath(),
       );
@@ -249,8 +262,9 @@ async function buildHeads(
         heads: candidates,
         request: { project, branch: workspaceBranch(options.workspaceDir) },
         remainingMs: options.remainingMs,
+        env,
+        resolveSecret: hookResolveSecret,
         ...(options.provider !== undefined ? { provider: options.provider } : {}),
-        ...(options.env !== undefined ? { env: options.env } : {}),
       });
       // The timer is cleared once the race settles: a pending timer would
       // keep the hook process alive long after its output is written.
@@ -322,6 +336,7 @@ export function buildPulseBlock(options: {
   return pulseSessionBlock({
     ...options,
     view: PULSE_VIEW_OPERATIONS,
+    webAddress: servedPulseWebAddress,
     budgetMs: PULSE_HOOK_LOCK_BUDGET_MS,
   });
 }

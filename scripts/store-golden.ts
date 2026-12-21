@@ -22,11 +22,13 @@
  *   bun run scripts/store-golden.ts --check  # compare only, exit 1 on a difference
  */
 
+import { permissionWarningSinkFor } from "../src/core/runtime/permission-warnings.ts";
 import { PULSE_VIEW_OPERATIONS } from "../src/core/maintenance/pulse-operations.ts";
-import { forgetDreamOwnerCheck } from "../src/core/brain/dream-trigger/forget.ts";
+import { defaultConfigSnapshotGate } from "../src/core/snapshots/snapshot-gate.ts";
+import { forgetDreamOwnerCheck } from "../src/core/dream/trigger/forget.ts";
 import { setSystemTime } from "bun:test";
 import { createHash } from "node:crypto";
-import { processDirsEnv } from "../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../src/core/runtime/platform-dirs.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -243,13 +245,13 @@ async function scenario(
   const { buildDigestBody } = await import("../src/core/store/state-digest.ts");
   const { TOPIC_DIGEST_CONTRIBUTOR } = await import("../src/core/topics/digest-contributor.ts");
   const { newUlid } = await import("../src/core/store/ulid.ts");
-  const { writeSignal } = await import("../src/core/brain/signal.ts");
-  const { writePreference } = await import("../src/core/brain/preference.ts");
-  const { appendBrainNote } = await import("../src/core/brain/note.ts");
-  const { writePinnedContext } = await import("../src/core/brain/pinned.ts");
+  const { writeSignal } = await import("../src/core/rules/signal.ts");
+  const { writePreference } = await import("../src/core/rules/preference.ts");
+  const { appendBrainNote } = await import("../src/core/brain/notes/note.ts");
+  const { writePinnedContext } = await import("../src/core/delivery/pinned.ts");
   const { setBrainSetting } = await import("../src/core/brain/policy/settings-write.ts");
   const { runTopicAction } = await import("../src/core/topics/actions.ts");
-  const { recordDeadEnd } = await import("../src/core/brain/dead-ends.ts");
+  const { recordDeadEnd } = await import("../src/core/claims/dead-ends.ts");
   const { claimViewWriter } = await import("../src/core/view/writer.ts");
   const { runViewPass } = await import("../src/core/view/render.ts");
 
@@ -276,7 +278,7 @@ async function scenario(
       date: now.toISOString().slice(0, 10),
       slug: "tests-first",
     },
-    { platformDirsEnv: processDirsEnv() },
+    { platformDirsEnv: processDirsEnv(), warn: permissionWarningSinkFor(vault, configPath) },
   );
   writePreference(
     vault,
@@ -316,12 +318,16 @@ async function scenario(
     { action: "create", title: "Compatibility baseline" },
     { configPath, agent: GOLDEN_AGENT, humanRequest: true },
   );
-  recordDeadEnd(vault, {
-    approach: "Compare the store with a directory fixture.",
-    reason: "The formatter gate rewrites its compact JSON.",
-    agent: GOLDEN_AGENT,
-    now,
-  });
+  recordDeadEnd(
+    vault,
+    {
+      approach: "Compare the store with a directory fixture.",
+      reason: "The formatter gate rewrites its compact JSON.",
+      agent: GOLDEN_AGENT,
+      now,
+    },
+    defaultConfigSnapshotGate(),
+  );
 
   // Step 2: one record for every stream step 1 left without a shard.
   const store = openStore({ root: places.store, device: GOLDEN_DEVICE });

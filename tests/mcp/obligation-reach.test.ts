@@ -13,12 +13,13 @@
  * local control proves the withheld page is there to hide.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { addObligation, removeObligation } from "../../src/core/brain/obligations.ts";
+import { addObligation, removeObligation } from "../../src/core/commitments/obligations.ts";
 import { TRANSPORT_REACH, type TransportReach } from "../../src/core/graph/transport-reach.ts";
 import { REMOTE_DENY_VISIBILITY_TOKEN } from "../../src/core/graph/visibility.ts";
 import {
@@ -60,7 +61,7 @@ function fixture(withPrivate: boolean): Vault {
   if (withPrivate) {
     // An earlier page of the public slug, archived and withheld.
     addObligation(f.vault, { title: PUBLIC_TITLE, cadence: "daily", agent: AGENT });
-    reserve(removeObligation(f.vault, PUBLIC_SLUG).archivePath);
+    reserve(removeObligation(f.vault, PUBLIC_SLUG, SNAPSHOT_GATE).archivePath);
   }
   addObligation(f.vault, { title: PUBLIC_TITLE, cadence: "weekly", agent: AGENT });
   const privatePage = join(f.vault, "Brain", "obligations", `${PRIVATE_SLUG}.md`);

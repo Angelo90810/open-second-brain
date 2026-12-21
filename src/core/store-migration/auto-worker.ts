@@ -58,7 +58,7 @@
  */
 
 import { resolveAppendShardId } from "../brain/ledger-shards.ts";
-import { listMetrics } from "../brain/metrics.ts";
+import { listMetrics } from "../audit/metrics.ts";
 import { isoSecond } from "../brain/time.ts";
 import { BRAIN_LOG_EVENT_KIND } from "../brain/types.ts";
 import {
@@ -68,7 +68,7 @@ import {
 } from "./upgrade-state.ts";
 import { requireMigrationHost, type StoreMigrationHost } from "./migration-host.ts";
 import { describeImportCounts } from "../migration-gate.ts";
-import { processDirsEnv } from "../platform-dirs.ts";
+import { processDirsEnv } from "../runtime/platform-dirs.ts";
 import {
   MIGRATE_STORE_COMMAND,
   MIGRATE_STORE_DRY_RUN_COMMAND,
@@ -276,9 +276,9 @@ interface Attempt {
 }
 
 /**
- * One automatic migration attempt for `vault`. Without its host record it
- * refuses with `StoreMigrationHostMissingError` before reading or writing
- * anything; with it, it never throws: it runs where nothing is left to
+ * One automatic migration attempt for `vault`. Without its host record, or
+ * with a record that lacks owner protection, it refuses by name before
+ * reading or writing anything; with a whole record it never throws: it runs where nothing is left to
  * catch (a detached worker with its streams ignored), and every way it can
  * end is an outcome.
  */

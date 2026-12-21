@@ -1,9 +1,10 @@
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { appendContinuityRecord } from "../../../src/core/brain/continuity/store.ts";
+import { appendContinuityRecord } from "../../../src/core/audit/continuity/store.ts";
 import {
   procedurePath,
   skillProposalAcceptedPath,
@@ -18,7 +19,7 @@ import {
   listPendingSkillProposals,
   previewDeclaredSkillProposal,
   rejectSkillProposal,
-} from "../../../src/core/brain/skill-proposals.ts";
+} from "../../../src/core/surface/skill-proposals.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 
 let vault: string;
@@ -156,7 +157,7 @@ describe("skill proposal learning", () => {
     const target = pending.find((item) => item.patternKind === "repeated_action");
     expect(target).toBeDefined();
 
-    const accepted = acceptSkillProposal(vault, target!.slug, {
+    const accepted = acceptSkillProposal(vault, target!.slug, SNAPSHOT_GATE, {
       now: new Date("2026-06-01T12:10:00Z"),
       note: "looks stable",
     });
@@ -178,7 +179,7 @@ describe("skill proposal learning", () => {
     const target = pending.find((item) => item.patternKind === "co_occurrence");
     expect(target).toBeDefined();
 
-    const rejected = rejectSkillProposal(vault, target!.slug, {
+    const rejected = rejectSkillProposal(vault, target!.slug, SNAPSHOT_GATE, {
       now: new Date("2026-06-01T13:10:00Z"),
       note: "too noisy",
     });
@@ -343,7 +344,9 @@ describe("a declared proposal refuses a taken slug by name", () => {
     draftDeclaredSkillProposal(vault, declaration);
     expect(previewDeclaredSkillProposal(vault, declaration).outcome).toBe("deduped");
 
-    rejectSkillProposal(vault, listPendingSkillProposals(vault)[0]!.slug, { note: "no" });
+    rejectSkillProposal(vault, listPendingSkillProposals(vault)[0]!.slug, SNAPSHOT_GATE, {
+      note: "no",
+    });
     expect(previewDeclaredSkillProposal(vault, declaration).outcome).toBe("suppressed");
   });
 });

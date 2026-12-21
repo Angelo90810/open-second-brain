@@ -15,12 +15,13 @@
  * consumption over that list. Clock resolved at the CLI boundary.
  */
 
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
+import { absoluteVaultRoot } from "../../../core/runtime/connection-context.ts";
 import {
   applyMarkerWritebacks,
   MarkerWritebackGuardrailError,
   type MarkerWritebackEntry,
-} from "../../../core/brain/marker-writeback.ts";
+} from "../../../core/brain/notes/marker-writeback.ts";
 import {
   buildNoteWalkRules,
   resolveNoteRoots,
@@ -94,7 +95,8 @@ export async function cmdBrainApplyMarkers(argv: string[]): Promise<number> {
     })) {
       files.push(file.relPath);
     }
-    report = await applyMarkerWritebacks(vault, {
+    // The attribute write takes an absolute vault root (the claims door).
+    report = await applyMarkerWritebacks(absoluteVaultRoot(vault), {
       configPath: config,
       files,
       apply,

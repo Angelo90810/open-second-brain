@@ -19,13 +19,14 @@
 
 import { readMigrationGateState } from "../migration-gate.ts";
 import { deviceSwitchedHere } from "../store/store-only.ts";
-import { legacyPermissionsConflict } from "../brain/permissions/legacy-conflict.ts";
-import { storedPermissionsText } from "../brain/permissions/document-source.ts";
+import { legacyPermissionsConflict } from "../brain/policy/permissions/legacy-conflict.ts";
+import { storedPermissionsText } from "../brain/policy/permissions/document-source.ts";
+import { permissionWarningSinkFor } from "../runtime/permission-warnings.ts";
 import { readVaultIdentity } from "../brain/vault-identity.ts";
 import { bindVaultToStore, vaultBindingStatus } from "../vault-adapter/vault-binding.ts";
 import { importBrainSettings, type BrainSettingsImport } from "./brain-settings.ts";
 import { clearRollbackRecord, migrationDir, unseenHeldShards } from "./journal.ts";
-import { writeDeviceSettings, type DeviceConfigWrite } from "./device-config.ts";
+import { writeDeviceSettings, type DeviceConfigWrite } from "../runtime/device-config.ts";
 import { ROLLBACK_RUN_PREFIX } from "./gate-state.ts";
 import type { CutWait } from "./later.ts";
 import {
@@ -138,6 +139,7 @@ export function migrateStore(vault: string, options: MigrationOptions): MigrateS
       permissionsConflict = legacyPermissionsConflict(
         vault,
         storedPermissionsText(options.configPath),
+        permissionWarningSinkFor(vault, options.configPath),
       );
     }
     const vaultId = readVaultIdentity(vault)?.vault_id ?? null;

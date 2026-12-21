@@ -19,8 +19,8 @@ import { movePulseItem } from "../../../src/core/pulse/move.ts";
 import { writePulseProjectName } from "../../../src/core/pulse/project-names.ts";
 import { pulseSessionBlock } from "../../../src/core/pulse/session-block.ts";
 import { refreshPulse } from "../../../src/core/pulse/snapshot.ts";
-import { boardForBrowser } from "../../../src/core/pulse/web-board.ts";
-import { pulseNotifications } from "../../../src/core/pulse/web-notify.ts";
+import { boardForBrowser } from "../../../src/core/pages/pulse/web-board.ts";
+import { pulseNotifications } from "../../../src/core/pages/pulse/web-notify.ts";
 import { renderPulsePage } from "../../../src/core/view/pulse-page.ts";
 import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
@@ -204,6 +204,7 @@ describe("listings, board document, notifications and trigger after a move", () 
     const blockAlpha = withMachine(m, () =>
       pulseSessionBlock({
         view: PULSE_VIEW_OPERATIONS,
+        webAddress: PULSE_VIEW_OPERATIONS.servedAddress,
         vault: null,
         workspaceDir: alphaDir,
         maxChars: 4000,
@@ -212,6 +213,7 @@ describe("listings, board document, notifications and trigger after a move", () 
     const blockBeta = withMachine(m, () =>
       pulseSessionBlock({
         view: PULSE_VIEW_OPERATIONS,
+        webAddress: PULSE_VIEW_OPERATIONS.servedAddress,
         vault: null,
         workspaceDir: betaDir,
         maxChars: 4000,

@@ -29,8 +29,16 @@ import { defaultConfigPath } from "../../src/core/config.ts";
  *      the environment variable underneath the same call.
  */
 
-import { processDirsEnv } from "../../src/core/platform-dirs.ts";
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  setSystemTime,
+  test,
+} from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -53,12 +61,12 @@ import {
   resolveWriteBinding,
   writeBindingAdmits,
   writeBindingPrefixCovers,
-} from "../../src/core/write-binding/index.ts";
+} from "../../src/core/brain/policy/write-binding/index.ts";
 import { resolveNextStep } from "../../src/core/brain/next-step.ts";
 import { CreateNoteError, createNote } from "../../src/core/brain/notes/create-note.ts";
-import { WriteBatchError, applyWriteBatch } from "../../src/core/brain/write-batch.ts";
-import { BrainConfigError } from "../../src/core/brain/policy.ts";
-import { validateBrainConfig } from "../../src/core/brain/policy.ts";
+import { WriteBatchError, applyWriteBatch } from "../../src/core/brain/notes/write-batch.ts";
+import { BrainConfigError } from "../../src/core/brain/policy/config-exports.ts";
+import { validateBrainConfig } from "../../src/core/brain/policy/config-exports.ts";
 import { parseBrainYaml } from "../../src/core/brain/yaml-parse.ts";
 import { runCli } from "../helpers/run-cli.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
@@ -600,5 +608,39 @@ describe("a re-declared binding takes effect on the next call", () => {
     utimesSync(path, mtime, mtime);
     expect(checkWriteBinding(vault, "Aaaaa/note.md", defaultConfigPath())).not.toBeNull();
     expect(checkWriteBinding(vault, "Bbbbb/note.md", defaultConfigPath())).toBeNull();
+  });
+});
+
+describe("the direct reader holds no answer between calls", () => {
+  test("a binding declared, re-declared and removed between calls is read again each time", () => {
+    expect(resolveWriteBinding(vault, defaultConfigPath())).toBeNull();
+    writeBrainConfig(vault, declaredBindingYaml(PREFIX));
+    expect(resolveWriteBinding(vault, defaultConfigPath())?.pathPrefixes).toEqual([PREFIX]);
+    writeBrainConfig(vault, declaredBindingYaml("Elsewhere"));
+    expect(resolveWriteBinding(vault, defaultConfigPath())?.pathPrefixes).toEqual(["Elsewhere"]);
+    rmSync(join(vault, "Brain", "_brain.yaml"));
+    expect(resolveWriteBinding(vault, defaultConfigPath())).toBeNull();
+  });
+
+  test("a run memo hits within one pass, misses after a changed stamp and is not reused without a memo", () => {
+    const memo: NonNullable<Parameters<typeof resolveWriteBinding>[2]> = {};
+    writeBrainConfig(vault, declaredBindingYaml(PREFIX));
+    setSystemTime(Date.now() + 5_000);
+    try {
+      const first = resolveWriteBinding(vault, defaultConfigPath(), memo);
+      const hit = resolveWriteBinding(vault, defaultConfigPath(), memo);
+      expect(hit).toBe(first);
+      expect(first?.pathPrefixes).toEqual([PREFIX]);
+      expect(resolveWriteBinding(vault, defaultConfigPath())).not.toBe(first);
+      expect(resolveWriteBinding(vault, defaultConfigPath())).not.toBe(
+        resolveWriteBinding(vault, defaultConfigPath()),
+      );
+      writeBrainConfig(vault, declaredBindingYaml("Elsewhere"));
+      const afterStamp = resolveWriteBinding(vault, defaultConfigPath(), memo);
+      expect(afterStamp).not.toBe(first);
+      expect(afterStamp?.pathPrefixes).toEqual(["Elsewhere"]);
+    } finally {
+      setSystemTime();
+    }
   });
 });

@@ -18,17 +18,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { collectAttestationManifest } from "../../../../src/core/brain/attestation/digest.ts";
+import { collectAttestationManifest } from "../../../../src/core/audit/attestation/digest.ts";
 import {
   ATTESTATION_KIND,
   buildAttestationRecord,
   writeAttestationRecord,
-} from "../../../../src/core/brain/attestation/record.ts";
+} from "../../../../src/core/audit/attestation/record.ts";
 import {
   generateAttestationKeypair,
   signAttestationRecord,
-} from "../../../../src/core/brain/attestation/signing.ts";
-import { freezeVault, unfreezeVault } from "../../../../src/core/brain/freeze.ts";
+} from "../../../../src/core/audit/attestation/signing.ts";
+import { freezeVault, unfreezeVault } from "../../../../src/core/brain/policy/freeze.ts";
 import {
   AUDIT_LANE_STORE_WRITES,
   resetFreezeMarkerCache,
@@ -51,7 +51,7 @@ import { runViewPass, type ViewPassReport } from "../../../../src/core/view/rend
 import { ingestVersion } from "../../../../src/core/view/view-records.ts";
 import { claimViewWriter } from "../../../../src/core/view/writer.ts";
 import { migrationDir } from "../../../../src/core/store-migration/journal.ts";
-import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { attestationIndexStamp } from "../../../../src/core/search/attestation-index-stamp.ts";
 import { openStore } from "../../../../src/core/store/store-open.ts";
@@ -76,7 +76,11 @@ function switchedFrozen(): StoreEnv {
   switchDevice(env.storeRoot);
   forgetMachineStateCache();
   resetFreezeMarkerCache();
-  freezeVault(env.vault, { agent: "@operator", deviceId: "dev-a", reason: "hold the fleet" });
+  freezeVault(env.vault, {
+    agent: "@operator",
+    deviceProvider: () => "dev-a",
+    reason: "hold the fleet",
+  });
   return env;
 }
 
@@ -340,7 +344,11 @@ describe("a view pass on a frozen switched machine", () => {
     expect(edited).toContain("- Rule A, in my words.");
     writeFileSync(page, edited);
 
-    freezeVault(env.vault, { agent: "@operator", deviceId: "dev-a", reason: "hold the fleet" });
+    freezeVault(env.vault, {
+      agent: "@operator",
+      deviceProvider: () => "dev-a",
+      reason: "hold the fleet",
+    });
     expect(pass).toThrow(VaultFrozenError);
     expect(readFileSync(page, "utf8")).toBe(edited);
     expect(countOf(env, VIEW_REPLACED_KIND)).toBe(0);

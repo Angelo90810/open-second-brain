@@ -1,4 +1,7 @@
+import { decisionThresholdsPathFor } from "../../core/decision-model/config.ts";
+import { resolveConfiguredSecret } from "../../core/config.ts";
 import { defaultConfigPath } from "../../core/config.ts";
+import { absoluteVaultRoot, callerEnv } from "../../core/runtime/connection-context.ts";
 /**
  * The vault-policy tools of the admin family: the label vocabulary
  * (`brain_labels`), the frontmatter tier guard (`brain_tiers`) and the
@@ -12,23 +15,13 @@ import { relative } from "node:path";
 import { toPosix } from "../../core/path-safety.ts";
 import { reachView } from "../../core/brain/reach-view.ts";
 import { resolveAgentName } from "../../core/config.ts";
-import { resolveSearchConfig } from "../../core/search/index.ts";
+import { resolveSearchConfig } from "../../core/search/search-config.ts";
 import { Store } from "../../core/search/store.ts";
-import {
-  assignNoteLabel,
-  LabelVocabularyError,
-  readLabels,
-  removeNoteLabel,
-} from "../../core/brain/labels.ts";
-import { LabelSuggestPrivateNoteError, suggestNoteLabels } from "../../core/brain/label-suggest.ts";
-import { StandingRulesWriteRefusedError } from "../../core/brain/standing-rules.ts";
-import { GovernedPathWriteRefusedError } from "../../core/write-binding/index.ts";
+import { StandingRulesWriteRefusedError } from "../../core/rules/standing-rules.ts";
+import { GovernedPathWriteRefusedError } from "../../core/brain/policy/write-binding/index.ts";
 import { assertVaultIdentityForWrite } from "../../core/brain/vault-identity.ts";
-import { loadSchemaPack } from "../../core/brain/schema-pack.ts";
-import { listSecrets } from "../../core/brain/secrets/store.ts";
-import { runWithSecret, SecretExecDeniedError } from "../../core/brain/secrets/exec.ts";
 import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
-import { callerSpawnCwd } from "../../core/runtime/connection-context.ts";
+import type * as Custody from "../../core/brain/secrets/index.ts";
 import { readableAtContextReach, readableAtContextReachOrUndefined } from "./reach-readable.ts";
 import { requiredStringArg } from "./shared.ts";
 import { writeFrontmatterAtomic } from "../../core/vault.ts";
@@ -41,7 +34,7 @@ import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
 import type { ServerContext } from "../tool-contract.ts";
 import { contextReach } from "../tool-contract.ts";
-import { processDirsEnv } from "../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
 
 /**
  * `brain_labels suggest`: advisory decision-model suggestions (use
@@ -52,6 +45,8 @@ export async function labelsSuggest(
   args: Record<string, unknown>,
   path: string,
 ): Promise<Record<string, unknown>> {
+  const { LabelSuggestPrivateNoteError, LabelVocabularyError, loadSchemaPack, suggestNoteLabels } =
+    await import("../../core/claims/index.ts");
   const abs = vaultContainedPath(ctx.vault, path, "brain_labels suggest");
   // Same reach rule as `show`: a page reserved against remote reads
   // answers exactly as an absent one.
@@ -62,11 +57,14 @@ export async function labelsSuggest(
   const dimensions = coerceStrList(args, "dimensions");
   try {
     const result = await suggestNoteLabels(
-      ctx.vault,
+      absoluteVaultRoot(ctx.vault),
       path,
       {
         protectToOwner: ctx.protectToOwner,
-        platformDirsEnv: processDirsEnv(),
+        markSource: processDirsEnv(),
+        env: callerEnv(),
+        thresholdsPath: decisionThresholdsPathFor(callerEnv(), defaultConfigPath()),
+        resolveSecret: resolveConfiguredSecret,
         pack: loadSchemaPack(ctx.vault),
         ...(dimensions.length > 0 ? { dimensions } : {}),
         configPath: ctx.configPath ?? defaultConfigPath(),
@@ -83,10 +81,12 @@ export async function labelsSuggest(
 }
 
 /** Controlled-vocabulary classification over the schema pack's labels. */
-export function toolBrainLabels(
+export async function toolBrainLabels(
   ctx: ServerContext,
   args: Record<string, unknown>,
-): Record<string, unknown> | Promise<Record<string, unknown>> {
+): Promise<Record<string, unknown>> {
+  const { LabelVocabularyError, assignNoteLabel, loadSchemaPack, readLabels, removeNoteLabel } =
+    await import("../../core/claims/index.ts");
   const op = args["operation"];
   if (op !== "assign" && op !== "remove" && op !== "show" && op !== "suggest") {
     throw unknownOperationError("brain_labels: operation must be assign|remove|show|suggest");
@@ -124,10 +124,20 @@ export function toolBrainLabels(
   // one, before its frontmatter is read or written.
   const readable = readableAtContextReachOrUndefined(ctx);
   const reach = readable !== undefined ? { readable } : {};
+  // The caller-named write check comes from the binding group of a policy
+  // handle opened at this demand point, closed when the write returns.
+  const { openPolicy } = await import("../../core/brain/policy/index.ts");
+  const policy = openPolicy({ vault: ctx.vault, configPath: defaultConfigPath() });
   try {
+    const governWritePath = (await policy.binding()).governCallerNamedWritePath;
     if (op === "remove") {
       return {
-        ...removeNoteLabel(ctx.vault, path, { dimension, pack, ...reach }, defaultConfigPath()),
+        ...removeNoteLabel(
+          absoluteVaultRoot(ctx.vault),
+          path,
+          { dimension, pack, ...reach, governWritePath },
+          defaultConfigPath(),
+        ),
       };
     }
     const value = args["value"];
@@ -140,7 +150,7 @@ export function toolBrainLabels(
       resolveAgentName(ctx.configPath ?? undefined);
     return {
       ...assignNoteLabel(
-        ctx.vault,
+        absoluteVaultRoot(ctx.vault),
         path,
         {
           platformDirsEnv: processDirsEnv(),
@@ -150,6 +160,7 @@ export function toolBrainLabels(
           agent,
           now: new Date(),
           ...reach,
+          governWritePath,
         },
         defaultConfigPath(),
       ),
@@ -171,6 +182,8 @@ export function toolBrainLabels(
       throw new MCPError(INVALID_PARAMS, `brain_labels ${op}: ${exc.message}`);
     }
     throw exc;
+  } finally {
+    policy.close();
   }
 }
 
@@ -307,8 +320,12 @@ export async function toolBrainSecrets(
   if (op !== "list" && op !== "run") {
     throw unknownOperationError("brain_secrets: operation must be list|run");
   }
+  // The demand point: the door is loaded here, after the operation check,
+  // so an unknown operation loads no custody; the argument checks of `run`
+  // follow it.
+  const door: typeof Custody = await import("../../core/brain/secrets/index.ts");
   if (op === "list") {
-    return { secrets: listSecrets(ctx.vault, restrictToOwner) };
+    return { secrets: door.listSecrets(ctx.vault, restrictToOwner) };
   }
   const name = args["name"];
   if (typeof name !== "string" || name.trim() === "") {
@@ -329,18 +346,19 @@ export async function toolBrainSecrets(
   const agent =
     normalizeAgentArgument(typeof agentArg === "string" ? agentArg : null) ??
     resolveAgentName(ctx.configPath ?? undefined);
+  // The host invocation is bound per request: it captures the caller's
+  // folder now and runs the vector the door matched.
+  const { bindSecretInvocation } = await import("../../core/runtime/secret-invocation.ts");
   try {
-    const result = await runWithSecret(
-      ctx.vault,
-      name,
-      command,
-      { agent, now: new Date() },
-      restrictToOwner,
-      callerSpawnCwd(),
-    );
+    const result = await door.runWithSecret(ctx.vault, name, command, {
+      agent,
+      now: new Date(),
+      protectToOwner: restrictToOwner,
+      invoke: bindSecretInvocation(),
+    });
     return { exit_code: result.exitCode, stdout: result.stdout, stderr: result.stderr };
   } catch (exc) {
-    if (exc instanceof SecretExecDeniedError) {
+    if (exc instanceof door.SecretExecDeniedError) {
       throw new MCPError(INVALID_PARAMS, `brain_secrets run: ${exc.message}`);
     }
     throw exc;

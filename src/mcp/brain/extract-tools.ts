@@ -1,3 +1,5 @@
+import { decisionThresholdsPathFor } from "../../core/decision-model/config.ts";
+import { resolveConfiguredSecret } from "../../core/config.ts";
 /**
  * Session signal-mining tool (salience-lifecycle-enrichment, unit 2,
  * t_1dace26d).
@@ -9,14 +11,16 @@
  * model on either path.
  */
 
-import { commitExtractedSignals, ExtractSignalsError } from "../../core/brain/extract-signals.ts";
-import { loadDedupIndex } from "../../core/brain/dedup-telemetry.ts";
+import { contextVault } from "../tool-contract.ts";
+import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
+import { commitExtractedSignals, ExtractSignalsError } from "../../core/rules/extract-signals.ts";
+import { loadDedupIndex } from "../../core/audit/dedup-telemetry.ts";
 import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
 import {
   planExtractSignalsPrefiltered,
   recordExtractPrefilterCommit,
   resolveExtractPrefilterConfig,
-} from "../../core/brain/extract-signals-prefilter.ts";
+} from "../../core/rules/extract-signals-prefilter.ts";
 import { ResponseCheckError } from "../../core/brain/response-checks.ts";
 import { ResponseShapeError } from "../../core/brain/response-shape.ts";
 import {
@@ -33,7 +37,7 @@ import { wrapToolErrors } from "./shared.ts";
 import { toolPath } from "./device-path.ts";
 import { callerEnv } from "../../core/runtime/connection-context.ts";
 import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
 
 const TOOL = "brain_extract_signals";
 
@@ -61,7 +65,9 @@ async function toolBrainExtractSignals(
       ctx.configPath ?? defaultConfigPath(),
       ctx.protectToOwner,
       host,
-      host.env,
+      callerEnv(),
+      decisionThresholdsPathFor(callerEnv(), defaultConfigPath()),
+      resolveConfiguredSecret,
     );
     // Below local reach a store failure is named without its raised
     // message, which carries the absolute host path.
@@ -73,6 +79,8 @@ async function toolBrainExtractSignals(
         {
           platformDirsEnv: host,
           protectToOwner: restrictToOwner,
+          env: callerEnv(),
+          resolveSecret: resolveConfiguredSecret,
           now: new Date(),
           decisionModel,
           tokenImpactEnabled:
@@ -155,6 +163,7 @@ async function toolBrainExtractSignals(
         configPath: ctx.configPath ?? defaultConfigPath(),
         env: callerEnv(),
         platformDirsEnv: host,
+        warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
         now,
         dedup: await loadDedupIndex(ctx.vault),
         // The answered plan's surveyed hash, when the caller echoes it: a

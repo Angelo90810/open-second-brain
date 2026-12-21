@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../src/core/brain/secrets/index.ts";
 import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The second half of the ask rule at the end of a turn
@@ -29,7 +30,7 @@ import { closingProse } from "../../src/core/pulse/ask-verdict.ts";
 import { MCPServer } from "../../src/mcp/server.ts";
 import { CLI_TRANSPORT_REACH } from "../../src/cli/transport-reach.ts";
 import { setSecret } from "../../src/core/brain/secrets/store.ts";
-import { sessionKey, SESSION_ENV } from "../../src/core/agent-context/session-identity.ts";
+import { sessionKey, SESSION_ENV } from "../../src/core/delivery/agent-context/session-identity.ts";
 import { PULSE_ASK_WAIT_MIN } from "../../src/core/decision-model/questions.ts";
 import { FAKE_DECISION_KEY, FAKE_VENDOR_KEY, fakeCredential } from "../helpers/fake-credentials.ts";
 import {
@@ -930,6 +931,9 @@ describe("the vault's opt-out and a provider that outlives its budget", () => {
         prompt: null,
         remainingMs: 300,
         provider,
+
+        env: process.env,
+        resolveSecret: resolveNamedSecret,
       });
       expect(verdict).toBeNull();
       expect(performance.now() - started).toBeLessThan(800);

@@ -24,7 +24,7 @@ import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:tes
 import * as healthModule from "../../../src/core/board/capture-health.ts";
 import { captureHealth } from "../../../src/core/board/capture-health.ts";
 import * as boardRead from "../../../src/core/board/read.ts";
-import { runDoctor } from "../../../src/core/brain/doctor.ts";
+import { runDoctor } from "../../../src/core/brain/doctor/run.ts";
 import { BOARD_CAPTURE_SILENT_CODE } from "../../../src/core/brain/doctor/board-check.ts";
 import { TRANSPORT_REACH } from "../../../src/core/graph/transport-reach.ts";
 import * as streamRead from "../../../src/core/store/read/stream-read.ts";
@@ -36,7 +36,7 @@ import { MARKER, seedSessions } from "./fixtures/capture-health.ts";
 import { writeSource } from "./fixtures/projection.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
 
 const restores: Array<() => void> = [];
@@ -182,7 +182,7 @@ describe("rulings 10 and 11: what one show reads", () => {
     const id = (shown.answer as { items: Array<{ identity: string }> }).items[0]!.identity;
     expect({
       show: count(() => ok(e.vault, { action: "show" }, humanContext())),
-      open: count(() => ok(e.vault, { action: "open" }, humanContext())),
+      open: count(() => ok(e.vault, { action: "open", surface: "text" }, humanContext())),
       portfolio: count(() =>
         ok(e.vault, { action: "show", board: "no-project", view: "portfolio" }, humanContext()),
       ),

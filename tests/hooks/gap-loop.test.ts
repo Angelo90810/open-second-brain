@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   existsSync,
@@ -12,12 +13,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { emitRecallTelemetry, RECALL_CHANNEL } from "../../src/core/brain/recall-telemetry.ts";
-import { assessRecallAdequacy } from "../../src/core/brain/recall-adequacy.ts";
+import { emitRecallTelemetry, RECALL_CHANNEL } from "../../src/core/search/recall-telemetry.ts";
+import { assessRecallAdequacy } from "../../src/core/search/recall-adequacy.ts";
 import {
   normalizeQueryTerms,
   recordRecallAdequacyDemand,
-} from "../../src/core/brain/query-demand.ts";
+} from "../../src/core/search/query-demand.ts";
 import {
   listGapTasks,
   promoteGapsToTasks,
@@ -28,7 +29,7 @@ import {
   GAP_TASK_STATUS_CLOSED,
   GAP_TASK_STATUS_OPEN,
   GAP_TASKS_MAX_NOTES,
-} from "../../src/core/brain/gaps/gap-loop.ts";
+} from "../../src/core/search/gaps/gap-loop.ts";
 import { brainGapTasksDir } from "../../src/core/brain/paths.ts";
 import { RETRIEVAL_DEGRADATION } from "../../src/core/search/retrieval-trail.ts";
 import { writeFrontmatterAtomic } from "../../src/core/vault.ts";
@@ -354,7 +355,10 @@ describe("gap-promote hook audit line and auto-close", () => {
 describe("gap-agenda hook (SessionStart)", () => {
   test("flag off is a silent no-op: no stdout", async () => {
     seedGap("alpha topic", 3);
-    promoteGapsToTasks(vault, { threshold: 2, now: new Date("2026-06-01T12:00:00.000Z") });
+    promoteGapsToTasks(vault, SNAPSHOT_GATE, {
+      threshold: 2,
+      now: new Date("2026-06-01T12:00:00.000Z"),
+    });
     const r = await runHook(
       "gap-agenda",
       { hook_event_name: "SessionStart" },
@@ -366,7 +370,10 @@ describe("gap-agenda hook (SessionStart)", () => {
 
   test("flag on injects an open-gap agenda as additionalContext", async () => {
     seedGap("alpha topic", 3);
-    promoteGapsToTasks(vault, { threshold: 2, now: new Date("2026-06-01T12:00:00.000Z") });
+    promoteGapsToTasks(vault, SNAPSHOT_GATE, {
+      threshold: 2,
+      now: new Date("2026-06-01T12:00:00.000Z"),
+    });
     const r = await runHook(
       "gap-agenda",
       { hook_event_name: "SessionStart" },

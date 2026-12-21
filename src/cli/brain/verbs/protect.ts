@@ -1,19 +1,13 @@
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 import { basename } from "node:path";
 
-import {
-  applyProtect,
-  BrainProtectError,
-  computeProtect,
-  computeUnprotect,
-  isProtectTarget,
-  printSnippet,
-  PROTECT_TARGETS,
-  unprotect,
-  type ProtectCompute,
-  type UnprotectResult,
-} from "../../../core/brain/protect.ts";
-import type { LaneConsentVerdict } from "../../../core/brain/policy/signals/consent.ts";
+import type {
+  LaneConsentVerdict,
+  ProtectCompute,
+  UnprotectResult,
+} from "../../../core/brain/policy/index.ts";
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { hookAuditDir } from "../../../core/state/machine-state-paths.ts";
 import { appendAuditRecord } from "../../../core/reliability/audit.ts";
 import { renderUnifiedDiff } from "../../../core/diff.ts";
@@ -27,6 +21,20 @@ import {
   readSingleLine,
   resolveBrainAgent,
 } from "../helpers.ts";
+
+function unknownTargetRefusal(
+  verb: "protect" | "unprotect",
+  target: unknown,
+  targets: readonly string[],
+): number {
+  const shown = JSON.stringify(target) ?? "missing";
+  return fail(`brain ${verb}: unknown --target ${shown}; supported targets: ${targets.join(", ")}`);
+}
+
+/** Whether an error is the protection group's typed failure. */
+function isBrainProtectError(err: unknown): err is Error {
+  return err instanceof Error && err.name === "BrainProtectError";
+}
 
 /**
  * Derive the consent verdict the guarded host-write lanes record, from
@@ -53,7 +61,7 @@ export function deriveConsentVerdict(changed: boolean, yesFlag: boolean): LaneCo
  * JSON envelope on the payload stream carrying the verdict, so a headless
  * consumer reads the answer from the channel it parses instead of
  * scraping stderr prose. The reserved `headless-refused` verdict
- * (CONSENT_VERDICTS in src/core/trust.ts) finally has an emitter; the
+ * (CONSENT_VERDICTS in src/core/brain/policy/trust.ts) finally has an emitter; the
  * plain-stderr refusal keeps its wording for humans.
  */
 export function consentRefusal(json: boolean, message: string, exitCode = 1): number {
@@ -121,15 +129,22 @@ export async function cmdBrainProtect(argv: string[]): Promise<number> {
     json: { type: "boolean" },
   });
   const rawTarget = typeof flags["target"] === "string" ? flags["target"] : undefined;
+  const { openPolicy, isProtectTarget, PROTECT_TARGETS } =
+    await import("../../../core/brain/policy/index.ts");
   if (!isProtectTarget(rawTarget)) {
-    return fail(
-      `brain protect --target='${flags["target"]}' is unknown; supported targets: ${PROTECT_TARGETS.join(", ")}`,
-    );
+    return unknownTargetRefusal("protect", rawTarget, PROTECT_TARGETS);
   }
   const target = rawTarget;
-  const vault = brainVerbContext(flags).vault;
+  const { vault, config } = brainVerbContext(flags);
+  const policy = openPolicy({
+    vault,
+    configPath: config,
+    home: homedir(),
+    warn: permissionWarningSinkFor(vault, config),
+  });
 
   try {
+    const protection = await policy.protection();
     if (flags["apply"]) {
       // t_b6bcd984: consent, then write. The compute step is a pure
       // preview - before/after/changed, nothing on disk moves - so the
@@ -137,7 +152,7 @@ export async function cmdBrainProtect(argv: string[]): Promise<number> {
       // can show the unified diff and still refuse without a side
       // effect. A no-op apply needs no consent, exactly as upgrade
       // skips its prompt when nothing is pending.
-      const compute = computeProtect({ target, vault });
+      const compute = protection.computeProtect({ target });
       if (compute.changed && !flags["yes"]) {
         if (flags["json"] || !process.stdin.isTTY) {
           return consentRefusal(
@@ -156,7 +171,7 @@ export async function cmdBrainProtect(argv: string[]): Promise<number> {
       } else if (compute.changed && !flags["json"]) {
         info(renderUnifiedDiff(compute.before, compute.after, compute.destination));
       }
-      const result = applyProtect({ target, vault, approved: compute });
+      const result = protection.applyProtect({ target, approved: compute });
       if (flags["json"]) {
         okJson({
           consent: deriveConsentVerdict(result.changed, flags["yes"] === true),
@@ -174,7 +189,7 @@ export async function cmdBrainProtect(argv: string[]): Promise<number> {
       if (result.backupPath) ok(`  backup: ${result.backupPath}`);
       return 0;
     }
-    const snippet = printSnippet({ target, vault });
+    const snippet = protection.printSnippet({ target });
     if (flags["json"]) {
       okJson({ target: snippet.target, destination: snippet.destination, body: snippet.body });
       return 0;
@@ -185,8 +200,10 @@ export async function cmdBrainProtect(argv: string[]): Promise<number> {
     process.stdout.write(snippet.body);
     return 0;
   } catch (exc) {
-    if (exc instanceof BrainProtectError) return fail(`brain protect failed: ${exc.message}`);
+    if (isBrainProtectError(exc)) return fail(`brain protect failed: ${(exc as Error).message}`);
     throw exc;
+  } finally {
+    policy.close();
   }
 }
 
@@ -199,10 +216,10 @@ export async function cmdBrainUnprotect(argv: string[]): Promise<number> {
     json: { type: "boolean" },
   });
   const rawTarget = typeof flags["target"] === "string" ? flags["target"] : undefined;
+  const { openPolicy, isProtectTarget, PROTECT_TARGETS } =
+    await import("../../../core/brain/policy/index.ts");
   if (!isProtectTarget(rawTarget)) {
-    return fail(
-      `brain unprotect --target='${flags["target"]}' is unknown; supported targets: ${PROTECT_TARGETS.join(", ")}`,
-    );
+    return unknownTargetRefusal("unprotect", rawTarget, PROTECT_TARGETS);
   }
   const target = rawTarget;
   const { config, vault } = brainVerbContext(flags);
@@ -219,8 +236,15 @@ export async function cmdBrainUnprotect(argv: string[]): Promise<number> {
         "O2B-managed rules (--yes consents in a non-interactive run).",
     );
   }
+  const policy = openPolicy({
+    vault,
+    configPath: config,
+    home: homedir(),
+    warn: permissionWarningSinkFor(vault, config),
+  });
 
   try {
+    const protection = await policy.protection();
     if (flags["apply"]) {
       // t_b6bcd984 sibling of the protect ladder, in the canonical
       // `brain upgrade --apply` shape: consent, then write. The compute
@@ -236,7 +260,7 @@ export async function cmdBrainUnprotect(argv: string[]): Promise<number> {
       // implies and says yes before anything is removed, so an
       // agent-crafted manifest cannot silently strip protections - it
       // can at most propose a diff a human approved.
-      const compute = computeUnprotect({ target, vault });
+      const compute = protection.computeUnprotect({ target });
       if (compute.changed && !flags["yes"]) {
         if (flags["json"] || !process.stdin.isTTY) {
           return consentRefusal(
@@ -259,7 +283,7 @@ export async function cmdBrainUnprotect(argv: string[]): Promise<number> {
       // approved preview rides along, so the write must still derive the
       // exact bytes this ladder showed - anything else is a refusal
       // before a single byte moves.
-      const result = unprotect({ target, vault, approved: compute });
+      const result = protection.unprotect({ target, approved: compute });
       // M4c: the audit receipt the docs promise for this lane, recorded
       // beside the write with the verdict this run actually earned.
       appendUnprotectReceipt({
@@ -291,7 +315,7 @@ export async function cmdBrainUnprotect(argv: string[]): Promise<number> {
     // The literal `preview` marker (H4) is what lets a headless consumer
     // tell this answer from the apply envelope, which shares the target/
     // destination/changed keys and carries no marker.
-    const compute = computeUnprotect({ target, vault });
+    const compute = protection.computeUnprotect({ target });
     if (flags["json"]) {
       okJson({
         preview: true,
@@ -313,7 +337,9 @@ export async function cmdBrainUnprotect(argv: string[]): Promise<number> {
     }
     return 0;
   } catch (exc) {
-    if (exc instanceof BrainProtectError) return fail(`brain unprotect failed: ${exc.message}`);
+    if (isBrainProtectError(exc)) return fail(`brain unprotect failed: ${(exc as Error).message}`);
     throw exc;
+  } finally {
+    policy.close();
   }
 }

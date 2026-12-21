@@ -14,6 +14,7 @@
  * hide.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -27,7 +28,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { addPledge, removePledge } from "../../src/core/brain/pledges.ts";
+import { addPledge, removePledge } from "../../src/core/commitments/pledges.ts";
 import { BRAIN_PLEDGES_REL } from "../../src/core/brain/path-constants.ts";
 import { TRANSPORT_REACH, type TransportReach } from "../../src/core/graph/transport-reach.ts";
 import { REMOTE_DENY_VISIBILITY_TOKEN } from "../../src/core/graph/visibility.ts";
@@ -85,7 +86,7 @@ function fixture(withPrivate: boolean): Vault {
       evidence: EVIDENCE,
       agent: AGENT,
     });
-    reserve(removePledge(f.vault, { slug: PUBLIC_SLUG }).archivePath);
+    reserve(removePledge(f.vault, { slug: PUBLIC_SLUG }, SNAPSHOT_GATE).archivePath);
   }
   addPledge(f.vault, {
     title: PUBLIC_TITLE,

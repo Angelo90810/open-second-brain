@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * A rule's state change reaches the pages, end to end, on a store shaped
@@ -12,13 +13,13 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * classified" for good. These tests fail on that release.
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { preferencePath } from "../../../src/core/brain/paths.ts";
-import { moveToRetired, writePreference } from "../../../src/core/brain/preference.ts";
-import { removeFile } from "../../../src/core/brain/source-cleanup.ts";
-import { computeBrainStatus } from "../../../src/core/brain/status.ts";
+import { moveToRetired, writePreference } from "../../../src/core/rules/preference.ts";
+import { removeFile } from "../../../src/core/sources/source-cleanup.ts";
+import { computeBrainStatus } from "../../../src/core/delivery/status.ts";
 import { appendRecords, type AppendInput } from "../../../src/core/store/appender.ts";
 import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
@@ -181,7 +182,7 @@ test("a forgotten rule with private history leaves the Rules page", () => {
   seed();
   render(store, env.parent, now);
   expect(pageRules()).toContain("Use plain words, no jargon.");
-  expect(removeFile(env.vault, "Brain/preferences/pref-plain.md")).toBe(true);
+  expect(removeFile(env.vault, "Brain/preferences/pref-plain.md", SNAPSHOT_GATE)).toBe(true);
   render(store, env.parent, now);
   expect(pageRules()).not.toContain("Use plain words, no jargon.");
   // The shared tombstone carries nothing but the rule's id and its authority.

@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The local per-model thresholds store (issue #264): file shape,
@@ -31,7 +32,7 @@ import {
 } from "../../../src/core/decision-model/thresholds-fit.ts";
 import { emitDecisionModelCall } from "../../../src/core/decision-model/record.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { REPORT_READS } from "../../helpers/report-reads.ts";
 
 function tempVault(): string {
@@ -93,12 +94,14 @@ function resolveWithStore(config: Record<string, string>, vault: string | null =
   return resolveDecisionModelConfig(
     {
       protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
+      markSource: processDirsEnv(),
       env: { O2B_TEST_THR_KEY: "unused" } as NodeJS.ProcessEnv,
       config,
       vault,
       thresholdsPath: storePath,
       measuredTunedMark: null,
+
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );
@@ -250,7 +253,7 @@ describe("the enforce gate keys on the model id", () => {
     const cfg = resolveDecisionModelConfig(
       {
         protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
+        markSource: processDirsEnv(),
         env: { TYPESAFE_API_KEY: "unused" } as NodeJS.ProcessEnv,
         config: {
           decision_model_enabled: "true",
@@ -260,6 +263,8 @@ describe("the enforce gate keys on the model id", () => {
         vault: null,
         thresholdsPath: storePath,
         measuredTunedMark: null,
+
+        resolveSecret: resolveNamedSecret,
       },
       defaultConfigPath(),
     );
@@ -301,12 +306,14 @@ describe("the enforce gate keys on the model id", () => {
     const cfg = resolveDecisionModelConfig(
       {
         protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
+        markSource: processDirsEnv(),
         env: { O2B_TEST_THR_KEY: "unused" } as NodeJS.ProcessEnv,
         config: COMPATIBLE_ENFORCE,
         vault: null,
         thresholdsPath: null,
         measuredTunedMark: null,
+
+        resolveSecret: resolveNamedSecret,
       },
       defaultConfigPath(),
     );

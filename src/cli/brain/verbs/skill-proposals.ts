@@ -1,3 +1,4 @@
+import { defaultConfigSnapshotGate } from "../../../core/snapshots/snapshot-gate.ts";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
@@ -11,7 +12,7 @@ import {
   SkillPageDraftError,
   commitSkillPageDraft,
   planSkillPageDrafts,
-} from "../../../core/brain/skill-page-drafts.ts";
+} from "../../../core/surface/skill-page-drafts.ts";
 import {
   acceptSkillProposal,
   discardUnreadableSkillAcceptJournals,
@@ -26,7 +27,7 @@ import {
   stageScoredRewriteProposal,
   DeclaredSkillProposalError,
   type RewriteIncumbent,
-} from "../../../core/brain/skill-proposals.ts";
+} from "../../../core/surface/skill-proposals.ts";
 import {
   buildRewriteEnvelopes,
   buildRewriteGradeRecord,
@@ -37,25 +38,25 @@ import {
   selectRewriteCandidate,
   type RewriteTaskScore,
   type SkillRewriteMode,
-} from "../../../core/brain/skill-rewrite.ts";
+} from "../../../core/surface/skill-rewrite.ts";
 import {
   parseSkillRewriteSpec,
   skillRewriteSpecHash,
   verifyRewriteTake,
   SKILL_REWRITE_VERDICT,
   type SkillRewriteSpec,
-} from "../../../core/brain/skill-rewrite-spec.ts";
+} from "../../../core/surface/skill-rewrite-spec.ts";
 import { sha256Hex } from "../../../core/integrity/index.ts";
 import {
   parseSkillBenchmarkTasks,
   SKILL_BENCHMARK_TASKS_FILE,
-} from "../../../core/brain/skill-rewrite-tasks.ts";
+} from "../../../core/surface/skill-rewrite-tasks.ts";
 import {
   skillBenchmarkRoundsDir,
   skillBenchmarkSpecPath,
   skillBenchmarkTasksPath,
 } from "../../../core/brain/paths.ts";
-import { deriveSkillUsage } from "../../../core/brain/skill-usage.ts";
+import { deriveSkillUsage } from "../../../core/surface/skill-usage.ts";
 import { ResponseShapeError } from "../../../core/brain/response-shape.ts";
 import { ResponseCheckError } from "../../../core/brain/response-checks.ts";
 import {
@@ -262,7 +263,7 @@ function recover(argv: string[]): number {
   let recovered: ReadonlyArray<{ slug: string; action: string }>;
   try {
     discarded = flags["discard-unreadable"] ? discardUnreadableSkillAcceptJournals(vault) : [];
-    recovered = recoverSkillProposalAccepts(vault);
+    recovered = recoverSkillProposalAccepts(vault, defaultConfigSnapshotGate());
   } catch (exc) {
     return failWith("recover skill-proposal accepts", exc);
   }
@@ -402,7 +403,7 @@ function accept(argv: string[]): number {
   // config chain this invocation is running against, and a `mature_page`
   // accept materializes into whichever skills root that chain names.
   const skillsRoot = resolveSkillsDir(config);
-  const result = acceptSkillProposal(vault, slug, {
+  const result = acceptSkillProposal(vault, slug, defaultConfigSnapshotGate(), {
     ...(note ? { note } : {}),
     ...(skillsRoot !== null ? { skillsRoot } : {}),
   });
@@ -427,7 +428,7 @@ function reject(argv: string[]): number {
   const note = trim(flags["note"]);
   if (!note) throw new CliError("brain skill-proposals reject: --note is required");
   const vault = brainVerbContext(flags).vault;
-  const result = rejectSkillProposal(vault, slug, { note });
+  const result = rejectSkillProposal(vault, slug, defaultConfigSnapshotGate(), { note });
 
   if (flags["json"]) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");

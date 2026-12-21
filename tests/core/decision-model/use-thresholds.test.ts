@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * `appliedThreshold` (design D10, D13): the stored value of the answering
@@ -21,7 +22,7 @@ import {
 import { appliedThreshold } from "../../../src/core/decision-model/use-thresholds.ts";
 import { FAKE_DECISION_KEY } from "../../helpers/fake-credentials.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -38,7 +39,7 @@ function configWith(values: Record<string, number>) {
   return resolveDecisionModelConfig(
     {
       protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
+      markSource: processDirsEnv(),
       env: { O2B_TEST_UT_KEY: FAKE_DECISION_KEY } as NodeJS.ProcessEnv,
       config: {
         decision_model_enabled: "true",
@@ -50,6 +51,8 @@ function configWith(values: Record<string, number>) {
       },
       vault: null,
       thresholdsPath: path,
+
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   )!;

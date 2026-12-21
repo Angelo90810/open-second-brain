@@ -9,18 +9,19 @@
  * missing / already-processed id is a typed error, never a silent no-op.
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootstrapBrain } from "../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import { brainDirs } from "../../../src/core/brain/paths.ts";
 import { parseFrontmatter } from "../../../src/core/vault.ts";
-import { routeExtractedFacts, type ExtractedFact } from "../../../src/core/brain/fact-extract.ts";
+import { routeExtractedFacts, type ExtractedFact } from "../../../src/core/claims/fact-extract.ts";
 import {
   applyPending,
   listPending,
@@ -29,7 +30,8 @@ import {
   stagePendingSignal,
 } from "../../../src/core/brain/pending.ts";
 import type { DedupIndexEntry } from "../../../src/core/brain/dedup-hash.ts";
-import { FACT_ROUTE_HOST } from "../../../src/core/brain/signal.ts";
+import { FACT_ROUTE_HOST } from "../../../src/core/rules/signal.ts";
+import { ambientGuardrails } from "../../helpers/policy-capabilities.ts";
 
 let vault: string;
 let configHome: string;
@@ -72,6 +74,7 @@ describe("routeExtractedFacts staging decision", () => {
     const res = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -94,6 +97,7 @@ describe("routeExtractedFacts staging decision", () => {
     const res = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -119,6 +123,7 @@ describe("routeExtractedFacts staging decision", () => {
     routeExtractedFacts(
       inboxVault,
       {
+        ...ambientGuardrails(inboxVault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -135,6 +140,7 @@ describe("routeExtractedFacts staging decision", () => {
     routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -168,6 +174,7 @@ describe("routeExtractedFacts staging decision", () => {
       routeExtractedFacts(
         vault,
         {
+          ...ambientGuardrails(vault, defaultConfigPath()),
           host: FACT_ROUTE_HOST,
           ...base,
           configPath: "",
@@ -181,6 +188,7 @@ describe("routeExtractedFacts staging decision", () => {
       routeExtractedFacts(
         vault,
         {
+          ...ambientGuardrails(vault, defaultConfigPath()),
           host: FACT_ROUTE_HOST,
           ...base,
           configPath: defaultConfigPath(),
@@ -267,7 +275,7 @@ describe("applyPending", () => {
     );
     const before = readFileSync(staged.path, "utf8");
 
-    const applied = applyPending(vault, staged.id);
+    const applied = applyPending(vault, staged.id, SNAPSHOT_GATE);
     expect(applied.id).toBe(staged.id);
     expect(applied.path.startsWith(brainDirs(vault).inbox)).toBe(true);
 
@@ -280,7 +288,9 @@ describe("applyPending", () => {
   });
 
   test("applying a missing id is a typed error, not a no-op", () => {
-    expect(() => applyPending(vault, "sig-2026-07-18-nope")).toThrow(PendingSignalNotFoundError);
+    expect(() => applyPending(vault, "sig-2026-07-18-nope", SNAPSHOT_GATE)).toThrow(
+      PendingSignalNotFoundError,
+    );
   });
 
   test("applying twice is a typed error the second time", () => {
@@ -297,8 +307,8 @@ describe("applyPending", () => {
       },
       processDirsEnv(),
     );
-    applyPending(vault, staged.id);
-    expect(() => applyPending(vault, staged.id)).toThrow(PendingSignalNotFoundError);
+    applyPending(vault, staged.id, SNAPSHOT_GATE);
+    expect(() => applyPending(vault, staged.id, SNAPSHOT_GATE)).toThrow(PendingSignalNotFoundError);
   });
 });
 
@@ -317,7 +327,7 @@ describe("rejectPending", () => {
       },
       processDirsEnv(),
     );
-    const rejected = rejectPending(vault, staged.id, "not useful", { now: NOW });
+    const rejected = rejectPending(vault, staged.id, "not useful", SNAPSHOT_GATE, { now: NOW });
     expect(existsSync(staged.path)).toBe(false);
     expect(rejected.path.startsWith(brainDirs(vault).retired)).toBe(true);
 
@@ -330,7 +340,7 @@ describe("rejectPending", () => {
   });
 
   test("rejecting a missing id is a typed error", () => {
-    expect(() => rejectPending(vault, "sig-2026-07-18-nope", "x")).toThrow(
+    expect(() => rejectPending(vault, "sig-2026-07-18-nope", "x", SNAPSHOT_GATE)).toThrow(
       PendingSignalNotFoundError,
     );
   });

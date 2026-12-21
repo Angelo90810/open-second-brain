@@ -5,13 +5,14 @@
  * device-local skills folder; none of them is a store record, and the
  * skill listing finds the accepted skill.
  */
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { appendContinuityRecord } from "../../../src/core/brain/continuity/store.ts";
-import { commitSkillPageDraft } from "../../../src/core/brain/skill-page-drafts.ts";
-import { acceptSkillProposal } from "../../../src/core/brain/skill-proposals.ts";
+import { appendContinuityRecord } from "../../../src/core/audit/continuity/store.ts";
+import { commitSkillPageDraft } from "../../../src/core/surface/skill-page-drafts.ts";
+import { acceptSkillProposal } from "../../../src/core/surface/skill-proposals.ts";
 import { machineStatePath } from "../../../src/core/state/machine-state.ts";
 import { laneVaultRoot } from "../../../src/core/store/lane-pages.ts";
 import { discoverSkills, skillRoots } from "../../../src/core/surface/skills.ts";
@@ -77,7 +78,7 @@ describe.each(LANE_MODES)("skills directory (%s)", (mode) => {
     } else {
       seedMaturePage(vault);
       const staged = commitSkillPageDraft(vault, PAGE, DRAFT, { now: NOW });
-      const accepted = acceptSkillProposal(vault, staged.slug, { now: NOW });
+      const accepted = acceptSkillProposal(vault, staged.slug, SNAPSHOT_GATE, { now: NOW });
       expect(accepted.skillPath).toBe(join(defaultSkillsDir(vault), DRAFT.name, "SKILL.md"));
       expect(existsSync(accepted.skillPath!)).toBe(true);
     }

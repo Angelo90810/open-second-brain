@@ -19,6 +19,7 @@
  * could not anchor. This server runs no model.
  */
 
+import { defaultConfigSnapshotGate } from "../../core/snapshots/snapshot-gate.ts";
 import { resolveAgentName } from "../../core/config.ts";
 import {
   addPledge,
@@ -30,19 +31,19 @@ import {
   PledgeError,
   type PledgeListItem,
   type PledgePage,
-} from "../../core/brain/pledges.ts";
+} from "../../core/commitments/pledges.ts";
 import {
   intakePledges,
   MAX_INTAKE_COUNTERPARTIES,
   MAX_INTAKE_COUNTERPARTY_NAME_LENGTH,
   PledgeIntakeError,
   type PledgeIntakeItem,
-} from "../../core/brain/pledge-intake.ts";
-import { buildEntityIndex } from "../../core/brain/entities/index-builder.ts";
+} from "../../core/commitments/pledge-intake.ts";
+import { buildEntityIndex } from "../../core/claims/entities/index-builder.ts";
 import {
   ENTITY_STATUS_SCOPE,
   entityStatusInScope,
-} from "../../core/brain/entities/status-scope.ts";
+} from "../../core/claims/entities/status-scope.ts";
 import { MCPError } from "../protocol.ts";
 import { INTERNAL_ERROR, INVALID_PARAMS } from "../../core/serving/index.ts";
 import type { ServerContext, ToolDefinition } from "../tool-contract.ts";
@@ -230,7 +231,7 @@ function toolBrainPledge(
           });
           return { operation, pledge: pageJson(page) };
         }
-        const removed = removePledge(vault, { slug, ...reach });
+        const removed = removePledge(vault, { slug, ...reach }, defaultConfigSnapshotGate());
         // The archive name steps past every name already taken in archive/,
         // readable or not, so below local reach it is left out of the answer.
         if (readable !== undefined) return { operation, slug: removed.slug };
@@ -346,6 +347,7 @@ async function toolBrainIntakePledges(
     const result = intakePledges(
       vaultForNoteAction(ctx, "brain_intake_pledges"),
       { source: parsed.source, pledges: parsed.pledges },
+      defaultConfigSnapshotGate(),
       {
         agent: agentFor(ctx, parsed.agent),
         now: new Date(),

@@ -15,8 +15,8 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { atomicWriteText, sleepSync } from "./fs-atomic.ts";
-import { processDirsEnv } from "./platform-dirs.ts";
-import { isSecretReferenceValue, SecretReferenceError } from "./secret-ref.ts";
+import { processDirsEnv } from "./runtime/platform-dirs.ts";
+import { isSecretReferenceValue, SecretReferenceError } from "./brain/secrets/secret-ref.ts";
 import {
   resolveAgentNameWith,
   resolveSharedNamespaceWith,
@@ -78,7 +78,7 @@ import { lockDirSync } from "./fs-lock.ts";
  */
 export interface NamedSecretResolver {
   /** Resolve one `$secret:` reference against `vault`'s custody store. */
-  resolveNamedSecret(vault: string, value: string, protectToOwner: OwnerProtection): string;
+  resolveNamedSecret(vault: string | null, value: string, protectToOwner: OwnerProtection): string;
 }
 
 let namedSecretResolver: NamedSecretResolver | undefined;
@@ -96,7 +96,7 @@ export function installNamedSecretResolver(resolver: NamedSecretResolver): void 
  * would self-heal a fresh key right over the reference.
  */
 function resolveThroughNamedSecretResolver(
-  vault: string,
+  vault: string | null,
   reference: string,
   protectToOwner: OwnerProtection,
 ): string {
@@ -110,6 +110,20 @@ function resolveThroughNamedSecretResolver(
     );
   }
   return resolver.resolveNamedSecret(vault, reference, protectToOwner);
+}
+
+/**
+ * Resolve one named-secret operation through the installed port. Entry
+ * units install the custody resolver at startup; command handlers and
+ * hooks that run inside such a process pass this function as their
+ * `resolveSecret` operation, so no portable module imports custody.
+ */
+export function resolveConfiguredSecret(
+  vault: string | null,
+  value: string,
+  protectToOwner: OwnerProtection,
+): string {
+  return resolveThroughNamedSecretResolver(vault, value, protectToOwner);
 }
 
 const CONFIG_VALUE_REJECTED_CHARS = ['"', "\\", "\n", "\r"] as const;
@@ -1660,7 +1674,7 @@ function resolveAnswerQuoteCheckPhase(
  * resolves, which leaves every phase at its default - a vaultless install
  * has no operator settings to contradict. This is the legacy layout only:
  * a vault switched to the store keeps the block in its shared settings,
- * which `resolveAnswerQuoteCheckModes` (`src/core/brain/quote-check-modes.ts`)
+ * which `resolveAnswerQuoteCheckModes` (`src/core/runtime/quote-check-modes.ts`)
  * reads - the entry point the Stop hook uses.
  */
 function defaultAnswerQuoteCheckConfigPath(): string | null {

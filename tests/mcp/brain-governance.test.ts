@@ -10,8 +10,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootstrapBrain } from "../../src/core/brain/init.ts";
-import { freezeVault, unfreezeVault } from "../../src/core/brain/freeze.ts";
+import { bootstrapBrain } from "../../src/core/install/init.ts";
+import { freezeVault, unfreezeVault } from "../../src/core/brain/policy/freeze.ts";
 import { resetFreezeMarkerCache } from "../../src/core/brain/freeze-marker.ts";
 import { setSecret } from "../../src/core/brain/secrets/store.ts";
 import { atomicWriteFileSync } from "../../src/core/fs-atomic.ts";
@@ -201,7 +201,7 @@ test("brain_tiers cannot write into a frozen vault (t_sec_tiers_freeze)", async 
   // surface is still a write surface.
   freezeVault(vault, {
     agent: "tester",
-    deviceId: "test-device",
+    deviceProvider: () => "test-device",
     now: new Date("2026-06-05T10:00:00Z"),
   });
   resetFreezeMarkerCache();

@@ -1,3 +1,5 @@
+import { decisionThresholdsPathFor } from "../../../src/core/decision-model/config.ts";
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Folds never call a model (task 4.1, the "Verify" line): the topic
@@ -15,7 +17,7 @@ import { join } from "node:path";
 import { discoverConfig } from "../../../src/core/config.ts";
 
 import { dream } from "../../helpers/dream.ts";
-import { readPinnedContext } from "../../../src/core/brain/pinned.ts";
+import { readPinnedContext } from "../../../src/core/delivery/pinned.ts";
 import {
   resolveDecisionModelConfig,
   decisionModelModeFor,
@@ -47,7 +49,7 @@ import {
 import { FAKE_DECISION_KEY } from "../../helpers/fake-credentials.ts";
 import { startFakeSystemOne, type FakeSystemOne } from "../../helpers/fake-decision-provider.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 describe("folds never call a model", () => {
   describe("runtime: every fold over an armed store sends nothing", () => {
@@ -134,10 +136,13 @@ describe("folds never call a model", () => {
       const cfg = resolveDecisionModelConfig(
         {
           protectToOwner: restrictToOwner,
-          platformDirsEnv: processDirsEnv(),
+          markSource: processDirsEnv(),
           env: process.env,
           config: discoverConfig().data,
           vault: null,
+
+          resolveSecret: resolveNamedSecret,
+          thresholdsPath: decisionThresholdsPathFor(process.env, defaultConfigPath()),
         },
         defaultConfigPath(),
       );

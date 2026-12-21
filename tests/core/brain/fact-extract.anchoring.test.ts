@@ -4,23 +4,24 @@
  * skip never breaks the enclosing capture (per-fact containment).
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootstrapBrain } from "../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import { writeFrontmatterAtomic } from "../../../src/core/vault.ts";
 import { brainDirs } from "../../../src/core/brain/paths.ts";
 import { readLogDay } from "../../../src/core/brain/log-jsonl.ts";
-import { __clearEntityIndexCache } from "../../../src/core/brain/entities/index-builder.ts";
-import { routeExtractedFacts, type ExtractedFact } from "../../../src/core/brain/fact-extract.ts";
+import { __clearEntityIndexCache } from "../../../src/core/claims/entities/index-builder.ts";
+import { routeExtractedFacts, type ExtractedFact } from "../../../src/core/claims/fact-extract.ts";
 import type { DedupIndexEntry } from "../../../src/core/brain/dedup-hash.ts";
 import { ideographs } from "../../helpers/unicode-samples.ts";
-import { FACT_ROUTE_HOST } from "../../../src/core/brain/signal.ts";
+import { FACT_ROUTE_HOST } from "../../../src/core/rules/signal.ts";
+import { ambientGuardrails } from "../../helpers/policy-capabilities.ts";
 
 let vault: string;
 let configHome: string;
@@ -86,6 +87,7 @@ describe("routeExtractedFacts anchoring with a junk-label node", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -128,6 +130,7 @@ describe("routeExtractedFacts anchoring with a junk-label node", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -164,6 +167,7 @@ describe("routeExtractedFacts anchoring with a junk-label node", () => {
     routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -196,6 +200,7 @@ describe("routeExtractedFacts separator-tolerant anchoring (F3)", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -222,6 +227,7 @@ describe("routeExtractedFacts separator-tolerant anchoring (F3)", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -246,6 +252,7 @@ describe("routeExtractedFacts separator-tolerant anchoring (F3)", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -273,6 +280,7 @@ describe("routeExtractedFacts separator-tolerant anchoring (F3)", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,

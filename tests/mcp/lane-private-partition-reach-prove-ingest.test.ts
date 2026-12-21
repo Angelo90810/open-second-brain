@@ -11,14 +11,15 @@
  * on a twin store is the control.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { sourceIdentityHash } from "../../src/core/brain/provenance/provenance.ts";
-import { manifestPath } from "../../src/core/brain/ingest/content-manifest.ts";
+import { sourceIdentityHash } from "../../src/core/sources/provenance/provenance.ts";
+import { manifestPath } from "../../src/core/sources/ingest/content-manifest.ts";
 import { sourcePagePath } from "../../src/core/brain/paths.ts";
-import { normalizeSourceIdentity } from "../../src/core/brain/intake/source-trust.ts";
+import { normalizeSourceIdentity } from "../../src/core/sources/intake/source-trust.ts";
 import { wholeLaneStoreFold } from "../../src/core/store/lane-fold-cache.ts";
 import { laneEntryInPrivate, moveLanePage } from "../../src/core/store/lane-pages.ts";
 import { slugify, titleKeySlug } from "../../src/core/vault.ts";
@@ -107,7 +108,7 @@ async function seedPrivate(e: LaneEnv, stem: string): Promise<string> {
   expect(pages(e, "shared")).toEqual([]);
   const from = sourcePagePath(e.vault, written[0]!.replace(/^src-/, ""));
   const to = sourcePagePath(e.vault, stem);
-  if (from !== to) moveLanePage(e.vault, from, to);
+  if (from !== to) moveLanePage(e.vault, from, to, SNAPSHOT_GATE);
   expect(laneEntryInPrivate(e.vault, to)).toBe(true);
   expect(pages(e, "private")).toEqual([`src-${stem}`]);
   return to;

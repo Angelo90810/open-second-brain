@@ -15,11 +15,11 @@ import {
   routeIndexFor,
   timelineOf,
   type OriginSources,
-} from "../../../../src/core/brain/dream-queue/model-routes.ts";
-import { missingAnswerFields, modelTools, noteAnswerShapes, readEnvFileKey } from "../../../../src/core/brain/dream-queue/openai-agent.ts";
-import { readDreamRunFile, removeDreamRunFile, writeDreamRunFile } from "../../../../src/core/brain/dream-queue/run-file.ts";
-import { runAdmits } from "../../../../src/core/brain/dream-queue/serve.ts";
-import type { DreamWorkItem } from "../../../../src/core/brain/dream-queue/fold.ts";
+} from "../../../../src/core/dream/queue/model-routes.ts";
+import { missingAnswerFields, modelTools, noteAnswerShapes, readEnvFileKey } from "../../../../src/core/dream/queue/openai-agent.ts";
+import { readDreamRunFile, removeDreamRunFile, writeDreamRunFile } from "../../../../src/core/dream/queue/run-file.ts";
+import { runAdmits } from "../../../../src/core/dream/queue/serve.ts";
+import type { DreamWorkItem } from "../../../../src/core/dream/queue/fold.ts";
 import { tempDirs } from "../../../helpers/temp-dir.ts";
 
 const mkTemp = tempDirs();

@@ -13,16 +13,17 @@
  * control on its own store.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../src/core/config.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
-import { buildClaimGraph } from "../../src/core/brain/claim-graph.ts";
-import { listDeadEnds, recordDeadEnd } from "../../src/core/brain/dead-ends.ts";
-import { writePreference } from "../../src/core/brain/preference.ts";
-import { scanTriggers } from "../../src/core/brain/triggers/scan.ts";
-import { createTriggers } from "../../src/core/brain/triggers/store.ts";
-import type { InsightCandidate } from "../../src/core/brain/triggers/types.ts";
+import { buildClaimGraph } from "../../src/core/claims/claim-graph.ts";
+import { listDeadEnds, recordDeadEnd } from "../../src/core/claims/dead-ends.ts";
+import { writePreference } from "../../src/core/rules/preference.ts";
+import { scanTriggers } from "../../src/core/commitments/triggers/scan.ts";
+import { createTriggers } from "../../src/core/commitments/triggers/store.ts";
+import type { InsightCandidate } from "../../src/core/commitments/triggers/types.ts";
 import { readLearnedWeights } from "../../src/core/search/feedback.ts";
 import { appendRecord } from "../../src/core/store/appender.ts";
 import { withPrivateShown, withPrivateWithheld } from "../../src/core/store/caller-reach.ts";
@@ -37,12 +38,12 @@ import {
   localServer,
   server,
 } from "./lane-private-partition-reach-writes-fixture.ts";
-import { runDoctor } from "../../src/core/brain/doctor.ts";
+import { runDoctor } from "../../src/core/brain/doctor/run.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../src/core/search/attestation-index-stamp.ts";
-import { storeRecordPages } from "../../src/core/brain/memory-pages.ts";
+import { storeRecordPages } from "../../src/core/rules/memory-pages.ts";
 
 // The store pages the claim graph is built from, as the command that
 // builds it supplies them (`ClaimGraphStorePages`).
@@ -64,35 +65,47 @@ describe("the dead-end cap holds after a remote record", () => {
 
   /** The lane at its cap, its oldest entry held in `private`. */
   function atCap(e: LaneEnv): string {
-    const held = recordDeadEnd(e.vault, {
-      approach: "zqcap held approach",
-      reason: `held reason ${REGION}`,
-      agent: AGENT,
-      now: new Date("2026-11-01T10:00:00Z"),
-      maxActive: CAP,
-    });
+    const held = recordDeadEnd(
+      e.vault,
+      {
+        approach: "zqcap held approach",
+        reason: `held reason ${REGION}`,
+        agent: AGENT,
+        now: new Date("2026-11-01T10:00:00Z"),
+        maxActive: CAP,
+      },
+      SNAPSHOT_GATE,
+    );
     expect(laneEntryInPrivate(e.vault, held.entry.path)).toBe(true);
-    recordDeadEnd(e.vault, {
-      approach: "zqcap open approach",
-      reason: "open reason",
-      agent: AGENT,
-      now: new Date("2026-11-02T10:00:00Z"),
-      maxActive: CAP,
-    });
+    recordDeadEnd(
+      e.vault,
+      {
+        approach: "zqcap open approach",
+        reason: "open reason",
+        agent: AGENT,
+        now: new Date("2026-11-02T10:00:00Z"),
+        maxActive: CAP,
+      },
+      SNAPSHOT_GATE,
+    );
     return held.entry.id;
   }
 
   function recordAt(e: LaneEnv, remote: boolean): ReadonlyArray<string> {
     const readable = (rel: string) => !laneEntryInPrivate(e.vault, join(e.vault, rel));
     return withPrivateWithheld(remote, () =>
-      recordDeadEnd(e.vault, {
-        approach: "zqcap new approach",
-        reason: "new reason",
-        agent: AGENT,
-        now: new Date("2026-11-03T10:00:00Z"),
-        maxActive: CAP,
-        ...(remote ? { readable } : {}),
-      }),
+      recordDeadEnd(
+        e.vault,
+        {
+          approach: "zqcap new approach",
+          reason: "new reason",
+          agent: AGENT,
+          now: new Date("2026-11-03T10:00:00Z"),
+          maxActive: CAP,
+          ...(remote ? { readable } : {}),
+        },
+        SNAPSHOT_GATE,
+      ),
     ).archived;
   }
 

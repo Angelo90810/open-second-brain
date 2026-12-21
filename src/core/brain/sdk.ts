@@ -15,15 +15,17 @@
  * `kind: brain-source` summary pages.
  */
 
+import { permissionWarningSinkFor } from "../runtime/permission-warnings.ts";
 import type { PlatformDirsEnv } from "../paths/index.ts";
+import type { DestructiveSnapshotGate } from "./types.ts";
 import type { CreateNoteInput, CreateNoteResult } from "./notes/create-note.ts";
 import { createNote } from "./notes/create-note.ts";
-import type { ExportedPreferencesJson, LlmsTxtExport } from "./export.ts";
+import type { ExportedPreferencesJson, LlmsTxtExport } from "./portability/export.ts";
 import {
   exportPreferencesJson,
   exportPreferencesLlmsTxt,
   exportPreferencesLlmsTxtDetailed,
-} from "./export.ts";
+} from "./portability/export.ts";
 import {
   type BankBundle,
   type BankImportResult,
@@ -51,14 +53,14 @@ import type {
   IngestSourceInput,
   IngestSourceOptions,
   IngestSourceResult,
-} from "./ingest/ingest.ts";
-import { ingestSource } from "./ingest/ingest.ts";
-import type { IngestedSource, IngestedSourceDetail } from "./ingest/sources-registry.ts";
+} from "../sources/ingest/ingest.ts";
+import { ingestSource } from "../sources/ingest/ingest.ts";
+import type { IngestedSource, IngestedSourceDetail } from "../sources/ingest/sources-registry.ts";
 import {
   deleteIngestedSource,
   getIngestedSource,
   listIngestedSources,
-} from "./ingest/sources-registry.ts";
+} from "../sources/ingest/sources-registry.ts";
 
 export interface BrainSdk {
   /** The vault every method is bound to. */
@@ -113,13 +115,27 @@ export interface BrainSdk {
 /**
  * Build an in-process Brain facade bound to one vault. Each method
  * delegates to the corresponding core function.
+ *
+ * The facade outlives any one call, so it takes a factory of snapshot
+ * gates, not a gate: each gated method builds its own, so one decision
+ * never runs behind the recovery point an earlier call took.
  */
-export function createBrain(vault: string, configPath: string): BrainSdk {
+export function createBrain(
+  vault: string,
+  configPath: string,
+  snapshotGateForCall: () => DestructiveSnapshotGate,
+): BrainSdk {
   return {
     vault,
 
     exportBank: () => exportBankBundle(vault),
-    importBank: (bundle, opts) => importBankBundle(vault, bundle, opts, configPath),
+    importBank: (bundle, opts) =>
+      importBankBundle(
+        vault,
+        bundle,
+        { ...opts, warn: permissionWarningSinkFor(vault, configPath) },
+        configPath,
+      ),
 
     exportGraph: () => exportVaultGraph(vault),
     importGraph: (graph, opts) => importVaultGraph(vault, graph, { ...opts, configPath }),
@@ -133,11 +149,19 @@ export function createBrain(vault: string, configPath: string): BrainSdk {
     readOkfBundle: (dir) => readOkfBundle(dir),
     importOkf: (bundle, opts) => importOkfBundle(vault, bundle, opts ?? {}),
 
-    ingestSource: (input, opts) => ingestSource(vault, input, opts),
+    ingestSource: (input, opts) =>
+      ingestSource(vault, input, snapshotGateForCall(), {
+        ...opts,
+        warn: opts?.warn ?? permissionWarningSinkFor(vault, configPath),
+      }),
     listSources: () => listIngestedSources(vault),
     getSource: (id) => getIngestedSource(vault, id),
-    deleteSource: (id) => deleteIngestedSource(vault, id),
+    deleteSource: (id) => deleteIngestedSource(vault, id, snapshotGateForCall()),
 
-    createNote: (input) => createNote(vault, input),
+    createNote: (input) =>
+      createNote(vault, {
+        ...input,
+        warn: input.warn ?? permissionWarningSinkFor(vault, configPath),
+      }),
   };
 }

@@ -4,13 +4,14 @@
  * lifecycle.
  */
 
+import { defaultConfigSnapshotGate } from "../../../core/snapshots/snapshot-gate.ts";
 import { resolveAgentName } from "../../../core/config.ts";
 import {
   listIntentions,
   moveIntentionToHistory,
   setIntention,
   showIntention,
-} from "../../../core/brain/intentions.ts";
+} from "../../../core/commitments/intentions.ts";
 import { nextCommandField } from "../../../core/brain/next-step.ts";
 import { emitNextStep, type AdvisoryStream } from "../../advisory-rail.ts";
 import { brainVerbContext, fail, normalizeFlagString, ok, okJson, parse } from "../helpers.ts";
@@ -100,7 +101,7 @@ export async function cmdBrainIntention(argv: string[]): Promise<number> {
       return 0;
     }
     // move
-    const moved = moveIntentionToHistory(vault, { scope });
+    const moved = moveIntentionToHistory(vault, { scope }, defaultConfigSnapshotGate());
     if (json) okJson({ ok: true, scope: moved.scope, archive_path: moved.archivePath });
     else ok(`intention ${moved.scope} moved to history: ${moved.archivePath}`);
     return 0;

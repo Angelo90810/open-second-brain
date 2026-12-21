@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Targeted recompile of stale derived pages
@@ -17,8 +18,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { checkPageFreshness } from "../../../src/core/brain/freshness.ts";
-import { freezeVault } from "../../../src/core/brain/freeze.ts";
-import { writeHandoffNote } from "../../../src/core/brain/handoff.ts";
+import { freezeVault } from "../../../src/core/brain/policy/freeze.ts";
+import { writeHandoffNote } from "../../../src/core/delivery/handoff.ts";
 import { executeRecompile, planRecompile } from "../../../src/core/brain/recompile.ts";
 
 let vault: string;
@@ -107,7 +108,7 @@ describe("executeRecompile", () => {
     const { page } = seedStaleHandoff();
     const before = readFileSync(page, "utf8");
     const plan = planRecompile(vault, { configPath: defaultConfigPath() });
-    const result = await executeRecompile(vault, plan, {
+    const result = await executeRecompile(vault, plan, SNAPSHOT_GATE, {
       dryRun: true,
       agent: "tester",
       now: NOW,
@@ -134,7 +135,7 @@ describe("executeRecompile", () => {
       page: digest,
       reason: "the active preference digest differs from current memory state",
     });
-    await executeRecompile(vault, plan, {
+    await executeRecompile(vault, plan, SNAPSHOT_GATE, {
       dryRun: true,
       agent: "tester",
       now: NOW,
@@ -142,7 +143,7 @@ describe("executeRecompile", () => {
     });
     expect(readFileSync(digest, "utf8")).toBe(stale);
 
-    const result = await executeRecompile(vault, plan, {
+    const result = await executeRecompile(vault, plan, SNAPSHOT_GATE, {
       agent: "tester",
       now: NOW,
       configPath: defaultConfigPath(),
@@ -163,21 +164,30 @@ describe("executeRecompile", () => {
     const digest = join(vault, "Brain", "active.md");
     const stale = "---\nkind: brain-active\n---\n\n## Confirmed (1)\n";
     writeFileSync(digest, stale, "utf8");
-    freezeVault(vault, { now: NOW, agent: "tester", deviceId: "test-device", reason: "migration" });
+    freezeVault(vault, {
+      now: NOW,
+      agent: "tester",
+      deviceProvider: () => "test-device",
+      reason: "migration",
+    });
     const plan = planRecompile(vault, {
       now: NOW,
       includeActiveDigest: true,
       configPath: defaultConfigPath(),
     });
     expect(plan.entries.map((entry) => entry.kind)).toEqual(["rederive-active"]);
-    await executeRecompile(vault, plan, {
+    await executeRecompile(vault, plan, SNAPSHOT_GATE, {
       dryRun: true,
       now: NOW,
       agent: "tester",
       configPath: defaultConfigPath(),
     });
     await expect(
-      executeRecompile(vault, plan, { now: NOW, agent: "tester", configPath: defaultConfigPath() }),
+      executeRecompile(vault, plan, SNAPSHOT_GATE, {
+        now: NOW,
+        agent: "tester",
+        configPath: defaultConfigPath(),
+      }),
     ).rejects.toThrow("frozen");
     expect(readFileSync(digest, "utf8")).toBe(stale);
   });
@@ -185,7 +195,7 @@ describe("executeRecompile", () => {
   test("re-derives a stale handoff note in place and makes it fresh again", async () => {
     const { page } = seedStaleHandoff();
     const plan = planRecompile(vault, { configPath: defaultConfigPath() });
-    const result = await executeRecompile(vault, plan, {
+    const result = await executeRecompile(vault, plan, SNAPSHOT_GATE, {
       agent: "tester",
       now: NOW,
       configPath: defaultConfigPath(),
@@ -203,7 +213,7 @@ describe("executeRecompile", () => {
       "utf8",
     );
     const plan = planRecompile(vault, { configPath: defaultConfigPath() });
-    const result = await executeRecompile(vault, plan, {
+    const result = await executeRecompile(vault, plan, SNAPSHOT_GATE, {
       agent: "tester",
       now: NOW,
       configPath: defaultConfigPath(),

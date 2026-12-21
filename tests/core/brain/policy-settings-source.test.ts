@@ -5,8 +5,8 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * of the machine config over the defaults, on a store-only machine and
  * with no vault; the legacy file on an unswitched machine.
  */
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
-import { afterEach, describe, expect, test } from "bun:test";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import {
   appendFileSync,
   chmodSync,
@@ -18,7 +18,7 @@ import {
 import { join } from "node:path";
 
 import { DEFAULT_BRAIN_CONFIG } from "../../../src/core/brain/policy/defaults.ts";
-import { buildCaptureBoundary } from "../../../src/core/brain/capture-boundary.ts";
+import { buildCaptureBoundary } from "../../../src/core/rules/capture-boundary.ts";
 import {
   BrainConfigError,
   BrainSettingsUnreadableError,
@@ -431,4 +431,42 @@ describe("a switched machine whose store cannot be opened", () => {
       expect(boundary.suppressMessage("anything")).toBe(true);
     });
   }
+});
+
+describe("the direct reader is fresh on every call", () => {
+  test("a record written between two reads is seen by the second", () => {
+    env = makeStoreEnv("o2b-settings-fresh-", { legacyTree: false, configureVault: false });
+    const before = readBrainSettingsFromStore({ configPath: defaultConfigPath() });
+    expect(before.config.dream.candidate_threshold).toBe(
+      DEFAULT_BRAIN_CONFIG.dream.candidate_threshold,
+    );
+    setShared(env, brainSettingKey("dream", "candidate_threshold"), 8);
+    const after = readBrainSettingsFromStore({ configPath: defaultConfigPath() });
+    expect(after.config.dream.candidate_threshold).toBe(8);
+    expect(loadBrainConfig(null, defaultConfigPath()).dream.candidate_threshold).toBe(8);
+  });
+
+  test("a run memo hits within one pass, misses after a changed stamp and is not reused without a memo", () => {
+    env = makeStoreEnv("o2b-settings-memo-", { legacyTree: false, configureVault: false });
+    setSystemTime(Date.now() + 5_000);
+    try {
+      const memo: NonNullable<Parameters<typeof readBrainSettingsFromStore>[1]> = {};
+      const first = readBrainSettingsFromStore({ configPath: defaultConfigPath() }, memo);
+      const hit = readBrainSettingsFromStore({ configPath: defaultConfigPath() }, memo);
+      expect(hit).toBe(first);
+      const noMemoOne = readBrainSettingsFromStore({ configPath: defaultConfigPath() });
+      const noMemoTwo = readBrainSettingsFromStore({ configPath: defaultConfigPath() });
+      expect(noMemoOne).not.toBe(noMemoTwo);
+      setShared(env, brainSettingKey("dream", "candidate_threshold"), 8);
+      const afterRecord = readBrainSettingsFromStore({ configPath: defaultConfigPath() }, memo);
+      expect(afterRecord).not.toBe(first);
+      expect(afterRecord.config.dream.candidate_threshold).toBe(8);
+      appendFileSync(env.configPath, "\n");
+      const afterConfig = readBrainSettingsFromStore({ configPath: defaultConfigPath() }, memo);
+      expect(afterConfig).not.toBe(afterRecord);
+      expect(afterConfig.config.dream.candidate_threshold).toBe(8);
+    } finally {
+      setSystemTime();
+    }
+  });
 });

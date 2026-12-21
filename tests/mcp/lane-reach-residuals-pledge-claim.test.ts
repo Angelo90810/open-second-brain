@@ -14,12 +14,13 @@
  * of both partitions before and after.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { pledgePath } from "../../src/core/brain/paths.ts";
-import { pledgeSlugCandidates } from "../../src/core/brain/pledges.ts";
+import { pledgeSlugCandidates } from "../../src/core/commitments/pledges.ts";
 import { laneEntryInPrivate, removeLanePage } from "../../src/core/store/lane-pages.ts";
 import { readPartition } from "../../src/core/store/state-digest.ts";
 import { makeLaneEnv, type LaneEnv } from "../core/lanes/fixtures/lane-env.ts";
@@ -85,7 +86,7 @@ async function seeded(suffixedHeld: boolean): Promise<LaneEnv> {
   expect((opener["pledge"] as Record<string, unknown>)["slug"]).toBe(BASE);
   const held = await callJson(local, "brain_pledge", add(BASE, HELD_DUE, `held ${REGION}`));
   expect((held["pledge"] as Record<string, unknown>)["slug"]).toBe(ELSEWHERE);
-  expect(removeLanePage(e.vault, pledgePath(e.vault, BASE))).toBe(true);
+  expect(removeLanePage(e.vault, pledgePath(e.vault, BASE), SNAPSHOT_GATE)).toBe(true);
   expect(laneEntryInPrivate(e.vault, pledgePath(e.vault, ELSEWHERE))).toBe(true);
   if (suffixedHeld) {
     const other = await callJson(local, "brain_pledge", add(SUFFIXED, "2026-12-03"));

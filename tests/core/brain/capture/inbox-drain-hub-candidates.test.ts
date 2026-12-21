@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
  * Hub candidates at inbox-drain (t_23bd347d): an apply-mode idea route that
@@ -8,7 +9,7 @@ import { defaultConfigPath } from "../../../../src/core/config.ts";
  * record. No edge is ever written here: the store is the only artifact.
  */
 
-import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,11 +18,11 @@ import { tmpdir } from "node:os";
 import {
   CAPTURE_OBLIGATION_MARKER,
   drainInbox,
-} from "../../../../src/core/brain/capture/inbox-drain.ts";
+} from "../../../../src/core/sources/capture/inbox-drain.ts";
 import {
   writeCaptureNote,
   type CaptureProvenance,
-} from "../../../../src/core/brain/capture/capture-note.ts";
+} from "../../../../src/core/sources/capture/capture-note.ts";
 import { capturesProcessedDir } from "../../../../src/core/brain/paths.ts";
 import {
   REPAIR_CANDIDATES_STORE_FILE,
@@ -31,8 +32,8 @@ import { IDENTITY_STRENGTH } from "../../../../src/core/brain/link-graph/repair-
 import { BRAIN_INTERNAL_STATE_REL } from "../../../../src/core/brain/path-constants.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { createIdeaHubStager } from "../../../../src/core/brain/link-graph/hub-candidates.ts";
-import { CAPTURE_DRAIN_OBLIGATIONS } from "../../../../src/core/brain/obligations.ts";
-import { evaluateIngestAdmission } from "../../../../src/core/brain/storage/gate.ts";
+import { CAPTURE_DRAIN_OBLIGATIONS } from "../../../../src/core/commitments/obligations.ts";
+import { evaluateIngestAdmission } from "../../../../src/core/upkeep/storage/gate.ts";
 
 let vault: string;
 
@@ -84,7 +85,7 @@ describe("drainInbox hub candidates", () => {
       body: IDEA_BODY,
       provenance: prov(1),
     });
-    const report = drainInbox(vault, {
+    const report = drainInbox(vault, SNAPSHOT_GATE, {
       stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
@@ -113,7 +114,7 @@ describe("drainInbox hub candidates", () => {
       body: IDEA_BODY,
       provenance: prov(1),
     });
-    drainInbox(vault, {
+    drainInbox(vault, SNAPSHOT_GATE, {
       stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
@@ -140,7 +141,7 @@ describe("drainInbox hub candidates", () => {
       body: IDEA_BODY,
       provenance: prov(1),
     });
-    drainInbox(vault, {
+    drainInbox(vault, SNAPSHOT_GATE, {
       stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
@@ -169,7 +170,7 @@ describe("drainInbox hub candidates", () => {
       body: IDEA_BODY,
       provenance: prov(1),
     });
-    const report = drainInbox(vault, {
+    const report = drainInbox(vault, SNAPSHOT_GATE, {
       stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
@@ -196,7 +197,7 @@ describe("drainInbox hub candidates", () => {
       body: `${CAPTURE_OBLIGATION_MARKER}:weekly review the backlog`,
       provenance: prov(2),
     });
-    const report = drainInbox(vault, {
+    const report = drainInbox(vault, SNAPSHOT_GATE, {
       stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
@@ -218,7 +219,7 @@ describe("drainInbox hub candidates", () => {
       body: IDEA_BODY,
       provenance: prov(1),
     });
-    const report = drainInbox(vault, {
+    const report = drainInbox(vault, SNAPSHOT_GATE, {
       stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
@@ -244,7 +245,7 @@ describe("drainInbox hub candidates", () => {
     // The route succeeds, the hub record is staged, then the archive fails:
     // the capture is still staged, so a rerun re-executes the same route.
     writeFileSync(capturesProcessedDir(vault), "blocker");
-    const first = drainInbox(vault, {
+    const first = drainInbox(vault, SNAPSHOT_GATE, {
       stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,
@@ -259,7 +260,7 @@ describe("drainInbox hub candidates", () => {
     expect(loadStagedHubRecords(vault).candidates).toHaveLength(1);
 
     rmSync(capturesProcessedDir(vault), { force: true });
-    const rerun = drainInbox(vault, {
+    const rerun = drainInbox(vault, SNAPSHOT_GATE, {
       stageIdeaHub: createIdeaHubStager(defaultConfigPath()),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
       admitIngest: evaluateIngestAdmission,

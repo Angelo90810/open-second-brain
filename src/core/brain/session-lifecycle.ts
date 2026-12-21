@@ -15,7 +15,7 @@
  * that cannot be written costs the capture nothing.
  */
 
-import { beginsWithDreamSessionLine, insideDreamSession } from "./dream-queue/dream-session.ts";
+import { beginsWithDreamSessionLine, insideDreamSession } from "../dream/queue/dream-session.ts";
 import { isDreamSessionTranscript } from "./sessions/dream-transcript.ts";
 import { existsSync } from "node:fs";
 import { recordOriginOf } from "./record-origin.ts";
@@ -28,22 +28,22 @@ import { appendAuditRecord } from "../reliability/audit.ts";
 import { appendLogEvent } from "./log.ts";
 import { SESSION_LIFECYCLE_AUDIT_DIR } from "./audit-dirs.ts";
 import { brainDirsForWrite } from "./paths.ts";
-import { buildCaptureBoundary, type SessionCaptureDecision } from "./capture-boundary.ts";
-import { extractFacts, routeExtractedFacts } from "./fact-extract.ts";
-import { emitIngestDedupReport } from "./dedup-telemetry.ts";
+import { buildCaptureBoundary, type SessionCaptureDecision } from "../rules/capture-boundary.ts";
+import { extractFacts, routeExtractedFacts } from "../claims/fact-extract.ts";
+import { emitIngestDedupReport } from "../audit/dedup-telemetry.ts";
 import { computeDedupHash, type DedupIndexEntry } from "./dedup-hash.ts";
-import { buildDedupIndex, loadDedupIndex } from "./dedup-telemetry.ts";
-import type { Safeguard } from "./safeguard.ts";
-import { discoverMarkersDetailed, isFeedbackMarker } from "./inline.ts";
-import { FACT_ROUTE_HOST, writeSignal } from "./signal.ts";
+import { buildDedupIndex, loadDedupIndex } from "../audit/dedup-telemetry.ts";
+import type { Safeguard } from "./policy/index.ts";
+import { discoverMarkersDetailed, isFeedbackMarker } from "./notes/inline.ts";
+import { FACT_ROUTE_HOST, writeSignal } from "../rules/signal.ts";
 import { isoDate, isoSecond } from "./time.ts";
 import { BRAIN_LOG_EVENT_KIND, BRAIN_SIGNAL_SOURCE_TYPE } from "./types.ts";
 import { isToolResponseError } from "./tool-outcome.ts";
 import { validateBrainFeedbackInput } from "./sessions/validate-feedback.ts";
-import { resolveSearchConfig } from "../search/index.ts";
+import { resolveSearchConfig } from "../search/search-config.ts";
 import { clearSessionFocus, sessionFocusPath } from "../search/session-focus.ts";
 import { discoverConfig, resolveSessionHandoff, VIEW_TARGET_HOST } from "../config.ts";
-import { writeHandoffNote, type HandoffNoteResult } from "./handoff.ts";
+import { writeHandoffNote, type HandoffNoteResult } from "../delivery/handoff.ts";
 import { detectAdapterFromHead } from "./sessions/registry.ts";
 import { readSessionDetectHead } from "./sessions/head.ts";
 import type { SessionTurn } from "./sessions/types.ts";
@@ -51,17 +51,17 @@ import {
   lineageGapSessionIds,
   readLineageLedger,
   recordLineageObservation,
-} from "./lineage/ledger.ts";
-import { resolveSessionLineageDetailed } from "./lineage/resolve.ts";
+} from "../audit/lineage/ledger.ts";
+import { resolveSessionLineageDetailed } from "../audit/lineage/resolve.ts";
 import {
   recordWorkIdentityMarker,
   resolveWorkIdentity,
   WORK_IDENTITY_SOURCE,
-} from "./lineage/identity.ts";
-import { readGitWorkspaceIdentity } from "./git/reader.ts";
+} from "../audit/lineage/identity.ts";
+import { readGitWorkspaceIdentity } from "../project-history/git/reader.ts";
 import { type DegradationNotice, formatDegradationNotice } from "../integrity/index.ts";
-import { isCompressionEvidenceEvent, type SessionLineage } from "./lineage/types.ts";
-import { refreshAnticipatoryCache } from "./anticipatory-cache.ts";
+import { isCompressionEvidenceEvent, type SessionLineage } from "../audit/lineage/types.ts";
+import { refreshAnticipatoryCache } from "../delivery/anticipatory-cache.ts";
 import type { OwnerProtection } from "./secrets/owner-protection.ts";
 import type { PlatformDirsEnv } from "../paths/index.ts";
 
@@ -76,6 +76,8 @@ export interface CaptureSessionLifecycleOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly protectToOwner: OwnerProtection;
   readonly platformDirsEnv: PlatformDirsEnv;
+  /** The warning sink of the caller for the permissions document read. */
+  readonly warn?: ((path: string, field: string, message: string) => void) | undefined;
   readonly now?: Date;
   readonly dryRun?: boolean;
   /**
@@ -91,7 +93,7 @@ export interface CaptureSessionLifecycleOptions {
    * returning false, the refresh runs inline exactly as before (the CLI
    * verb `o2b brain session-hook`, the tests, a hand-off that failed).
    * The session capture hook uses it to move the refresh off the prompt's
-   * path (`src/core/brain/anticipatory-queue.ts`).
+   * path (`src/core/delivery/anticipatory-queue.ts`).
    */
   readonly deferAnticipatoryRefresh?: (request: {
     readonly sessionId: string;
@@ -224,6 +226,29 @@ export function isBrainFeedbackToolName(name: string | undefined): boolean {
 }
 
 const BRAIN_FEEDBACK_TOOL = "brain_feedback";
+
+/**
+ * The ambient guardrails of `vault` as the fact router takes them, read
+ * through the settings group of a policy handle opened at this point
+ * (`loadGuardrailsConfigSafe`: the defaults when the settings file is
+ * absent, the named error when it cannot be read).
+ */
+async function ambientGuardrails(
+  vault: string,
+  configPath: string,
+): Promise<{ readonly ambientWriteback: boolean; readonly ambientTtlDays: number }> {
+  const { openPolicy } = await import("./policy/index.ts");
+  const policy = openPolicy({ vault, configPath });
+  try {
+    const guardrails = (await policy.settings()).loadGuardrailsConfigSafe(vault, configPath);
+    return {
+      ambientWriteback: guardrails.ambient_writeback,
+      ambientTtlDays: guardrails.ambient_ttl_days,
+    };
+  } finally {
+    policy.close();
+  }
+}
 
 /**
  * Whether capturing this event may need the signal dedup index - the
@@ -463,8 +488,10 @@ export async function captureSessionLifecycleEvent(
       const routed = routeExtractedFacts(
         vault,
         {
+          ...(await ambientGuardrails(vault, opts.configPath)),
           host: FACT_ROUTE_HOST,
           platformDirsEnv: opts.platformDirsEnv,
+          warn: opts.warn,
           facts,
           agent: capturingAgent,
           now,
@@ -556,8 +583,10 @@ export async function captureSessionLifecycleEvent(
           const routed = routeExtractedFacts(
             vault,
             {
+              ...(await ambientGuardrails(vault, opts.configPath)),
               host: FACT_ROUTE_HOST,
               platformDirsEnv: opts.platformDirsEnv,
+              warn: opts.warn,
               facts,
               agent: capturingAgent,
               now,
@@ -1009,7 +1038,15 @@ function emitSignal(
   const sessionRef = sessionReference(payload);
   let result: ReturnType<typeof writeSignal>;
   try {
-    result = writeSignalFor(vault, payload, now, signal, sessionRef, opts.platformDirsEnv);
+    result = writeSignalFor(
+      vault,
+      payload,
+      now,
+      signal,
+      sessionRef,
+      opts.platformDirsEnv,
+      opts.warn,
+    );
   } catch (err) {
     // A fail-open caller (the hook) counts the refused write and the
     // capture goes on; the signal is not created. Anyone else gets the
@@ -1030,6 +1067,7 @@ function writeSignalFor(
   signal: SignalPayload,
   sessionRef: string,
   platformDirsEnv: PlatformDirsEnv,
+  warn: ((path: string, field: string, message: string) => void) | undefined,
 ): ReturnType<typeof writeSignal> {
   return writeSignal(
     vault,
@@ -1051,7 +1089,7 @@ function writeSignalFor(
       // (`record-origin.ts`); a payload without them stamps neither.
       origin: recordOriginOf(payload.cwd, vault, payload.sessionId),
     },
-    { platformDirsEnv },
+    { platformDirsEnv, warn },
   );
 }
 

@@ -6,19 +6,20 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { deriveFact } from "../../../src/core/brain/derived-fact.ts";
-import { regenerateLessons } from "../../../src/core/brain/lessons.ts";
-import { compiledDigestPath } from "../../../src/core/brain/compiled-digest-path.ts";
+import { deriveFact } from "../../../src/core/claims/derived-fact.ts";
+import { regenerateLessons } from "../../../src/core/rules/lessons.ts";
+import { compiledDigestPath } from "../../../src/core/rules/compiled-digest-path.ts";
 import { brainConfigExists, loadBrainConfigDetailed } from "../../../src/core/brain/policy/load.ts";
 import { readBrainSettingsFromStore } from "../../../src/core/brain/policy/settings-source.ts";
 import {
   listBrainSettings,
   setBrainSetting,
 } from "../../../src/core/brain/policy/settings-write.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { existsSync } from "node:fs";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
 import { brainTreeDigest, partitionRecords } from "./store-only/fixtures.ts";
+import { unconfirmedWindowDays } from "../../helpers/policy-capabilities.ts";
 
 let env: StoreEnv | null = null;
 afterEach(() => {
@@ -70,6 +71,7 @@ describe("a missing config path refuses by name", () => {
         env!.vault,
         { slug: "s", topic: "t", principle: "p", premises: ["pref-a"], level: "deduced" },
         {
+          unconfirmedWindowDays: unconfirmedWindowDays(env!.vault, MISSING),
           now: new Date("2026-12-01T00:00:00Z"),
           platformDirsEnv: processDirsEnv(),
           host: {

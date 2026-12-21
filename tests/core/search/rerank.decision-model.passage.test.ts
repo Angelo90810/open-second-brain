@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 /**
  * What a decision-model rerank passage carries: the note title and its declared `status` / `updated` beside
  * the clipped chunk text, frontmatter-only chunks left out, and injection
@@ -11,7 +12,7 @@ import { join } from "node:path";
 
 import { applyCrossEncoderRerank } from "../../../src/core/search/rerank/index.ts";
 import { indexVault } from "../../../src/core/search/indexer.ts";
-import { resolveSearchConfig } from "../../../src/core/search/index.ts";
+import { resolveSearchConfig } from "../../../src/core/search/search-config.ts";
 import { search } from "../../../src/core/search/search.ts";
 import { listDecisionModelCalls } from "../../../src/core/decision-model/record.ts";
 import { RERANK_QUESTIONS } from "../../../src/core/decision-model/questions.ts";
@@ -27,7 +28,7 @@ import {
 } from "../../helpers/fake-decision-provider.ts";
 import { createTempVault, writeMd } from "../../helpers/search-fixtures.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { hostReindexStartInput } from "../../helpers/reindex-start-input.ts";
 
 const dirs: string[] = [];
@@ -100,6 +101,8 @@ describe("passage fields", () => {
       resolvePrivateRegions: NO_REGIONS,
       resolveMeta: (path) =>
         path === "note-0.md" ? { status: "archived", updated: "2024-01-02" } : null,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     const passages = passagesOf(provider);
     expect(passages["P0"]).toEqual({
@@ -120,6 +123,8 @@ describe("passage fields", () => {
       resolveVisibility: PUBLIC,
       resolvePrivateRegions: (path) =>
         path === "note-0.md" ? ["<private>\ncodename bluebird\n</private>"] : [],
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(Object.values(passagesOf(provider)).map((p) => p["title"])).toEqual(["Note 1"]);
     expect(JSON.stringify(provider.requests[0]!.state)).not.toContain("bluebird");
@@ -135,6 +140,8 @@ describe("passage fields", () => {
       resolveVisibility: (path) => (path === "note-0.md" ? ["private"] : []),
       resolvePrivateRegions: NO_REGIONS,
       resolveMeta: () => ({ status: "draft" }),
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     const sent = JSON.stringify(provider.requests[0]!.state);
     expect(sent).not.toContain("Hidden plans");
@@ -159,6 +166,8 @@ describe("frontmatter-only chunks", () => {
       decisionProvider: provider,
       resolveVisibility: PUBLIC,
       resolvePrivateRegions: NO_REGIONS,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     const passages = passagesOf(provider);
     expect(Object.values(passages).map((p) => p["text"])).toEqual([
@@ -180,6 +189,8 @@ describe("injection questions", () => {
       decisionProvider: provider,
       resolveVisibility: PUBLIC,
       resolvePrivateRegions: NO_REGIONS,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(Object.keys(provider.requests[0]!.questions).toSorted()).toEqual(["rel_0", "rel_1"]);
     expect(listDecisionModelCalls(vault)[0]!.payload["injection_suspected"]).toBeUndefined();
@@ -194,6 +205,8 @@ describe("injection questions", () => {
       decisionProvider: provider,
       resolveVisibility: PUBLIC,
       resolvePrivateRegions: NO_REGIONS,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(Object.keys(provider.requests[0]!.questions).toSorted()).toEqual([
       "inj_0",

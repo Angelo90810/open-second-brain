@@ -5,7 +5,8 @@
  * five forms plus literal `require()` calls and `mock.module` paths,
  * whole-path references, re-keyed declarations. It then proves the
  * staged tree (no stale importer, the mapped graph equal) and only
- * then writes: new files first, edited files next, old paths last.
+ * then writes: new files first, edited files next, old paths last, and
+ * removes the directories the old paths leave empty.
  * No shim is created.
  */
 
@@ -24,11 +25,13 @@ import { isRelativeSpecifier } from "../boundaries/resolve.ts";
 import { ENTRY_FILES, TreeFacts, isPlanSource } from "./classify.ts";
 import { workingFiles } from "./derive.ts";
 import {
+  assembledPathNames,
   CODE_ROOTS,
   directMovedBytes,
-  joinedPaths,
+  JoinRunLimitError,
   mappedPath,
   prefixLines,
+  relativePathNames,
   rekeyedDeclarationText,
   requireSites,
   resolvedLoose,
@@ -43,6 +46,7 @@ import {
   isTestSource,
   mappedText,
   mockEdits,
+  namedDirectories,
   namesWholePath,
   patchHeaderEdits,
   referenceFiles,
@@ -101,6 +105,7 @@ function emptyReport(dryRun: boolean): Report {
     followUp: [],
     resources: [],
     prefixes: [],
+    removedDirectories: [],
   };
 }
 
@@ -412,6 +417,17 @@ function assembleReport(
   };
 }
 
+/** The structured refusal of a join call that expands past the run limit. */
+function joinLimitRefusal(error: JoinRunLimitError, dryRun: boolean): RunResult {
+  return {
+    exitCode: EXIT_REFUSED,
+    report: {
+      ...emptyReport(dryRun),
+      refusals: [{ from: error.path, code: "unresolved-reference", detail: error.message }],
+    },
+  };
+}
+
 /** Run the direct relocation. Never throws for anything a plan or a tree holds. */
 export function runDirect(options: DirectOptions): RunResult {
   const read = readDirectPlan(options.planFile);
@@ -457,19 +473,29 @@ export function runDirect(options: DirectOptions): RunResult {
       },
     };
   }
-  const outcome = computeDirect(options.root, facts, workspace, plan);
-  const pending = others.map(({ label, plan: other }) => ({
-    label,
-    pending:
-      other.kind === "direct"
-        ? pendingDirect(
-            other.plan,
-            computeDirect(options.root, facts, new Workspace(options.root), other.plan),
-          )
-        : pendingOutcome(computePlan(facts, other.plan, "move")),
-  }));
+  let outcome: DirectOutcome;
+  let pending: Array<{ readonly label: string; readonly pending: PendingRun }>;
+  try {
+    outcome = computeDirect(options.root, facts, workspace, plan);
+    pending = others.map(({ label, plan: other }) => ({
+      label,
+      pending:
+        other.kind === "direct"
+          ? pendingDirect(
+              other.plan,
+              computeDirect(options.root, facts, new Workspace(options.root), other.plan),
+            )
+          : pendingOutcome(computePlan(facts, other.plan, "move")),
+    }));
+  } catch (error) {
+    if (error instanceof JoinRunLimitError) return joinLimitRefusal(error, options.dryRun);
+    throw error;
+  }
   const { rows, log, importers, prefixes } = outcome;
   const refusals = [...outcome.refusals, ...overlapRefusals(pendingDirect(plan, outcome), pending)];
+  // The directories the old paths leave empty are named by a dry run and
+  // removed by a real one after its writes.
+  const directories = refusals.length === 0 ? workspace.emptiedDirectories() : [];
   const report = assembleReport(
     options,
     rows,
@@ -482,8 +508,20 @@ export function runDirect(options: DirectOptions): RunResult {
     facts,
   );
   if (refusals.length > 0) return { exitCode: EXIT_REFUSED, report };
-  if (!options.dryRun) workspace.apply();
-  return { exitCode: EXIT_OK, report };
+  if (options.dryRun) {
+    return {
+      exitCode: EXIT_OK,
+      report: { ...report, removedDirectories: sortedUnique(directories) },
+    };
+  }
+  workspace.apply();
+  return {
+    exitCode: EXIT_OK,
+    report: {
+      ...report,
+      removedDirectories: sortedUnique(workspace.removeDirectories(directories)),
+    },
+  };
 }
 
 /** What one direct plan would do to the tree, computed in memory. */
@@ -656,7 +694,9 @@ function computeDirect(
     const resourceDestinations = new Set(resourceTargets.values());
     // The plan names a moved file by its old path; its staged copy stands
     // at the new one.
-    const planPathOf = new Map(plan.moves.map((move) => [move.to, move.from]));
+    const planPathOf = new Map(
+      [...plan.moves, ...plan.resources].map((move) => [move.to, move.from] as const),
+    );
     const isManual = (path: string): boolean => manualSet.has(planPathOf.get(path) ?? path);
     for (const path of referenceFiles(workspace, facts.referenceCandidates())) {
       if (resourceDestinations.has(path) || targetsAll.has(path)) continue;
@@ -691,21 +731,42 @@ function computeDirect(
         const stagedText = stagedBytes === null ? null : textOf(stagedBytes);
         if (stagedText !== null) {
           const stagedSource = parseSource(path, stagedText);
-          for (const joined of new Set(joinedPaths(stagedSource))) {
-            if (targetsAll.has(joined)) {
-              refusals.push({
-                from: path,
-                code: "unresolved-reference",
-                detail: `${path} assembles ${joined} from segments and is not listed as manual`,
-              });
+          const unresolved = new Map<string, string>();
+          // The old paths still stand here, so a directory named by a
+          // literal or a run wins over a file the loader would reach.
+          const stands = (candidate: string): boolean => workspace.diskKind(candidate) !== "absent";
+          for (const { value, target } of relativePathNames(
+            path,
+            stagedSource,
+            targetsAll,
+            stands,
+          )) {
+            if (!unresolved.has(target)) {
+              unresolved.set(
+                target,
+                `${path} names ${target} by the relative path ${value} and is not listed as manual`,
+              );
             }
           }
-          for (const named of sourceRelativeNames(stagedSource, targetsAll)) {
-            refusals.push({
-              from: path,
-              code: "unresolved-reference",
-              detail: `${path} names ${named} relative to ${SOURCE_PREFIX} and is not listed as manual`,
-            });
+          for (const { target } of assembledPathNames(path, stagedSource, targetsAll, stands)) {
+            if (!unresolved.has(target)) {
+              unresolved.set(
+                target,
+                `${path} assembles ${target} from segments and is not listed as manual`,
+              );
+            }
+          }
+          const isFile = (candidate: string): boolean => workspace.kind(candidate) === "file";
+          for (const named of sourceRelativeNames(path, stagedSource, targetsAll, isFile)) {
+            if (!unresolved.has(named)) {
+              unresolved.set(
+                named,
+                `${path} names ${named} relative to ${SOURCE_PREFIX} and is not listed as manual`,
+              );
+            }
+          }
+          for (const detail of unresolved.values()) {
+            refusals.push({ from: path, code: "unresolved-reference", detail });
           }
         }
       }
@@ -713,6 +774,25 @@ function computeDirect(
     rekeyDeclarations(root, facts, workspace, targetsAll, resourceEnds, log, refusals);
     for (const move of freshMoves) workspace.delete(move.from);
     for (const resource of freshResources) workspace.delete(resource.from);
+    // A directory the run empties has no destination to be rewritten to: a
+    // reference file outside the code that names it is edited by hand. A
+    // code file that names one gets a `prefix` line instead.
+    const emptied = workspace.emptiedDirectories();
+    if (emptied.length > 0) {
+      for (const path of referenceFiles(workspace, facts.referenceCandidates())) {
+        if (path.endsWith(".ts") || isManual(path)) continue;
+        const bytes = workspace.read(path);
+        const text = bytes === null ? null : textOf(bytes);
+        if (text === null) continue;
+        for (const directory of namedDirectories(text, emptied, path)) {
+          refusals.push({
+            from: path,
+            code: "unresolved-reference",
+            detail: `${path} names the vacated directory ${directory} and is not listed as manual`,
+          });
+        }
+      }
+    }
   }
   const prefixes =
     refusals.length === 0 ? prefixLines(root, workspace, facts, plan, targetsAll) : [];

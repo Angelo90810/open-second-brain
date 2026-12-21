@@ -32,19 +32,20 @@
  * `source-trust-existence.test.ts`.
  */
 
-import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
+import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootstrapBrain } from "../../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../../src/core/install/init.ts";
 import { atomicWriteFileSync } from "../../../../src/core/fs-atomic.ts";
-import { getEntity, listEntities } from "../../../../src/core/brain/entities/registry.ts";
-import { BRAIN_ENTITY_STATUS } from "../../../../src/core/brain/entities/types.ts";
-import { intakeExtraction } from "../../../../src/core/brain/intake/extract-intake.ts";
-import { classifySourceOrigin } from "../../../../src/core/brain/intake/source-trust.ts";
-import { INTAKE_TRUST } from "../../../../src/core/brain/trust/untrusted-provenance.ts";
+import { getEntity, listEntities } from "../../../../src/core/claims/entities/registry.ts";
+import { BRAIN_ENTITY_STATUS } from "../../../../src/core/claims/entities/types.ts";
+import { intakeExtraction } from "../../../../src/core/sources/intake/extract-intake.ts";
+import { classifySourceOrigin } from "../../../../src/core/sources/intake/source-trust.ts";
+import { INTAKE_TRUST } from "../../../../src/core/rules/trust/untrusted-provenance.ts";
 import { NER_TOOLS } from "../../../../src/mcp/brain/ner-tools.ts";
 import { MCPError } from "../../../../src/mcp/protocol.ts";
 import type { ServerContext } from "../../../../src/mcp/tool-contract.ts";
@@ -152,7 +153,7 @@ describe("classifySourceOrigin - a colon in a filename is not a scheme", () => {
 
 describe("intakeExtraction derives trust from the source it was given", () => {
   test("a cited source outside the vault quarantines even when no trust is declared", () => {
-    intakeExtraction(vault, EXTRACTION, {
+    intakeExtraction(vault, EXTRACTION, SNAPSHOT_GATE, {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "claude",
       now: NOW,
@@ -165,7 +166,7 @@ describe("intakeExtraction derives trust from the source it was given", () => {
 
   test("one untrusted source among several makes the whole intake untrusted", () => {
     seed("Articles/primer.md");
-    intakeExtraction(vault, EXTRACTION, {
+    intakeExtraction(vault, EXTRACTION, SNAPSHOT_GATE, {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "claude",
       now: NOW,
@@ -185,7 +186,7 @@ describe("intakeExtraction derives trust from the source it was given", () => {
   // argument - which is the switch this whole unit refuses to hand over.
   test("the trust the intake committed under is reported back to its caller", () => {
     seed("Articles/primer.md");
-    const res = intakeExtraction(vault, EXTRACTION, {
+    const res = intakeExtraction(vault, EXTRACTION, SNAPSHOT_GATE, {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "claude",
       now: NOW,

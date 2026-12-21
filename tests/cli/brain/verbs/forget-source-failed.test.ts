@@ -9,15 +9,16 @@
  * paths in text mode, and exits 1 when any failure was collected.
  */
 
-import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
+import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { cmdBrainForgetSource } from "../../../../src/cli/brain/verbs/forget-source.ts";
-import { bootstrapBrain } from "../../../../src/core/brain/init.ts";
-import { ingestSource } from "../../../../src/core/brain/ingest/ingest.ts";
+import { bootstrapBrain } from "../../../../src/core/install/init.ts";
+import { ingestSource } from "../../../../src/core/sources/ingest/ingest.ts";
 import { resetVaultIdentityPins } from "../../../../src/core/brain/vault-identity.ts";
 import { atomicWriteFileSync } from "../../../../src/core/fs-atomic.ts";
 import { CHMOD_CANNOT_DENY } from "../../../helpers/platform.ts";
@@ -47,6 +48,7 @@ beforeEach(() => {
       summary: "Benchmark import summary.",
       extraction: { entities: [{ category: "concept", name: "BenchWidget" }] },
     },
+    SNAPSHOT_GATE,
     {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "tester",

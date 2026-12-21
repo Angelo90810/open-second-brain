@@ -10,13 +10,14 @@
  * ruling 2.4 on the WP17 report, `html-session-start.test.ts`).
  */
 import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { loadedBoardPageStep } from "../../helpers/board-page-step.ts";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { runBoardAction } from "../../../src/core/board/actions.ts";
-import * as htmlState from "../../../src/core/board/html-state.ts";
-import { publishBoardHtml, readHtmlStamp } from "../../../src/core/board/html-state.ts";
+import * as htmlState from "../../../src/core/pages/html-state.ts";
+import { publishBoardHtml, readHtmlStamp } from "../../../src/core/pages/html-state.ts";
 import * as projection from "../../../src/core/board/projection.ts";
 import * as boardRead from "../../../src/core/board/read.ts";
 import { withViewPass } from "../../../src/core/view/dream-view-step.ts";
@@ -170,7 +171,12 @@ describe("a board command rewrites the page while it exists", () => {
       trigger: "session-start",
       configPath: env.configPath,
     });
-    runAutoViewPass({ pulse: PULSE_VIEW_OPERATIONS, trigger: "dream", configPath: env.configPath });
+    runAutoViewPass({
+      pulse: PULSE_VIEW_OPERATIONS,
+      trigger: "dream",
+      configPath: env.configPath,
+      boardPage: loadedBoardPageStep(),
+    });
     const paths = pagePaths(handle(env.storeRoot));
     expect(existsSync(paths.page)).toBe(false);
     expect(existsSync(paths.stamp)).toBe(false);
@@ -230,6 +236,7 @@ describe("the session start and the dream pass", () => {
       { configPath: e.configPath } as DreamOptions,
       undefined,
       PULSE_VIEW_OPERATIONS,
+      loadedBoardPageStep(),
     );
     expect(page(paths)).toContain("Added before the dream pass");
     expect(page(paths)).toContain("Pledge synced from the other machine");
@@ -261,6 +268,7 @@ describe("the session start and the dream pass", () => {
     runAutoViewPass({
       pulse: PULSE_VIEW_OPERATIONS,
       trigger: "dream",
+      boardPage: loadedBoardPageStep(),
       configPath: e.configPath,
       budgetMs: -1,
     });
@@ -277,6 +285,7 @@ describe("the session start and the dream pass", () => {
       const result = runAutoViewPass({
         pulse: PULSE_VIEW_OPERATIONS,
         trigger: "dream",
+        boardPage: loadedBoardPageStep(),
         configPath: e.configPath,
       });
       expect(result?.status).not.toBe("error");
@@ -286,6 +295,7 @@ describe("the session start and the dream pass", () => {
         runAutoViewPass({
           pulse: PULSE_VIEW_OPERATIONS,
           trigger: "dream",
+          boardPage: loadedBoardPageStep(),
           configPath: e.configPath,
         });
       });
@@ -300,6 +310,7 @@ describe("the session start and the dream pass", () => {
       runAutoViewPass({
         pulse: PULSE_VIEW_OPERATIONS,
         trigger: "dream",
+        boardPage: loadedBoardPageStep(),
         configPath: env.configPath,
       });
       for (const spy of spies) expect(spy).not.toHaveBeenCalled();
@@ -319,6 +330,7 @@ describe("the session start and the dream pass", () => {
       const result = runAutoViewPass({
         pulse: PULSE_VIEW_OPERATIONS,
         trigger: "dream",
+        boardPage: loadedBoardPageStep(),
         configPath: e.configPath,
         budgetMs,
       });
@@ -352,9 +364,9 @@ describe("one writer (design D29 I5)", () => {
     );
     const rel = (path: string): string => relative(REPO, path).split("\\").join("/");
     expect(naming.map(rel).toSorted()).toEqual([
-      "src/core/board/html-paths.ts",
-      "src/core/board/html-state.ts",
       "src/core/install/ownership.ts",
+      "src/core/pages/html-paths.ts",
+      "src/core/pages/html-state.ts",
       "src/core/store/partition-leave.ts",
       "src/core/store/store-paths.ts",
     ]);
@@ -363,7 +375,7 @@ describe("one writer (design D29 I5)", () => {
     for (const named of [
       "src/core/store/partition-leave.ts",
       "src/core/install/ownership.ts",
-      "src/core/board/html-paths.ts",
+      "src/core/pages/html-paths.ts",
     ]) {
       expect(readFileSync(join(REPO, named), "utf8")).not.toMatch(
         /writeFileSync|writeSync|openSync|renameSync|renameWithRetry|atomicWrite|appendFileSync|copyFileSync/u,
@@ -374,8 +386,8 @@ describe("one writer (design D29 I5)", () => {
       (path) =>
         !path.endsWith("render-html.ts") && /renderBoardHtml\(/u.test(readFileSync(path, "utf8")),
     );
-    expect(callers.map(rel)).toEqual(["src/core/board/html-state.ts"]);
-    const state = readFileSync(join(REPO, "src/core/board/html-state.ts"), "utf8");
+    expect(callers.map(rel)).toEqual(["src/core/pages/html-state.ts"]);
+    const state = readFileSync(join(REPO, "src/core/pages/html-state.ts"), "utf8");
     const body = state.slice(state.indexOf("export function publishBoardHtml("));
     const end = body.indexOf("\n}\n");
     expect(state.split("renderBoardHtml(").length - 1).toBe(1);

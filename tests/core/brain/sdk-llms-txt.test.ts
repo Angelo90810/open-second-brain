@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * SDK llms-txt export surface (facade test).
@@ -9,14 +10,14 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * The string form keeps its exact behavior: same text, no report.
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createBrain } from "../../../src/core/brain/sdk.ts";
-import { writePreference } from "../../../src/core/brain/preference.ts";
+import { writePreference } from "../../../src/core/rules/preference.ts";
 
 let vault: string;
 
@@ -61,7 +62,7 @@ describe("createBrain llms-txt export", () => {
     seed("reserved", "Reserved principle");
     stampMarker("reserved", "access: private");
 
-    const brain = createBrain(vault, defaultConfigPath());
+    const brain = createBrain(vault, defaultConfigPath(), () => SNAPSHOT_GATE);
     const detail = brain.exportPreferencesLlmsTxtDetailed();
     expect(detail.text).toContain("pref-open");
     expect(detail.text).toContain("Open principle");
@@ -76,14 +77,18 @@ describe("createBrain llms-txt export", () => {
     seed("reserved", "Reserved principle");
     stampMarker("reserved", "access: private");
 
-    const brain = createBrain(vault, defaultConfigPath());
+    const brain = createBrain(vault, defaultConfigPath(), () => SNAPSHOT_GATE);
     expect(brain.exportPreferencesLlmsTxt()).toBe(brain.exportPreferencesLlmsTxtDetailed().text);
     expect(brain.exportPreferencesLlmsTxt()).not.toContain("pref-reserved");
   });
 
   test("an unmarked vault omits nothing", () => {
     seed("plain", "Plain principle");
-    const detail = createBrain(vault, defaultConfigPath()).exportPreferencesLlmsTxtDetailed();
+    const detail = createBrain(
+      vault,
+      defaultConfigPath(),
+      () => SNAPSHOT_GATE,
+    ).exportPreferencesLlmsTxtDetailed();
     expect(detail.omitted).toEqual([]);
     expect(detail.text).toContain("pref-plain");
   });

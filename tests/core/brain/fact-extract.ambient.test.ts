@@ -13,29 +13,31 @@
  * config error.
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootstrapBrain } from "../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import { brainDirs } from "../../../src/core/brain/paths.ts";
 import { readLogDay } from "../../../src/core/brain/log-jsonl.ts";
-import { parseSignal, FACT_ROUTE_HOST } from "../../../src/core/brain/signal.ts";
+import { parseSignal, FACT_ROUTE_HOST } from "../../../src/core/rules/signal.ts";
 import { applyPending, listPending } from "../../../src/core/brain/pending.ts";
-import { filterExpired } from "../../../src/core/brain/expiration.ts";
-import { routeExtractedFacts, type ExtractedFact } from "../../../src/core/brain/fact-extract.ts";
+import { filterExpired } from "../../../src/core/rules/expiration.ts";
+import { routeExtractedFacts, type ExtractedFact } from "../../../src/core/claims/fact-extract.ts";
 import {
   BRAIN_GUARDRAIL_DEFAULTS,
   BrainConfigError,
   resolveGuardrails,
   validateBrainConfigDetailed,
-} from "../../../src/core/brain/policy.ts";
+} from "../../../src/core/brain/policy/config-exports.ts";
 import { parseBrainYaml } from "../../../src/core/brain/yaml-parse.ts";
 import type { DedupIndexEntry } from "../../../src/core/brain/dedup-hash.ts";
+import { ambientGuardrails } from "../../helpers/policy-capabilities.ts";
 
 let vault: string;
 let configHome: string;
@@ -100,6 +102,7 @@ function route(facts: ExtractedFact[], dedup: Map<string, DedupIndexEntry>, opts
   return routeExtractedFacts(
     vault,
     {
+      ...ambientGuardrails(vault, defaultConfigPath()),
       host: FACT_ROUTE_HOST,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -355,7 +358,7 @@ describe("routeExtractedFacts - ambient TTL", () => {
     writeVaultGuardrails("ambient_ttl_days: 30");
     route(DURABLE_FACTS, new Map(), { writeApprovalEnabled: true });
     const pending = listPending(vault).toSorted((a, b) => a.id.localeCompare(b.id));
-    const applied = applyPending(vault, pending[0]!.id);
+    const applied = applyPending(vault, pending[0]!.id, SNAPSHOT_GATE);
     expect(applied.path.startsWith(brainDirs(vault).inbox)).toBe(true);
     expect(parseSignal(applied.path).expiration_date).toBe(NOW_PLUS_30D);
   });

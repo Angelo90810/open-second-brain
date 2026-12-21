@@ -1,8 +1,10 @@
 import { test, expect, beforeEach, afterEach, describe } from "bun:test";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { freezeVault, unfreezeVault } from "../../../src/core/brain/policy/freeze.ts";
+import { VaultFrozenError } from "../../../src/core/brain/freeze-marker.ts";
 import { setSecret, secretsDir } from "../../../src/core/brain/secrets/store.ts";
 import { loadOrCreateKey } from "../../../src/core/brain/secrets/crypto.ts";
 import {
@@ -11,7 +13,7 @@ import {
   SecretStoreKeyfileMissingError,
   SecretStoreLockedError,
 } from "../../../src/core/brain/secrets/envelope.ts";
-import { resolveSearchConfig } from "../../../src/core/search/index.ts";
+import { resolveSearchConfig } from "../../../src/core/search/search-config.ts";
 import {
   loadProviderRegistry,
   addProviderProfile,
@@ -22,10 +24,10 @@ import {
   RESERVED_PROVIDER_NAMES,
 } from "../../../src/core/search/embeddings/registry.ts";
 import { SearchError } from "../../../src/core/search/types.ts";
-import { SecretReferenceError } from "../../../src/core/secret-ref.ts";
+import { SecretReferenceError } from "../../../src/core/brain/secrets/secret-ref.ts";
 import { fakeCredential } from "../../helpers/fake-credentials.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 const NIM_KEY = fakeCredential("secret-", "123");
 
@@ -50,6 +52,21 @@ const nim = {
 
 test("empty vault has an empty registry", () => {
   expect(loadProviderRegistry(vault)).toEqual([]);
+});
+
+test("add and remove refuse a frozen vault, then write the same bytes when healthy", () => {
+  freezeVault(vault, { agent: "@test", deviceProvider: () => "dev-a", reason: "hold" });
+  expect(() => addProviderProfile(vault, nim)).toThrow(VaultFrozenError);
+  expect(existsSync(providerRegistryPath(vault))).toBe(false);
+  unfreezeVault(vault, { agent: "@test" });
+  addProviderProfile(vault, nim);
+  const recorded = readFileSync(providerRegistryPath(vault), "utf8");
+  expect(recorded).toBe(JSON.stringify([nim], null, 2) + "\n");
+  freezeVault(vault, { agent: "@test", deviceProvider: () => "dev-a", reason: "hold" });
+  expect(() => removeProviderProfile(vault, "nvidia-nim")).toThrow(VaultFrozenError);
+  expect(readFileSync(providerRegistryPath(vault), "utf8")).toBe(recorded);
+  unfreezeVault(vault, { agent: "@test" });
+  expect(removeProviderProfile(vault, "nvidia-nim").removed).toBe(true);
 });
 
 test("add -> list -> get -> remove round-trips a profile", () => {

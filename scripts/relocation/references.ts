@@ -6,10 +6,16 @@
  */
 
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import ts from "typescript";
 
 import { BASELINE_DIR } from "../boundaries/entries.ts";
+import {
+  createRequireNames,
+  loadsFirstArgument,
+  memberAccess,
+  skipParentheses,
+} from "../boundaries/imports.ts";
 import { isRelativeSpecifier } from "../boundaries/resolve.ts";
 import { SOURCE_PREFIX } from "../boundaries/units.ts";
 import {
@@ -20,6 +26,7 @@ import {
   parseSource,
   relativeSpecifier,
   loadedCandidate,
+  specifierSites,
   stringLiteralSpan,
   type TextEdit,
 } from "./syntax.ts";
@@ -146,33 +153,386 @@ function escapeRegExp(text: string): string {
 const PATH_BEFORE = "[A-Za-z0-9_./-]";
 
 /**
+ * What continues a path when it stands after it: a name, a directory, an
+ * extension or the separator a JSON string writes.
+ */
+const PATH_AFTER = "[A-Za-z0-9_/-]|\\.[A-Za-z0-9]|\\\\/";
+
+/** The same two tests, each at one position of a text. */
+const CHARACTER_BEFORE = new RegExp(PATH_BEFORE, "y");
+const CHARACTER_AFTER = new RegExp(PATH_AFTER, "y");
+
+/**
  * A pattern that finds a repository-relative path as a whole path: not
  * preceded by a letter, digit or one of `_./-`, or preceded by `./`
  * that itself starts a path, and not followed by a letter, digit, one
- * of `_/-` or a dot followed by a letter or digit. A match covers the
+ * of `_/-`, a dot followed by a letter or digit, or the escaped
+ * separator `\/` a JSON string writes. A match covers the
  * path alone, so a leading `./` stays as written.
  */
 export function wholePathPattern(path: string): RegExp {
   return new RegExp(
-    `(?:(?<!${PATH_BEFORE})|(?<=(?<!${PATH_BEFORE})\\./))${escapeRegExp(path)}(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9])`,
+    `(?:(?<!${PATH_BEFORE})|(?<=(?<!${PATH_BEFORE})\\./))${escapeRegExp(path)}(?!${PATH_AFTER})`,
     "g",
   );
+}
+
+/** The length of the `//` or `/*` that opens a comment token. */
+const COMMENT_OPEN_LENGTH = 2;
+
+/** The closing delimiter of a block comment. */
+const BLOCK_COMMENT_CLOSE = "*/";
+
+/** What replaces a masked string literal in the raw text of a JSON file. */
+const MASK = " ";
+
+/** The kinds of template token a stray backtick opens in a JSON text. */
+const TEMPLATE_KINDS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+  ts.SyntaxKind.TemplateHead,
+]);
+
+/** The text a template token holds, without the backticks or braces that delimit it. */
+function templateText(token: string): string {
+  const start = token.startsWith("`") ? 1 : 0;
+  let end = token.length;
+  if (token.endsWith("${")) end -= 2;
+  else if (token.endsWith("`")) end -= 1;
+  return token.slice(start, end);
+}
+
+/**
+ * The texts of a JSON document that may name a path: the decoded values
+ * of its strings, the text of its comments without their delimiters,
+ * and its raw text with every string literal masked out. An escaped
+ * separator is read from the decoded string, a comment is not hidden
+ * by its delimiters, and unquoted text is still checked.
+ */
+function jsonReferenceTexts(text: string): string[] {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    text,
+  );
+  const texts: string[] = [];
+  const strings: Array<{ readonly start: number; readonly end: number }> = [];
+  for (let kind = scanner.scan(); kind !== ts.SyntaxKind.EndOfFileToken; kind = scanner.scan()) {
+    if (kind === ts.SyntaxKind.StringLiteral) {
+      texts.push(scanner.getTokenValue());
+      strings.push({ start: scanner.getTokenStart(), end: scanner.getTokenEnd() });
+      continue;
+    }
+    if (TEMPLATE_KINDS.has(kind)) {
+      texts.push(...jsonReferenceTexts(templateText(scanner.getTokenText())));
+      strings.push({ start: scanner.getTokenStart(), end: scanner.getTokenEnd() });
+      continue;
+    }
+    if (
+      kind !== ts.SyntaxKind.SingleLineCommentTrivia &&
+      kind !== ts.SyntaxKind.MultiLineCommentTrivia
+    ) {
+      continue;
+    }
+    const comment = scanner.getTokenText();
+    if (kind === ts.SyntaxKind.SingleLineCommentTrivia)
+      texts.push(comment.slice(COMMENT_OPEN_LENGTH));
+    else if (comment.endsWith(BLOCK_COMMENT_CLOSE)) {
+      texts.push(comment.slice(COMMENT_OPEN_LENGTH, -BLOCK_COMMENT_CLOSE.length));
+    } else texts.push(comment.slice(COMMENT_OPEN_LENGTH));
+  }
+  const raw: string[] = [];
+  let cursor = 0;
+  for (const span of strings) {
+    raw.push(text.slice(cursor, span.start), MASK);
+    cursor = span.end;
+  }
+  raw.push(text.slice(cursor));
+  texts.push(raw.join(""));
+  return texts;
+}
+
+/**
+ * The directories of `directories` that `text` names as a whole path, by
+ * the rule of the whole-path pattern, with or without one trailing `/`;
+ * a path below one of them does not name it. A `.json` file tests the
+ * decoded values of its strings, the text of its comments and its raw
+ * text outside strings.
+ */
+export function namedDirectories(
+  text: string,
+  directories: ReadonlyArray<string>,
+  path: string,
+): string[] {
+  if (directories.length === 0) return [];
+  const alternatives = directories
+    .toSorted((a, b) => b.length - a.length || compareCodeUnits(a, b))
+    .map(escapeRegExp)
+    .join("|");
+  const pattern = new RegExp(
+    `(?:(?<!${PATH_BEFORE})|(?<=(?<!${PATH_BEFORE})\\./))(${alternatives})/?(?!${PATH_AFTER})`,
+    "g",
+  );
+  const named = new Set<string>();
+  const sources = path.endsWith(".json") ? jsonReferenceTexts(text) : [text];
+  for (const source of sources) {
+    for (const match of source.matchAll(pattern)) named.add(match[1]!);
+  }
+  return [...named].toSorted(compareCodeUnits);
+}
+
+/** Whether the character at `index` of `text` continues a path that stands before it. */
+function continuesBefore(text: string, index: number): boolean {
+  CHARACTER_BEFORE.lastIndex = index;
+  return CHARACTER_BEFORE.test(text);
+}
+
+/** Whether a whole path starts at `index` of `text`, by the rule of the whole-path pattern. */
+function startsPath(text: string, index: number): boolean {
+  if (index === 0 || !continuesBefore(text, index - 1)) return true;
+  // A `./` stands before a path when no path character stands before the dot.
+  return (
+    text[index - 2] === "." &&
+    text[index - 1] === "/" &&
+    (index === 2 || !continuesBefore(text, index - 3))
+  );
+}
+
+/** Whether a whole path ends at `index` of `text`, by the rule of the whole-path pattern. */
+function endsPath(text: string, index: number): boolean {
+  if (index === text.length) return true;
+  CHARACTER_AFTER.lastIndex = index;
+  return !CHARACTER_AFTER.test(text);
+}
+
+/** A part of a text between two positions that is a whole path. */
+export interface WholePathSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * Every span of `text` that is a whole path, by the rule the whole-path
+ * pattern holds a reference file to: a path starts at the text or after
+ * a character that does not continue a path, a `./` that starts one
+ * included, and ends at the text or before a character that does not
+ * continue one. A fragment, a query, a line number, more text after a
+ * path or other text before it does not hide it; a longer path, another
+ * extension or a name that starts with it does not pass for it. At a
+ * start the longest span comes first, and a span longer than `longest`
+ * is left out.
+ */
+export function wholePathSpans(text: string, longest: number = text.length): WholePathSpan[] {
+  const starts: number[] = [];
+  const ends: number[] = [];
+  for (let index = 0; index <= text.length; index += 1) {
+    if (startsPath(text, index)) starts.push(index);
+    if (index > 0 && endsPath(text, index)) ends.push(index);
+  }
+  const spans: WholePathSpan[] = [];
+  let upper = 0;
+  for (const start of starts) {
+    while (upper < ends.length && ends[upper]! <= start + longest) upper += 1;
+    for (let position = upper - 1; position >= 0; position -= 1) {
+      const end = ends[position]!;
+      if (end <= start) break;
+      spans.push({ start, end });
+    }
+  }
+  return spans;
+}
+
+/**
+ * A test for whether a span lies strictly inside one of `outers`: an
+ * outer that starts before it and ends at or after it, or one that shares
+ * its start and ends after it. Starts are indexed once, so each query
+ * takes logarithmic time instead of scanning every outer.
+ */
+function strictContainment(outers: ReadonlyArray<WholePathSpan>): (span: WholePathSpan) => boolean {
+  if (outers.length === 0) return () => false;
+  const maxEndAtStart = new Map<number, number>();
+  for (const outer of outers) {
+    const known = maxEndAtStart.get(outer.start);
+    maxEndAtStart.set(outer.start, known === undefined ? outer.end : Math.max(known, outer.end));
+  }
+  const starts = [...maxEndAtStart.keys()].toSorted((a, b) => a - b);
+  const prefixMaxEnds: number[] = [];
+  let running = -1;
+  for (const start of starts) {
+    running = Math.max(running, maxEndAtStart.get(start)!);
+    prefixMaxEnds.push(running);
+  }
+  return ({ start, end }) => {
+    let low = 0;
+    let high = starts.length - 1;
+    let found = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (starts[middle]! <= start) {
+        found = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    if (found < 0) return false;
+    if (starts[found]! < start) return prefixMaxEnds[found]! >= end;
+    const earlier = found > 0 ? prefixMaxEnds[found - 1]! : -1;
+    return earlier >= end || maxEndAtStart.get(start)! > end;
+  };
+}
+
+/**
+ * The spans of `text` that name one of `names` as a whole path. A span
+ * strictly inside a longer whole path whose text is in `complete` is left
+ * out: a destination that holds an old path as its prefix, such as a new
+ * name with more words after it, is complete and already updated, while a
+ * separate old-path occurrence elsewhere in the text is still found.
+ */
+export function namedWholePathSpans(
+  text: string,
+  longest: number,
+  names: ReadonlySet<string>,
+  complete: ReadonlySet<string>,
+): WholePathSpan[] {
+  const spans = wholePathSpans(text, longest);
+  const completions = spans.filter((span) => complete.has(text.slice(span.start, span.end)));
+  const inside = strictContainment(completions);
+  return spans.filter((span) => names.has(text.slice(span.start, span.end)) && !inside(span));
+}
+
+/**
+ * Every start of `text` that is a whole path, the longest first: what a
+ * literal that begins with a path may name.
+ */
+export function wholePathHeads(text: string): string[] {
+  const heads: string[] = [];
+  for (let end = text.length; end > 0; end -= 1) {
+    if (endsPath(text, end)) heads.push(text.slice(0, end));
+  }
+  return heads;
+}
+
+/** The members of `import.meta` that hold the importing file's location. */
+const FILE_LOCATION_MEMBERS: ReadonlySet<string> = new Set(["url", "filename", "path"]);
+
+/** The global that holds the path of the importing file. */
+const FILE_PATH_GLOBAL = "__filename";
+
+/** The URL constructor and the path functions that round-trip the importing file's location. */
+const URL_CONSTRUCTOR = "URL";
+const FILE_LOCATION_WRAPPERS: ReadonlySet<string> = new Set(["fileURLToPath", "pathToFileURL"]);
+
+/** Whether a meta property is `import.meta`. */
+function isImportMeta(node: ts.Expression): boolean {
+  return (
+    ts.isMetaProperty(node) &&
+    node.keywordToken === ts.SyntaxKind.ImportKeyword &&
+    node.name.text === "meta"
+  );
+}
+
+/** Whether an expression, parentheses looked through, is the importing file's location. */
+function isImportingFileLocation(node: ts.Expression): boolean {
+  const expression = skipParentheses(node);
+  if (ts.isIdentifier(expression)) return expression.text === FILE_PATH_GLOBAL;
+  const member = memberAccess(expression);
+  if (member !== null && isImportMeta(member.object)) {
+    return FILE_LOCATION_MEMBERS.has(member.name);
+  }
+  if (ts.isNewExpression(expression)) {
+    const args = expression.arguments;
+    if (args?.length !== 1) return false;
+    const callee = skipParentheses(expression.expression);
+    return (
+      ts.isIdentifier(callee) &&
+      callee.text === URL_CONSTRUCTOR &&
+      isImportingFileLocation(args[0]!)
+    );
+  }
+  if (ts.isCallExpression(expression) && expression.arguments.length === 1) {
+    const callee = skipParentheses(expression.expression);
+    const name = ts.isIdentifier(callee) ? callee.text : memberAccess(callee)?.name;
+    return (
+      name !== undefined &&
+      FILE_LOCATION_WRAPPERS.has(name) &&
+      isImportingFileLocation(expression.arguments[0]!)
+    );
+  }
+  return false;
 }
 
 /**
  * The plan sources under `src/` that a parsed file names by a string
  * literal holding the path relative to `src/`: a spelling no rewrite
- * reads, because the root it is joined to is not literal.
+ * reads, because the root it is joined to is not literal. The path is
+ * read as a whole path, as a reference file reads it, so a fragment, a
+ * line number, a query, more text after it or other text before it does
+ * not hide it. A specifier of an import edge or of an alternate loading
+ * form after `./` that names, relative to the file at `path`, a file
+ * `isFile` holds and the plan does not move is that file: a relative
+ * specifier of a sibling, not a name relative to `src/`. Any other
+ * literal is read relative to `src/`.
  */
 export function sourceRelativeNames(
+  path: string,
   sourceFile: ts.SourceFile,
   sources: ReadonlyMap<string, string>,
+  isFile: (candidate: string) => boolean,
 ): string[] {
+  const names = new Set<string>();
+  const complete = new Set<string>();
+  let longest = 0;
+  for (const [from, to] of sources) {
+    if (from.startsWith(SOURCE_PREFIX)) {
+      const name = from.slice(SOURCE_PREFIX.length);
+      names.add(name);
+      longest = Math.max(longest, name.length);
+    }
+    if (to.startsWith(SOURCE_PREFIX)) {
+      const name = to.slice(SOURCE_PREFIX.length);
+      complete.add(name);
+      longest = Math.max(longest, name.length);
+    }
+  }
   const named = new Set<string>();
+  const directory = posix.dirname(path);
+  const specifierStarts = new Set(specifierSites(sourceFile).map((site) => site.start));
+  const creators = createRequireNames(sourceFile);
+  const isSpecifier = (node: ts.StringLiteralLike): boolean => {
+    if (specifierStarts.has(node.getStart(sourceFile) + 1)) return true;
+    const call = node.parent;
+    if (
+      !ts.isStringLiteral(node) ||
+      !ts.isCallExpression(call) ||
+      call.arguments[0] !== node ||
+      !loadsFirstArgument(call, creators)
+    ) {
+      return false;
+    }
+    const callee = skipParentheses(call.expression);
+    if (!ts.isCallExpression(callee)) return true;
+    const base = callee.arguments[0];
+    return base !== undefined && isImportingFileLocation(base);
+  };
+  const unmovedSibling = (
+    node: ts.StringLiteralLike,
+    text: string,
+    start: number,
+    end: number,
+  ): boolean => {
+    if (!isSpecifier(node)) return false;
+    if (start < 2 || text.slice(start - 2, start) !== "./") return false;
+    const sibling = posix.join(directory, text.slice(start, end));
+    return !sources.has(sibling) && isFile(sibling);
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isStringLiteralLike(node)) {
-      const source = `${SOURCE_PREFIX}${node.text}`;
-      if (sources.has(source)) named.add(source);
+      const text = node.text;
+      for (const { start, end } of namedWholePathSpans(text, longest, names, complete)) {
+        if (unmovedSibling(node, text, start, end)) continue;
+        named.add(`${SOURCE_PREFIX}${text.slice(start, end)}`);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -198,7 +558,15 @@ export function wholePathEdits(text: string, moves: ReadonlyMap<string, string>)
       edits.push({ start: match.index, end: match.index + from.length, text: to, source: from });
     }
   }
-  return edits;
+  if (edits.length === 0) return edits;
+  const completions: WholePathSpan[] = [];
+  for (const destination of new Set(moves.values())) {
+    for (const match of text.matchAll(wholePathPattern(destination))) {
+      completions.push({ start: match.index, end: match.index + destination.length });
+    }
+  }
+  const inside = strictContainment(completions);
+  return edits.filter((edit) => !inside(edit));
 }
 
 function lineAndColumn(sourceFile: ts.SourceFile, position: number): string {

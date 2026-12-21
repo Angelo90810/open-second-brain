@@ -1,4 +1,3 @@
-import { defaultConfigPath } from "../../../core/config.ts";
 /**
  * `o2b brain forget-source <source>` (C6 / t_edde2198): find and surgically
  * remove everything derived from one EXACT source file.
@@ -13,12 +12,13 @@ import { defaultConfigPath } from "../../../core/config.ts";
  * that could not remove an entry names it in both outputs and exits 1.
  */
 
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
-import { deleteBySource } from "../../../core/brain/source-cleanup.ts";
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
+import { deleteBySource } from "../../../core/sources/source-cleanup.ts";
 import { CountGuardError, assertExpectedCount } from "../../../core/brain/count-guard.ts";
 import { brainVerbContext, fail, info, ok, okJson, parse } from "../helpers.ts";
-import { withDestructiveSnapshot } from "../../../core/brain/snapshot-gate.ts";
-import { storeUnreachable } from "../../../core/brain/governance/store-unreachable.ts";
+import { defaultConfigSnapshotGate } from "../../../core/snapshots/snapshot-gate.ts";
+import { storeUnreachable } from "../../../core/upkeep/governance/store-unreachable.ts";
 
 export async function cmdBrainForgetSource(argv: string[]): Promise<number> {
   const { flags, positional } = parse(argv, {
@@ -59,8 +59,7 @@ export async function cmdBrainForgetSource(argv: string[]): Promise<number> {
       vault,
       sourceFile,
       {
-        snapshotGate: (vault, reason, op, opts) =>
-          withDestructiveSnapshot(vault, reason, op, { ...opts, configPath: defaultConfigPath() }),
+        snapshotGate: defaultConfigSnapshotGate(),
         storeUnreachable,
       },
       {
@@ -68,6 +67,7 @@ export async function cmdBrainForgetSource(argv: string[]): Promise<number> {
         includeOriginals,
         now,
         platformDirsEnv: processDirsEnv(),
+        warn: permissionWarningSinkFor(vault),
       },
     );
     assertExpectedCount({
@@ -85,15 +85,15 @@ export async function cmdBrainForgetSource(argv: string[]): Promise<number> {
       ? deleteBySource(
           vault,
           sourceFile,
+          // One recovery point for the cleanup and every removal inside it.
+          { snapshotGate: defaultConfigSnapshotGate(), storeUnreachable },
           {
-            snapshotGate: (vault, reason, op, opts) =>
-              withDestructiveSnapshot(vault, reason, op, {
-                ...opts,
-                configPath: defaultConfigPath(),
-              }),
-            storeUnreachable,
+            confirm: true,
+            includeOriginals,
+            now,
+            platformDirsEnv: processDirsEnv(),
+            warn: permissionWarningSinkFor(vault),
           },
-          { confirm: true, includeOriginals, now, platformDirsEnv: processDirsEnv() },
         )
       : preview;
 

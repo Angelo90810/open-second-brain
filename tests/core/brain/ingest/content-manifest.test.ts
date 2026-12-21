@@ -6,16 +6,17 @@
  * `Brain/`.
  */
 
-import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
+import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { bootstrapBrain } from "../../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../../src/core/install/init.ts";
 import { atomicWriteFileSync } from "../../../../src/core/fs-atomic.ts";
-import { ingestSource } from "../../../../src/core/brain/ingest/ingest.ts";
-import { computeExtractionContractFingerprint } from "../../../../src/core/brain/ingest/contract.ts";
+import { ingestSource } from "../../../../src/core/sources/ingest/ingest.ts";
+import { computeExtractionContractFingerprint } from "../../../../src/core/sources/ingest/contract.ts";
 import {
   classifyPaths,
   extractedBytesOf,
@@ -26,9 +27,9 @@ import {
   readManifest,
   updateManifest,
   writeManifestAtomic,
-} from "../../../../src/core/brain/ingest/content-manifest.ts";
-import { planBatches } from "../../../../src/core/brain/ingest/batch-plan.ts";
-import { deleteBySource } from "../../../../src/core/brain/source-cleanup.ts";
+} from "../../../../src/core/sources/ingest/content-manifest.ts";
+import { planBatches } from "../../../../src/core/sources/ingest/batch-plan.ts";
+import { deleteBySource } from "../../../../src/core/sources/source-cleanup.ts";
 import { acquireLockSync, LOCK_WAIT_BUDGET_ENV } from "../../../../src/core/brain/sync-lockfile.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { SOURCE_CLEANUP_EFFECTS } from "../../../helpers/destructive-effects.ts";
@@ -647,7 +648,7 @@ describe("ingestSource integration", () => {
       extraction,
     };
 
-    const first = ingestSource(vault, input, {
+    const first = ingestSource(vault, input, SNAPSHOT_GATE, {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "claude",
       now: NOW,
@@ -662,7 +663,7 @@ describe("ingestSource integration", () => {
     // Second ingest reaches steady state: the entity created by the first pass
     // now already exists, so it moves into the connections list — a legitimate
     // body change. Capture the steady-state bytes AFTER this pass.
-    ingestSource(vault, input, {
+    ingestSource(vault, input, SNAPSHOT_GATE, {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "claude",
       now: NOW,
@@ -672,7 +673,7 @@ describe("ingestSource integration", () => {
 
     // A further re-ingest of the byte-identical source is a true no-op: the
     // summary page is not rewritten (bytes only change when they would differ).
-    ingestSource(vault, input, {
+    ingestSource(vault, input, SNAPSHOT_GATE, {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "claude",
       now: NOW,
@@ -686,6 +687,7 @@ describe("ingestSource integration", () => {
     ingestSource(
       vault,
       { sourcePath: "https://example.com/post", summary: "s", extraction },
+      SNAPSHOT_GATE,
       {
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         agent: "claude",

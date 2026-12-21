@@ -11,17 +11,18 @@
  *    name two records.
  */
 
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { intakePledges } from "../../../../src/core/brain/pledge-intake.ts";
+import { intakePledges } from "../../../../src/core/commitments/pledge-intake.ts";
 import {
   addPledge,
   pledgeExists,
   readPledgeAt,
   showPledge,
-} from "../../../../src/core/brain/pledges.ts";
+} from "../../../../src/core/commitments/pledges.ts";
 import { slugify, titleSlug } from "../../../../src/core/vault.ts";
 import {
   dropVault,
@@ -417,6 +418,7 @@ describe("pledges: an identity-suffixed slug at the cap", () => {
         source: "notes/meeting.md",
         pledges: [{ title: LONG, due: "2026-08-12", evidence: ["Ada asked for a written recap"] }],
       },
+      SNAPSHOT_GATE,
       { agent: "tester", now: NOW },
     );
     expect(res.created).toHaveLength(1);

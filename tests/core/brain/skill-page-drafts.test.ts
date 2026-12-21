@@ -27,6 +27,7 @@
  *     skills root.
  */
 
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   existsSync,
@@ -40,8 +41,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-import { appendContinuityRecord } from "../../../src/core/brain/continuity/store.ts";
-import { writeSkillAcceptJournal } from "../../../src/core/brain/skill-accept-journal.ts";
+import { appendContinuityRecord } from "../../../src/core/audit/continuity/store.ts";
+import { writeSkillAcceptJournal } from "../../../src/core/surface/skill-accept-journal.ts";
 import { NEEDS_LLM_STEP } from "../../../src/core/brain/llm-step.ts";
 import { ResponseCheckError } from "../../../src/core/brain/response-checks.ts";
 import { ResponseShapeError } from "../../../src/core/brain/response-shape.ts";
@@ -51,14 +52,14 @@ import {
   planSkillPageDrafts,
   SKILL_PAGE_SKIP_REASON,
   SkillPageDraftError,
-} from "../../../src/core/brain/skill-page-drafts.ts";
+} from "../../../src/core/surface/skill-page-drafts.ts";
 import {
   acceptSkillProposal,
   listPendingSkillProposals,
   MATURE_PAGE_PATTERN_KIND,
   recoverSkillProposalAccepts,
   rejectSkillProposal,
-} from "../../../src/core/brain/skill-proposals.ts";
+} from "../../../src/core/surface/skill-proposals.ts";
 
 let vault: string;
 let skillsRoot: string;
@@ -279,9 +280,9 @@ test("an edited skill_name is refused at materialize time and nothing reaches th
   const escapeTarget = join(skillsRoot, "..", escapeName);
 
   try {
-    expect(() => acceptSkillProposal(vault, res.slug, { now: NOW, skillsRoot })).toThrow(
-      "skill directory name",
-    );
+    expect(() =>
+      acceptSkillProposal(vault, res.slug, SNAPSHOT_GATE, { now: NOW, skillsRoot }),
+    ).toThrow("skill directory name");
     expect(readdirSync(skillsRoot)).toEqual(before);
     // Not merely "outside the root the operator configured": before the
     // charset was re-applied here, this wrote a SKILL.md into the skills
@@ -305,7 +306,7 @@ test("a validated draft stages a pending mature_page proposal inside the vault",
 
 test("accept materializes a well-formed SKILL.md under the skills root", () => {
   const res = commitSkillPageDraft(vault, MATURE_PAGE, DRAFT, { now: NOW });
-  const accepted = acceptSkillProposal(vault, res.slug, { now: NOW, skillsRoot });
+  const accepted = acceptSkillProposal(vault, res.slug, SNAPSHOT_GATE, { now: NOW, skillsRoot });
   expect(accepted.status).toBe("accepted");
   const skillFile = join(skillsRoot, DRAFT.name, "SKILL.md");
   expect(accepted.skillPath).toBe(skillFile);
@@ -322,7 +323,7 @@ test("accept materializes a well-formed SKILL.md under the skills root", () => {
 
 test("rejection is sticky: a rejected page does not resurface as a draft", () => {
   const res = commitSkillPageDraft(vault, MATURE_PAGE, DRAFT, { now: NOW });
-  rejectSkillProposal(vault, res.slug, { note: "not a skill" });
+  rejectSkillProposal(vault, res.slug, SNAPSHOT_GATE, { note: "not a skill" });
   const again = commitSkillPageDraft(vault, MATURE_PAGE, DRAFT, { now: NOW });
   expect(again.outcome).toBe("suppressed");
   expect(listPendingSkillProposals(vault)).toEqual([]);
@@ -347,7 +348,7 @@ test("the accept journal records the SKILL.md path, so a rollback removes exactl
     materializedExisted: false,
     materializedPath: skillFile,
   });
-  const recovered = recoverSkillProposalAccepts(vault);
+  const recovered = recoverSkillProposalAccepts(vault, SNAPSHOT_GATE);
 
   expect(recovered).toEqual([{ slug: res.slug, action: "rolled_back" }]);
   expect(existsSync(skillFile)).toBe(false);

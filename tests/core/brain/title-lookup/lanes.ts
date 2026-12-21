@@ -10,6 +10,7 @@
  * changed (it throws when the value reaches nothing).
  */
 
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
@@ -19,20 +20,24 @@ import {
   fulfillPledge,
   removePledge,
   showPledge,
-} from "../../../../src/core/brain/pledges.ts";
-import { closeThesis, recordThesis, showThesis } from "../../../../src/core/brain/health/thesis.ts";
+} from "../../../../src/core/commitments/pledges.ts";
+import {
+  closeThesis,
+  recordThesis,
+  showThesis,
+} from "../../../../src/core/brain/doctor/health/thesis.ts";
 import {
   backfillOutcome,
   recordDecision,
   showDecision,
-} from "../../../../src/core/brain/decisions/record.ts";
+} from "../../../../src/core/commitments/decisions/record.ts";
 import {
   addObligation,
   completeObligation,
   removeObligation,
   resolveObligationTarget,
   showObligation,
-} from "../../../../src/core/brain/obligations.ts";
+} from "../../../../src/core/commitments/obligations.ts";
 
 export const NOW = new Date("2026-07-18T12:00:00Z");
 const SOURCE_REL = "notes/meeting.md";
@@ -100,7 +105,7 @@ const pledgeLane: TitledLane = {
   act: (vault, value, readable) =>
     fulfillPledge(vault, { slug: value, now: NOW, ...(readable ? { readable } : {}) }).slug,
   remove: (vault, value, readable) =>
-    removePledge(vault, { slug: value, ...(readable ? { readable } : {}) }).slug,
+    removePledge(vault, { slug: value, ...(readable ? { readable } : {}) }, SNAPSHOT_GATE).slug,
   rel: (slug) => posix.join("Brain", "pledges", `${slug}.md`),
 };
 
@@ -154,7 +159,7 @@ const obligationLane: TitledLane = {
     }).slug,
   remove: (vault, value, readable) => {
     const target = resolveObligationTarget(vault, value, readable);
-    removeObligation(vault, target);
+    removeObligation(vault, target, SNAPSHOT_GATE);
     return target.stem;
   },
   rel: (slug) => posix.join("Brain", "obligations", `${slug}.md`),

@@ -1,3 +1,4 @@
+import { defaultConfigSnapshotGate } from "../../../core/snapshots/snapshot-gate.ts";
 import { defaultConfigPath } from "../../../core/config.ts";
 /**
  * `o2b brain inbox-drain` (Knowledge intake suite, I2, t_b0bba8cb): the
@@ -10,19 +11,20 @@ import { defaultConfigPath } from "../../../core/config.ts";
  * no-op.
  */
 
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../core/runtime/markdown-neutralize-mode.ts";
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 import {
   drainInbox,
   type DrainItem,
   type DrainReport,
-} from "../../../core/brain/capture/inbox-drain.ts";
+} from "../../../core/sources/capture/inbox-drain.ts";
 import { nextCommandField } from "../../../core/brain/next-step.ts";
 import { emitNextStep } from "../../advisory-rail.ts";
 import { brainVerbContext, ok, okJson, parse, resolveBrainAgent } from "../helpers.ts";
 import { createIdeaHubStager } from "../../../core/brain/link-graph/hub-candidates.ts";
-import { CAPTURE_DRAIN_OBLIGATIONS } from "../../../core/brain/obligations.ts";
-import { evaluateIngestAdmission } from "../../../core/brain/storage/gate.ts";
+import { CAPTURE_DRAIN_OBLIGATIONS } from "../../../core/commitments/obligations.ts";
+import { evaluateIngestAdmission } from "../../../core/upkeep/storage/gate.ts";
 
 function itemJson(item: DrainItem): Record<string, unknown> {
   return {
@@ -56,8 +58,9 @@ export async function cmdBrainInboxDrain(argv: string[]): Promise<number> {
   });
   const { config, vault } = brainVerbContext(flags);
   const agent = resolveBrainAgent(flags, config);
-  const report = drainInbox(vault, {
+  const report = drainInbox(vault, defaultConfigSnapshotGate(), {
     platformDirsEnv: processDirsEnv(),
+    warn: permissionWarningSinkFor(vault, config),
     apply: flags["apply"] === true,
     agent,
     now: new Date(),

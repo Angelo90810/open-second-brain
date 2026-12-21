@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { sessionKey } from "../../../src/core/agent-context/session-identity.ts";
+import { sessionKey } from "../../../src/core/delivery/agent-context/session-identity.ts";
 import { PULSE_LINES_SESSION_KIND } from "../../../src/core/pulse/constants.ts";
 import { type PulseCaller, type PulseWriteAnswer } from "../../../src/core/pulse/handler.ts";
 import {
@@ -274,11 +274,15 @@ describe("when a block leaves and comes back", () => {
 function viewWriter(): (now?: number) => string {
   const view = mkTemp("o2b-pulse-lines-view-");
   const store = openStore({ root: m.root, device: m.device });
-  refreshPulsePage(store, {
-    viewWriter: true,
-    current: () => readPulseSnapshot(store),
-    viewTarget: view,
-  });
+  refreshPulsePage(
+    store,
+    {
+      viewWriter: true,
+      current: () => readPulseSnapshot(store),
+      viewTarget: view,
+    },
+    PULSE_VIEW_OPERATIONS,
+  );
   return (now = clock) => {
     refreshPulse(store, {
       view: PULSE_VIEW_OPERATIONS,

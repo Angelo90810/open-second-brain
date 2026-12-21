@@ -20,13 +20,13 @@
  */
 
 import { readDeviceId, resolveAgentName } from "../config.ts";
-import { runAgentExecutor } from "../brain/dream-queue/agent-executor.ts";
-import { runDecisionExecutor } from "../brain/dream-queue/decision-executor.ts";
-import { assertDreamOwner } from "../brain/dream-owner/gate.ts";
-import { dreamQueueOn } from "../brain/dream-queue/queue.ts";
-import type { ClosedQuestionsRun } from "../brain/dream-types.ts";
-import { loadBrainConfig } from "../brain/policy.ts";
-import type { DecisionProvider } from "../decision-model/contract.ts";
+import { runAgentExecutor } from "../dream/queue/agent-executor.ts";
+import { runDecisionExecutor } from "../dream/queue/decision-executor.ts";
+import { assertDreamOwner } from "../dream/owner/gate.ts";
+import { dreamQueueOn } from "../dream/queue/queue.ts";
+import type { ClosedQuestionsRun } from "../dream/dream-types.ts";
+import { loadBrainConfig } from "../brain/policy/config-exports.ts";
+import type { DecisionProvider } from "../decision-model/index.ts";
 import { readTopicQuestionState } from "./decide-operations.ts";
 import { withBackgroundLockWait } from "../store/local-lock.ts";
 import { produceTopicQuestions } from "./decide-produce.ts";

@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The record-lane modules on the lane page store (task 2.10 WP6), each in
@@ -5,12 +6,12 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * and a machine with no vault write lane-entry records, change nothing in
  * the vault, and read back what they wrote.
  */
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { writeHandoffNote } from "../../../src/core/brain/handoff.ts";
+import { writeHandoffNote } from "../../../src/core/delivery/handoff.ts";
 import {
   addObligation,
   completeObligation,
@@ -18,42 +19,42 @@ import {
   obligationExists,
   removeObligation,
   showObligation,
-} from "../../../src/core/brain/obligations.ts";
+} from "../../../src/core/commitments/obligations.ts";
 import {
   closeThesis,
   listTheses,
   recordThesis,
   recordThesisSupport,
   showThesis,
-} from "../../../src/core/brain/health/thesis.ts";
+} from "../../../src/core/brain/doctor/health/thesis.ts";
 import {
   confirmTension,
   listTensions,
   persistTension,
   showTension,
-} from "../../../src/core/brain/tensions.ts";
+} from "../../../src/core/claims/tensions.ts";
 import {
   addPledge,
   fulfillPledge,
   listPledges,
   removePledge,
   showPledge,
-} from "../../../src/core/brain/pledges.ts";
+} from "../../../src/core/commitments/pledges.ts";
 import { isProfileStale, writeProfileDoc } from "../../../src/core/brain/profile-doc.ts";
 import {
   loadLatestReportSnapshot,
   writeReportSnapshot,
 } from "../../../src/core/brain/report-snapshot.ts";
-import { loadPersonas, personasDir } from "../../../src/core/brain/write-session/personas.ts";
+import { loadPersonas, personasDir } from "../../../src/core/brain/notes/write-session/personas.ts";
 import {
   createWriteSession,
   deleteWriteSession,
   listWriteSessions,
   readWriteSession,
   saveWriteSession,
-} from "../../../src/core/brain/write-session/store.ts";
-import type { WriteSessionRecord } from "../../../src/core/brain/write-session/types.ts";
-import { emitRecallTelemetry, RECALL_CHANNEL } from "../../../src/core/brain/recall-telemetry.ts";
+} from "../../../src/core/brain/notes/write-session/store.ts";
+import type { WriteSessionRecord } from "../../../src/core/brain/notes/write-session/types.ts";
+import { emitRecallTelemetry, RECALL_CHANNEL } from "../../../src/core/search/recall-telemetry.ts";
 import {
   autoCloseRecalledGaps,
   GAP_TASK_CLOSED_RETENTION_MS,
@@ -62,24 +63,24 @@ import {
   listGapTasks,
   promoteGapsToTasks,
   type GapRecallRetriever,
-} from "../../../src/core/brain/gaps/gap-loop.ts";
-import type { RecallResultSet } from "../../../src/core/brain/recall-inject.ts";
+} from "../../../src/core/search/gaps/gap-loop.ts";
+import type { RecallResultSet } from "../../../src/core/delivery/recall-inject.ts";
 import {
   archiveCapture,
   listAllCaptures,
   listStagedCaptures,
   readCaptureNote,
   writeCaptureNote,
-} from "../../../src/core/brain/capture/capture-note.ts";
+} from "../../../src/core/sources/capture/capture-note.ts";
 import {
   archiveEntity,
   getEntity,
   listEntities,
   relateEntities,
   upsertEntity,
-} from "../../../src/core/brain/entities/registry.ts";
-import { resolvePersonNicknameMap } from "../../../src/core/brain/entities/person-nicknames.ts";
-import { listAttentionFlows } from "../../../src/core/brain/attention-flows.ts";
+} from "../../../src/core/claims/entities/registry.ts";
+import { resolvePersonNicknameMap } from "../../../src/core/claims/entities/person-nicknames.ts";
+import { listAttentionFlows } from "../../../src/core/delivery/attention-flows.ts";
 import {
   dismissHallwayKey,
   readDismissedHallwayKeys,
@@ -90,49 +91,49 @@ import {
   writeCoOccurrenceSuggestions,
 } from "../../../src/core/brain/link-graph/co-occurrence.ts";
 import { discardDreamBundle, listDreamBundles, stageDream } from "../../helpers/dream-stage.ts";
-import { writeResearchReport } from "../../../src/core/brain/research/research.ts";
+import { writeResearchReport } from "../../../src/core/sources/research/research.ts";
 import {
   discardSourceArchive,
   putSourceArchive,
   readSourceArchiveEntry,
   sourceArchiveStats,
-} from "../../../src/core/brain/provenance/source-archive.ts";
+} from "../../../src/core/sources/provenance/source-archive.ts";
 import {
   applyPendingLane,
   listPendingLane,
   stageForReview,
-} from "../../../src/core/brain/pending/pending-lanes.ts";
-import { deleteBySource } from "../../../src/core/brain/source-cleanup.ts";
-import { writeSignal } from "../../../src/core/brain/signal.ts";
-import { storeSignalRecords } from "../../../src/core/brain/memory-page-records.ts";
-import { storeRecordPages } from "../../../src/core/brain/memory-pages.ts";
+} from "../../../src/core/brain/notes/pending/pending-lanes.ts";
+import { deleteBySource } from "../../../src/core/sources/source-cleanup.ts";
+import { writeSignal } from "../../../src/core/rules/signal.ts";
+import { storeSignalRecords } from "../../../src/core/rules/memory-page-records.ts";
+import { storeRecordPages } from "../../../src/core/rules/memory-pages.ts";
 import { readPartition } from "../../../src/core/store/state-digest.ts";
 import { withOperationPrivacy } from "../../../src/core/store/operation-scope.ts";
-import { writePreference } from "../../../src/core/brain/preference.ts";
+import { writePreference } from "../../../src/core/rules/preference.ts";
 import {
   listIntentions,
   moveIntentionToHistory,
   setIntention,
   showIntention,
-} from "../../../src/core/brain/intentions.ts";
+} from "../../../src/core/commitments/intentions.ts";
 import { discoverIdeas } from "../../../src/core/brain/idea-discovery.ts";
-import { commitDesignNote } from "../../../src/core/brain/design-note.ts";
+import { commitDesignNote } from "../../../src/core/claims/design-note.ts";
 import {
   listOpenDecisions,
   openDecision,
   resolveOpenDecision,
-} from "../../../src/core/brain/decisions/open-store.ts";
+} from "../../../src/core/commitments/decisions/open-store.ts";
 import {
   backfillOutcome,
   listDecisions,
   recordDecision,
   showDecision,
-} from "../../../src/core/brain/decisions/record.ts";
+} from "../../../src/core/commitments/decisions/record.ts";
 import {
   createTriggers,
   listTriggers,
   transitionTrigger,
-} from "../../../src/core/brain/triggers/store.ts";
+} from "../../../src/core/commitments/triggers/store.ts";
 import {
   lanePageExists,
   laneVaultRoot,
@@ -178,7 +179,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
     expect(done.nextDue).toBe("2026-12-01");
     expect(showObligation(vault, "pay-rent")?.completions).toEqual(["2026-11-01"]);
     expect(listObligations(vault, { now: NOW }).map((o) => o.slug)).toEqual(["pay-rent"]);
-    const removed = removeObligation(vault, "pay-rent");
+    const removed = removeObligation(vault, "pay-rent", SNAPSHOT_GATE);
     expect(removed.archivePath).toContain(join("obligations", "archive"));
     expect(listObligations(vault, { now: NOW })).toEqual([]);
     expectStoreOnly(lane, before, "obligations");
@@ -310,7 +311,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
     expect(listPledges(vault, { now: NOW, includeFulfilled: true }).map((p) => p.slug)).toEqual([
       page.slug,
     ]);
-    removePledge(vault, { slug: page.slug });
+    removePledge(vault, { slug: page.slug }, SNAPSHOT_GATE);
     expect(showPledge(vault, { slug: page.slug })).toBeNull();
     expectStoreOnly(lane, before, "pledges");
   });
@@ -377,7 +378,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
     saveWriteSession(vault, { ...a, attempts: 1 });
     expect(readWriteSession(vault, a.id, at).session?.attempts).toBe(1);
     expect(listWriteSessions(vault, at).length).toBe(2);
-    deleteWriteSession(vault, a.id);
+    deleteWriteSession(vault, a.id, SNAPSHOT_GATE);
     expect(readWriteSession(vault, a.id, at).session).toBeNull();
     expectStoreOnly(lane, before, "write-session");
   });
@@ -494,8 +495,12 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
     }
     // Telemetry is a ledger (another package); only the gap-task lane is measured here.
     const before = lane.vaultHash();
-    expect(promoteGapsToTasks(vault, { threshold: 2, now: NOW }).created).toHaveLength(1);
-    expect(promoteGapsToTasks(vault, { threshold: 2, now: NOW }).created).toHaveLength(0);
+    expect(
+      promoteGapsToTasks(vault, SNAPSHOT_GATE, { threshold: 2, now: NOW }).created,
+    ).toHaveLength(1);
+    expect(
+      promoteGapsToTasks(vault, SNAPSHOT_GATE, { threshold: 2, now: NOW }).created,
+    ).toHaveLength(0);
     expect(listGapTasks(vault).map((t) => t.topic)).toEqual(["alpha topic"]);
     expectStoreOnly(lane, before, "gap-tasks");
   });
@@ -516,7 +521,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
       });
     }
     const before = lane.vaultHash();
-    promoteGapsToTasks(vault, { threshold: 2, now: NOW });
+    promoteGapsToTasks(vault, SNAPSHOT_GATE, { threshold: 2, now: NOW });
     // A recall that covers the topic: an ordinary note the membership rule admits.
     const recalled: GapRecallRetriever = async () =>
       ({
@@ -539,7 +544,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
       "alpha topic",
     ]);
     const later = new Date(NOW.getTime() + GAP_TASK_CLOSED_RETENTION_MS + 1);
-    expect(promoteGapsToTasks(vault, { threshold: 99, now: later }).pruned).toEqual([
+    expect(promoteGapsToTasks(vault, SNAPSHOT_GATE, { threshold: 99, now: later }).pruned).toEqual([
       gapTaskKey("alpha topic"),
     ]);
     expect(listGapTasks(vault)).toEqual([]);
@@ -566,7 +571,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
       provenance: prov("02"),
     });
     expect(listStagedCaptures(vault).map((c) => c.id)).toEqual([a.id, b.id]);
-    archiveCapture(vault, a.id);
+    archiveCapture(vault, a.id, SNAPSHOT_GATE);
     expect(readCaptureNote(vault, a.id)?.staged).toBe(false);
     expect(readCaptureNote(vault, b.id)?.body).toBe("Second idea.");
     expect(listAllCaptures(vault)).toHaveLength(2);
@@ -698,7 +703,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
     putSourceArchive(vault, "The redacted source.\n");
     expect(readSourceArchiveEntry(vault, hash)?.state).toBe("verified");
     expect(sourceArchiveStats(vault)).toEqual({ entries: 1, totalBytes: bytes });
-    expect(discardSourceArchive(vault, hash)).toBe(true);
+    expect(discardSourceArchive(vault, hash, SNAPSHOT_GATE)).toBe(true);
     expect(readSourceArchiveEntry(vault, hash)).toBeNull();
     expectStoreOnly(lane, before, "source-archive");
     if (mode !== "legacy") {
@@ -718,7 +723,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
       () => "---\nkind: brain-source\n---\nPaper.\n",
     );
     expect(listPendingLane(vault, "ingest").entries.map((e) => e.id)).toEqual([staged.pendingId]);
-    applyPendingLane(vault, staged.pendingId);
+    applyPendingLane(vault, staged.pendingId, SNAPSHOT_GATE);
     expect(listPendingLane(vault, "ingest").entries).toEqual([]);
     expect(readLanePage(vault, join(vault, "Brain", "sources", "src-paper.md"))?.body).toContain(
       "Paper.",
@@ -808,7 +813,7 @@ describe.each(LANE_MODES)("record lanes (%s)", (mode) => {
     expect(second.version).toBe(2);
     expect(showIntention(vault, "work")?.history).toHaveLength(1);
     expect(listIntentions(vault).map((c) => c.scope)).toEqual(["work"]);
-    moveIntentionToHistory(vault, { scope: "work", now: NOW });
+    moveIntentionToHistory(vault, { scope: "work", now: NOW }, SNAPSHOT_GATE);
     expect(listIntentions(vault)).toEqual([]);
     expectStoreOnly(lane, before, "intentions");
   });

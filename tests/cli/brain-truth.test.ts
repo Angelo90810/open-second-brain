@@ -5,16 +5,16 @@
  * decomposition with optional ledger ingest.
  */
 
-import { processDirsEnv } from "../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { appendClaimEvent, readClaimEvents } from "../../src/core/brain/truth/store.ts";
-import { upsertEntity } from "../../src/core/brain/entities/registry.ts";
-import { emitContextReceipt } from "../../src/core/brain/context-receipts.ts";
-import { emitContextPackOutcome } from "../../src/core/brain/context-pack-outcome.ts";
+import { appendClaimEvent, readClaimEvents } from "../../src/core/claims/truth/store.ts";
+import { upsertEntity } from "../../src/core/claims/entities/registry.ts";
+import { emitContextReceipt } from "../../src/core/audit/context-receipts.ts";
+import { emitContextPackOutcome } from "../../src/core/delivery/context-pack-outcome.ts";
 import { runCli } from "../helpers/run-cli.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
 import { resolveDeviceId } from "../../src/core/config.ts";
@@ -84,6 +84,38 @@ test("truth ingest appends one claim and reports the slot", async () => {
   expect(body.ok).toBe(true);
   expect(body.entity).toBe("alice mason");
   expect(readClaimEvents(vault).events).toHaveLength(1);
+});
+
+test("truth ingest with a relative --vault reads the source window and shows the path as given", async () => {
+  mkdirSync(join(vault, "Notes"), { recursive: true });
+  writeFileSync(
+    join(vault, "Notes", "standup.md"),
+    "---\nvalid_from: 2026-06-01\nvalid_until: 2026-12-31\n---\n\nstandup\n",
+  );
+  const res = await runCli(
+    [
+      "brain",
+      "truth",
+      "ingest",
+      "--vault",
+      "vault",
+      "--entity",
+      "Alice Mason",
+      "--aspect",
+      "employer",
+      "--value",
+      "Google",
+      "--source",
+      "[[Notes/standup.md]]",
+      "--json",
+    ],
+    { cwd: tmp },
+  );
+  expect(res.stderr).toBe("");
+  expect(res.returncode).toBe(0);
+  const body = JSON.parse(res.stdout) as { path: string; valid_from?: string };
+  expect(body.valid_from).toBe("2026-06-01");
+  expect(body.path.startsWith(join("vault", "Brain"))).toBe(true);
 });
 
 test("truth ingest and truth state append to this device's claim shard", async () => {

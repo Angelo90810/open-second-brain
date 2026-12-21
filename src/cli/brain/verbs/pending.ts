@@ -1,7 +1,7 @@
 /**
  * `o2b brain pending <list|apply|reject>` - the write-approval queue surface
  * (A3, t_e540b093; multi-lane since write-side trust Task 9). Thin CLI
- * wrapper over `src/core/brain/pending/pending-lanes.ts`.
+ * wrapper over `src/core/brain/notes/pending/pending-lanes.ts`.
  *
  * When a review lane's gate is on, writes stage into `Brain/pending/` -
  * signals flat in `Brain/pending/`, note creates under `notes/`, ingest
@@ -13,13 +13,14 @@
  * surfaced as exit 2 (not a silent no-op).
  */
 
+import { defaultConfigSnapshotGate } from "../../../core/snapshots/snapshot-gate.ts";
 import {
   applyPendingLane,
   listPendingLane,
   PendingSignalNotFoundError,
   rejectPendingLane,
-} from "../../../core/brain/pending/pending-lanes.ts";
-import { REVIEW_LANES, isReviewLane } from "../../../core/brain/write-gate.ts";
+} from "../../../core/brain/notes/pending/pending-lanes.ts";
+import { REVIEW_LANES, isReviewLane } from "../../../core/brain/policy/write-gate.ts";
 import {
   brainVerbContext,
   fail,
@@ -127,7 +128,7 @@ function pendingApply(argv: string[]): number {
   const { vault } = brainVerbContext(flags);
   const dryRun = flags["dry-run"] === true;
   try {
-    const res = applyPendingLane(vault, positional[0]!, { dryRun });
+    const res = applyPendingLane(vault, positional[0]!, defaultConfigSnapshotGate(), { dryRun });
     // `status` is the one field that distinguishes the preview from the
     // move, so a caller reading JSON cannot mistake one for the other.
     if (flags["json"]) {
@@ -163,7 +164,10 @@ function pendingReject(argv: string[]): number {
   const { vault } = brainVerbContext(flags);
   const dryRun = flags["dry-run"] === true;
   try {
-    const res = rejectPendingLane(vault, positional[0]!, reason, { dryRun, now: new Date() });
+    const res = rejectPendingLane(vault, positional[0]!, reason, defaultConfigSnapshotGate(), {
+      dryRun,
+      now: new Date(),
+    });
     if (flags["json"]) {
       okJson({
         id: res.id,

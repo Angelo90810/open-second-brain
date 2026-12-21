@@ -78,7 +78,8 @@ import { claims } from "./legacy-claims.ts";
 import { recordMigrationGateProgress } from "../migration-gate.ts";
 import { holdGateFor, releaseGateAfter } from "./quiesce.ts";
 import { readMigrationBackup } from "./backup.ts";
-import { sameVaultPath, writeRemovalMarker } from "./removal-marker.ts";
+import { sameVaultPath } from "../rules/gates/legacy-archive.ts";
+import { writeRemovalMarker } from "../store/removal-marker.ts";
 import {
   isDeviceSwitched,
   legacyDevices,
@@ -342,7 +343,7 @@ function putBack(vault: string, archive: string, journal: string): void {
 }
 
 /** Prefix of the migration gate run id a removal holds. */
-const REMOVAL_RUN_PREFIX = "remove-legacy-";
+export const REMOVAL_RUN_PREFIX = "remove-legacy-";
 
 /** A removal that moved part of the tree and has not recorded itself yet. */
 export interface RemovalInProgress {

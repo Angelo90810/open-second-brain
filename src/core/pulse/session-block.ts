@@ -26,7 +26,10 @@
  * the agents wrote the summaries.
  */
 
-import { fenceUntrustedContent, neutralizeUntrustedText } from "../brain/untrusted-source.ts";
+import {
+  fenceUntrustedContent,
+  neutralizeUntrustedText,
+} from "../brain/policy/untrusted-source.ts";
 import { PULSE_ASK_RULE } from "./ask-rule.ts";
 import { PULSE_LANGUAGE_RULE } from "./language-rule.ts";
 import { PULSE_BLOCK_CHARS, PULSE_BLOCK_ORIGIN } from "./constants.ts";
@@ -35,8 +38,8 @@ import { requirePulseViewOperations, type PulseViewOperations } from "./view-ope
 import { pulseFolderKeyOf, pulseGroupOf, pulseKnownIn } from "./identity.ts";
 import { PULSE_STRINGS, pulseGroupLabel, pulseTokenMarks, type PulseStrings } from "./i18n.ts";
 import { readPulseSnapshot, pulseTurnReminderOn, refreshPulse } from "./snapshot.ts";
+import type { StoreHandle } from "../store/store-open.ts";
 import { pulseLiveItems, pulseSections, pulseShownStale } from "./listing.ts";
-import { servedPulseWebAddress } from "./watch-state.ts";
 import type { PulseSnapshot, SnapshotItem } from "./types.ts";
 
 /**
@@ -233,6 +236,8 @@ export interface PulseSessionInput extends PulseBlockOptions {
   readonly configPath?: string;
   /** The view operations the board refresh renders and refreshes the page through. */
   readonly view: PulseViewOperations;
+  /** The served address of the board's web page, read with the store the block opens itself. */
+  readonly webAddress: (store: Pick<StoreHandle, "deviceStateDir">) => string | null;
   /**
    * How long the refresh may wait for its lock (design D5), passed by the
    * hooks; absent (`brain_context`): the store lock wait.
@@ -273,7 +278,7 @@ export function pulseSessionBlock(input: PulseSessionInput): string {
     const text = renderPulseBlock(snapshot, group, folderKey, {
       ...(input.measure !== undefined ? { measure: input.measure } : {}),
       ...(input.maxChars !== undefined ? { maxChars: input.maxChars } : {}),
-      webAddress: servedPulseWebAddress(opened.store),
+      webAddress: input.webAddress(opened.store),
       turnReminder: whole && pulseTurnReminderOn(opened.store),
     });
     return text === "" ? "" : fenceUntrustedContent(text, PULSE_BLOCK_ORIGIN);

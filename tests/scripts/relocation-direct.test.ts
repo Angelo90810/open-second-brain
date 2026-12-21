@@ -2,17 +2,25 @@
  * The direct relocation (relocation-rules Decision 5) on synthetic
  * trees: both ends moving, every importer root and form, resources
  * with located files, references, re-keyed declarations, every refusal
- * writing nothing, the dry run and the second run.
+ * writing nothing, the dry run, the directories a run empties and the
+ * second run.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { formatReport, relocate } from "../../scripts/relocate.ts";
 import type { DirectPlan, RefusalCode } from "../../scripts/relocation/types.ts";
-import { relocationFixtures, readTree, snapshotTree } from "../helpers/relocation-tree.ts";
+import { Workspace } from "../../scripts/relocation/workspace.ts";
+import { CHMOD_CANNOT_DENY } from "../helpers/platform.ts";
+import {
+  readTree,
+  relocationFixtures,
+  snapshotTree,
+  writeTreeFile,
+} from "../helpers/relocation-tree.ts";
 
-const { tree, planFile } = relocationFixtures();
+const { tree, repo, planFile } = relocationFixtures();
 
 const BODY = "export const x = 1;\n";
 const A = "src/core/old/a.ts";
@@ -206,29 +214,39 @@ describe("direct carries resources and refuses by their rules", () => {
 
   test("a located bundle moves byte for byte with its file", () => {
     const root = tree({
-      "src/core/pulse/web-page.ts": page("web"),
-      "src/core/pulse/web/shell.html": "<html>shell</html>\n",
-      "src/core/pulse/web/icon.svg": "<svg/>\n",
+      "src/core/fixture-pulse/web-page.ts": page("web"),
+      "src/core/fixture-pulse/web/shell.html": "<html>shell</html>\n",
+      "src/core/fixture-pulse/web/icon.svg": "<svg/>\n",
     });
     const result = runDirect(
       root,
-      dplan([["src/core/pulse/web-page.ts", "src/core/pages/pulse/web-page.ts"]], {
+      dplan([["src/core/fixture-pulse/web-page.ts", "src/core/fixture-pages/web-page.ts"]], {
         resources: [
-          { from: "src/core/pulse/web/icon.svg", to: "src/core/pages/pulse/web/icon.svg" },
-          { from: "src/core/pulse/web/shell.html", to: "src/core/pages/pulse/web/shell.html" },
+          {
+            from: "src/core/fixture-pulse/web/icon.svg",
+            to: "src/core/fixture-pages/web/icon.svg",
+          },
+          {
+            from: "src/core/fixture-pulse/web/shell.html",
+            to: "src/core/fixture-pages/web/shell.html",
+          },
         ],
         located: [
-          { file: "src/core/pulse/web-page.ts", reads: ["src/core/pulse/web"], adjusts: false },
+          {
+            file: "src/core/fixture-pulse/web-page.ts",
+            reads: ["src/core/fixture-pulse/web"],
+            adjusts: false,
+          },
         ],
       }),
     );
     expect(result.exitCode).toBe(0);
-    expect(readTree(root, "src/core/pages/pulse/web/icon.svg")).toBe("<svg/>\n");
-    expect(readTree(root, "src/core/pages/pulse/web/shell.html")).toBe("<html>shell</html>\n");
-    expect(readTree(root, "src/core/pulse/web/icon.svg")).toBeNull();
+    expect(readTree(root, "src/core/fixture-pages/web/icon.svg")).toBe("<svg/>\n");
+    expect(readTree(root, "src/core/fixture-pages/web/shell.html")).toBe("<html>shell</html>\n");
+    expect(readTree(root, "src/core/fixture-pulse/web/icon.svg")).toBeNull();
     expect(result.report.resources).toEqual([
-      "src/core/pulse/web/icon.svg -> src/core/pages/pulse/web/icon.svg",
-      "src/core/pulse/web/shell.html -> src/core/pages/pulse/web/shell.html",
+      "src/core/fixture-pulse/web/icon.svg -> src/core/fixture-pages/web/icon.svg",
+      "src/core/fixture-pulse/web/shell.html -> src/core/fixture-pages/web/shell.html",
     ]);
   });
 
@@ -255,18 +273,28 @@ describe("direct carries resources and refuses by their rules", () => {
 
   test("a file that reads its location without a listing is path-sensitive", () => {
     refused(
-      { "src/core/pulse/web-page.ts": page("web"), "src/core/pulse/web/shell.html": "x\n" },
-      dplan([["src/core/pulse/web-page.ts", "src/core/pages/pulse/web-page.ts"]]),
+      {
+        "src/core/fixture-pulse/web-page.ts": page("web"),
+        "src/core/fixture-pulse/web/shell.html": "x\n",
+      },
+      dplan([["src/core/fixture-pulse/web-page.ts", "src/core/fixture-pages/web-page.ts"]]),
       "path-sensitive",
     );
   });
 
   test("a located move that changes the relative path to a staying read is path-sensitive", () => {
     refused(
-      { "src/core/pulse/web-page.ts": page("web"), "src/core/pulse/web/shell.html": "x\n" },
-      dplan([["src/core/pulse/web-page.ts", "src/core/pages/pulse/web-page.ts"]], {
+      {
+        "src/core/fixture-pulse/web-page.ts": page("web"),
+        "src/core/fixture-pulse/web/shell.html": "x\n",
+      },
+      dplan([["src/core/fixture-pulse/web-page.ts", "src/core/fixture-pages/web-page.ts"]], {
         located: [
-          { file: "src/core/pulse/web-page.ts", reads: ["src/core/pulse/web"], adjusts: false },
+          {
+            file: "src/core/fixture-pulse/web-page.ts",
+            reads: ["src/core/fixture-pulse/web"],
+            adjusts: false,
+          },
         ],
       }),
       "path-sensitive",
@@ -276,14 +304,14 @@ describe("direct carries resources and refuses by their rules", () => {
   test("a listed read that exists neither on disk nor as a resource is resource", () => {
     refused(
       {
-        "src/core/pulse/sub/page.ts": page("../web/missing.svg"),
-        "src/core/pulse/web/shell.html": "x\n",
+        "src/core/fixture-pulse/sub/page.ts": page("../web/missing.svg"),
+        "src/core/fixture-pulse/web/shell.html": "x\n",
       },
-      dplan([["src/core/pulse/sub/page.ts", "src/core/pulse/other/page.ts"]], {
+      dplan([["src/core/fixture-pulse/sub/page.ts", "src/core/fixture-pulse/other/page.ts"]], {
         located: [
           {
-            file: "src/core/pulse/sub/page.ts",
-            reads: ["src/core/pulse/web/missing.svg"],
+            file: "src/core/fixture-pulse/sub/page.ts",
+            reads: ["src/core/fixture-pulse/web/missing.svg"],
             adjusts: false,
           },
         ],
@@ -663,24 +691,176 @@ describe("direct previews and repeats", () => {
     expect(snapshotTree(root)).toEqual(applied);
   });
 
+  test("a directory the run empties is removed with its emptied parents, and the dry run names them", () => {
+    const root = tree({
+      "src/core/old/deep/a.ts": BODY,
+      "src/core/old/deep/b.ts": BODY,
+      "src/core/old/only/c.ts": BODY,
+      "src/core/stays/d.ts": BODY,
+    });
+    const plan = dplan([
+      ["src/core/old/deep/a.ts", "src/core/new/deep/a.ts"],
+      ["src/core/old/deep/b.ts", "src/core/new/deep/b.ts"],
+      ["src/core/old/only/c.ts", "src/core/new/only/c.ts"],
+    ]);
+    const before = snapshotTree(root);
+    const dry = runDirect(root, plan, ["--dry-run"]);
+    expect(dry.exitCode).toBe(0);
+    expect(dry.report.removedDirectories).toEqual([
+      "src/core/old",
+      "src/core/old/deep",
+      "src/core/old/only",
+    ]);
+    expect(formatReport(dry.report).split("\n")).toContain("removed directory src/core/old");
+    expect(snapshotTree(root)).toEqual(before);
+    const applied = runDirect(root, plan);
+    expect(applied.exitCode).toBe(0);
+    expect(applied.report.removedDirectories).toEqual(dry.report.removedDirectories);
+    expect(existsSync(join(root, "src", "core", "old"))).toBe(false);
+    expect(existsSync(join(root, "src", "core", "new", "deep", "a.ts"))).toBe(true);
+    expect(existsSync(join(root, "src", "core", "stays", "d.ts"))).toBe(true);
+    const snapshot = snapshotTree(root);
+    expect([...snapshot.keys()].filter((path) => path.endsWith("/")).toSorted()).toEqual([
+      "src/",
+      "src/core/",
+      "src/core/new/",
+      "src/core/new/deep/",
+      "src/core/new/only/",
+      "src/core/stays/",
+    ]);
+    const second = runDirect(root, plan);
+    expect(second.exitCode).toBe(0);
+    expect(second.report.removedDirectories).toEqual([]);
+    expect(snapshotTree(root)).toEqual(snapshot);
+  });
+
+  test("a directory that still holds a file, tracked or not, is kept with its parents", () => {
+    const root = repo({
+      "src/core/old/deep/a.ts": BODY,
+      "src/core/old/kept/notes.txt": "tracked\n",
+    });
+    writeTreeFile(root, "src/core/old/scratch/scratch.txt", "not tracked\n");
+    const plan = dplan([["src/core/old/deep/a.ts", "src/core/new/deep/a.ts"]]);
+    const dry = runDirect(root, plan, ["--dry-run"]);
+    expect(dry.exitCode).toBe(0);
+    expect(dry.report.removedDirectories).toEqual(["src/core/old/deep"]);
+    const applied = runDirect(root, plan);
+    expect(applied.exitCode).toBe(0);
+    expect(existsSync(join(root, "src/core/old/deep"))).toBe(false);
+    expect(readTree(root, "src/core/old/kept/notes.txt")).toBe("tracked\n");
+    expect(readTree(root, "src/core/old/scratch/scratch.txt")).toBe("not tracked\n");
+    expect(existsSync(join(root, "src/core/old"))).toBe(true);
+  });
+
+  test("a directory that was empty before the run, the one that holds it and one outside stay", () => {
+    const root = tree({ [A]: BODY });
+    mkdirSync(join(root, "src/core/old/empty/nested"), { recursive: true });
+    mkdirSync(join(root, "docs/empty"), { recursive: true });
+    const plan = dplan([[A, A_NEW]]);
+    const dry = runDirect(root, plan, ["--dry-run"]);
+    expect(dry.exitCode).toBe(0);
+    expect(dry.report.removedDirectories).toEqual([]);
+    const applied = runDirect(root, plan);
+    expect(applied.exitCode).toBe(0);
+    expect(applied.report.removedDirectories).toEqual([]);
+    expect(readTree(root, A)).toBeNull();
+    expect(existsSync(join(root, "src/core/old/empty/nested"))).toBe(true);
+    expect(existsSync(join(root, "src/core/old/empty"))).toBe(true);
+    expect(existsSync(join(root, "src/core/old"))).toBe(true);
+    expect(existsSync(join(root, "docs/empty"))).toBe(true);
+  });
+
+  test("the top directory of a moved path is never removed, also for a resource", () => {
+    const root = tree({
+      [A]: BODY,
+      "assets/img/icon.svg": "<svg/>\n",
+      "assets/logo.svg": "<svg/>\n",
+    });
+    const plan = dplan([[A, A_NEW]], {
+      resources: [
+        { from: "assets/img/icon.svg", to: "src/core/new/icon.svg" },
+        { from: "assets/logo.svg", to: "src/core/new/logo.svg" },
+      ],
+    });
+    const dry = runDirect(root, plan, ["--dry-run"]);
+    expect(dry.exitCode).toBe(0);
+    expect(dry.report.removedDirectories).toEqual(["assets/img", "src/core/old"]);
+    const applied = runDirect(root, plan);
+    expect(applied.exitCode).toBe(0);
+    expect(existsSync(join(root, "assets/img"))).toBe(false);
+    expect(existsSync(join(root, "assets"))).toBe(true);
+    expect(existsSync(join(root, "src/core/old"))).toBe(false);
+    expect(existsSync(join(root, "src"))).toBe(true);
+  });
+
+  test("a refused run removes no directory it would have emptied", () => {
+    const root = tree({
+      [A]: BODY,
+      "tests/m.test.ts": `mock.module(makePath(), () => ({}));\nimport { x } from "../src/core/old/a.ts";\nexport const t = x;\n`,
+    });
+    const result = runDirect(root, dplan([[A, A_NEW]]));
+    expect(result.exitCode).toBe(1);
+    expect(result.report.refusals.map((r) => r.code)).toContain("unresolved-reference");
+    expect(result.report.removedDirectories).toEqual([]);
+    expect(readTree(root, A)).toBe(BODY);
+    expect(existsSync(join(root, "src/core/old"))).toBe(true);
+  });
+
+  test("a directory that still holds an entry or no longer stands is kept without an error", () => {
+    const root = tree({ "src/core/full/a.ts": BODY });
+    mkdirSync(join(root, "src/core/empty"), { recursive: true });
+    const removed = new Workspace(root).removeDirectories([
+      "src/core/full",
+      "src/core/gone",
+      "src/core/empty",
+    ]);
+    expect(removed).toEqual(["src/core/empty"]);
+    expect(readTree(root, "src/core/full/a.ts")).toBe(BODY);
+    expect(existsSync(join(root, "src/core/empty"))).toBe(false);
+  });
+
+  // A read-only parent refuses the removal only where permissions bind the user.
+  test.skipIf(CHMOD_CANNOT_DENY)(
+    "a directory the run cannot remove surfaces its error instead of a shorter report",
+    () => {
+      const root = tree({ [A]: BODY });
+      const plan = dplan([[A, "src/fresh/a.ts"]]);
+      expect(runDirect(root, plan, ["--dry-run"]).report.removedDirectories).toEqual([
+        "src/core",
+        "src/core/old",
+      ]);
+      const parent = join(root, "src", "core");
+      chmodSync(parent, 0o555);
+      try {
+        expect(() => runDirect(root, plan)).toThrow(/EACCES/);
+      } finally {
+        chmodSync(parent, 0o755);
+      }
+      expect(existsSync(join(root, "src", "core", "old"))).toBe(true);
+    },
+  );
+
   test("prefix lines name the files that walk a vacated directory", () => {
     const root = tree({
       "src/core/brain/x.ts": BODY,
-      "src/core/pulse/web/icon.svg": "<svg/>\n",
+      "src/core/fixture-pulse/web/icon.svg": "<svg/>\n",
       "tests/walk.test.ts": `import { join } from "node:path";\nexport const dir = join("src", "core", "brain");\nexport const again = "src/core/brain/x.ts";\n`,
-      "scripts/icons.ts": `import { join } from "node:path";\nexport const dir = join("src", "core", "pulse", "web");\n`,
+      "scripts/icons.ts": `import { join } from "node:path";\nexport const dir = join("src", "core", "fixture-pulse", "web");\n`,
     });
     const result = runDirect(
       root,
       dplan([["src/core/brain/x.ts", "src/core/claims/x.ts"]], {
         resources: [
-          { from: "src/core/pulse/web/icon.svg", to: "src/core/pages/pulse/web/icon.svg" },
+          {
+            from: "src/core/fixture-pulse/web/icon.svg",
+            to: "src/core/fixture-pages/web/icon.svg",
+          },
         ],
       }),
     );
     expect(result.exitCode).toBe(0);
     expect(result.report.prefixes).toContain("tests/walk.test.ts src/core/brain");
-    expect(result.report.prefixes).toContain("scripts/icons.ts src/core/pulse/web");
+    expect(result.report.prefixes).toContain("scripts/icons.ts src/core/fixture-pulse/web");
     const lines = formatReport(result.report).split("\n");
     expect(lines).toContain("prefix tests/walk.test.ts src/core/brain");
     expect(lines.some((line) => line.startsWith("prefix prefix"))).toBe(false);

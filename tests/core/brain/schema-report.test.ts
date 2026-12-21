@@ -1,27 +1,28 @@
 import { defaultConfigPath } from "../../../src/core/config.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { writePreference, type WritePreferenceInput } from "../../../src/core/brain/preference.ts";
-import { buildSchemaReport } from "../../../src/core/brain/schema-report.ts";
-import { writeSignal } from "../../../src/core/brain/signal.ts";
+import { writePreference, type WritePreferenceInput } from "../../../src/core/rules/preference.ts";
+import { buildSchemaReport } from "../../../src/core/claims/schema-report.ts";
+import { writeSignal } from "../../../src/core/rules/signal.ts";
 import {
   BRAIN_CONFIDENCE,
   BRAIN_PREFERENCE_STATUS,
   BRAIN_SIGNAL_SIGN,
 } from "../../../src/core/brain/types.ts";
-import { signalPageRaw, storePagesIn } from "../../../src/core/brain/memory-pages.ts";
+import { signalPageRaw, storePagesIn } from "../../../src/core/rules/memory-pages.ts";
 import {
   parsePreference,
   parsePreferenceMeta,
   parseRetired,
   parseRetiredMeta,
-} from "../../../src/core/brain/preference.ts";
-import { parseSignal, parseStoreSignal } from "../../../src/core/brain/signal.ts";
+} from "../../../src/core/rules/preference.ts";
+import { parseSignal, parseStoreSignal } from "../../../src/core/rules/signal.ts";
 import type { FrontmatterMap } from "../../../src/core/types.ts";
+import { loadBrainConfig } from "../../helpers/policy-capabilities.ts";
 
 // The memory page reads and parsers the schema command supplies (`SchemaReportReads`).
 const SCHEMA_REPORT_READS = {
@@ -37,6 +38,7 @@ const SCHEMA_REPORT_READS = {
     frontmatter: Readonly<Record<string, unknown>>,
     raw: string | null,
   ) => parseStoreSignal(path, frontmatter, raw),
+  loadBrainConfig,
 };
 
 /** Schema tokens used by the cases below. */

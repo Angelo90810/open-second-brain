@@ -12,19 +12,20 @@
  * local reach; a server at the local reach is the control.
  */
 
-import { processDirsEnv } from "../../src/core/platform-dirs.ts";
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
-import { openDecision } from "../../src/core/brain/decisions/open-store.ts";
-import { upsertEntity } from "../../src/core/brain/entities/registry.ts";
+import { openDecision } from "../../src/core/commitments/decisions/open-store.ts";
+import { upsertEntity } from "../../src/core/claims/entities/registry.ts";
 import {
   resolveMemoryTarget,
   writeMemoryPatches,
-} from "../../src/core/brain/lifecycle/memory-target.ts";
-import { addObligation } from "../../src/core/brain/obligations.ts";
-import { createPledgePage } from "../../src/core/brain/pledges.ts";
+} from "../../src/core/rules/lifecycle/memory-target.ts";
+import { addObligation } from "../../src/core/commitments/obligations.ts";
+import { createPledgePage } from "../../src/core/commitments/pledges.ts";
 import { withPrivateWithheld } from "../../src/core/store/caller-reach.ts";
 import { laneStoreFold } from "../../src/core/store/lane-fold-cache.ts";
 import {
@@ -257,8 +258,8 @@ describe("private-partition lane entries are withheld below local reach", () => 
     expect({
       tool_like_absent:
         onShared.replaceAll(shared.slug, "<slug>") === onAbsent.replaceAll(absentSlug, "<slug>"),
-      page: thrown(() => below(() => removeLanePage(e.vault, shared.path))),
-      tree: thrown(() => below(() => removeLaneTree(e.vault, dirname(shared.path)))),
+      page: thrown(() => below(() => removeLanePage(e.vault, shared.path, SNAPSHOT_GATE))),
+      tree: thrown(() => below(() => removeLaneTree(e.vault, dirname(shared.path), SNAPSHOT_GATE))),
       records: e.laneRecords().length,
     }).toEqual({
       tool_like_absent: true,
@@ -332,18 +333,20 @@ describe("private-partition lane entries are withheld below local reach", () => 
     const kept = () =>
       readLaneText(e.vault, hidden) === before && laneEntryInPrivate(e.vault, hidden);
     const outcome: Record<string, unknown> = {};
-    outcome["remove"] = below(() => removeLanePage(e.vault, hidden));
+    outcome["remove"] = below(() => removeLanePage(e.vault, hidden, SNAPSHOT_GATE));
     outcome["remove_kept"] = kept();
     outcome["move_from"] = thrown(() =>
-      below(() => moveLanePage(e.vault, hidden, join(dir, "zqprimmoved.md"))),
+      below(() => moveLanePage(e.vault, hidden, join(dir, "zqprimmoved.md"), SNAPSHOT_GATE)),
     );
     outcome["move_from_kept"] = kept();
-    outcome["move_onto"] = thrown(() => below(() => moveLanePage(e.vault, shared, hidden)));
+    outcome["move_onto"] = thrown(() =>
+      below(() => moveLanePage(e.vault, shared, hidden, SNAPSHOT_GATE)),
+    );
     outcome["move_onto_kept"] = kept();
     outcome["write_onto"] = thrown(() => below(() => writeLaneText(e.vault, hidden, "replaced\n")));
     outcome["write_onto_kept"] = kept();
     // A folder with a private member is refused whole, before any removal.
-    outcome["tree"] = thrown(() => below(() => removeLaneTree(e.vault, dir)));
+    outcome["tree"] = thrown(() => below(() => removeLaneTree(e.vault, dir, SNAPSHOT_GATE)));
     outcome["tree_kept"] = kept();
     outcome["tree_removed_shared"] = readLaneText(e.vault, shared) === null;
     expect(outcome).toEqual({
@@ -383,8 +386,10 @@ describe("private-partition lane entries are withheld below local reach", () => 
           writeLanePage(e.vault, hidden, { title: "Zqprimover" }, "x\n", { overwrite: true }),
         ),
       ),
-      remove_stale: below(() => removeLanePage(e.vault, stale)),
-      move_stale: thrown(() => below(() => moveLanePage(e.vault, stale, join(dir, "zqprimto.md")))),
+      remove_stale: below(() => removeLanePage(e.vault, stale, SNAPSHOT_GATE)),
+      move_stale: thrown(() =>
+        below(() => moveLanePage(e.vault, stale, join(dir, "zqprimto.md"), SNAPSHOT_GATE)),
+      ),
       kept: keptRaised() && laneEntryInPrivate(e.vault, stale),
     }).toEqual({
       overwrite_stale: WITHHELD_ERROR,

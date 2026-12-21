@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Deny-consulted evidence for the destructive cleanup lane (PR #247
@@ -34,34 +35,36 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
-import { listEntities } from "../../../src/core/brain/entities/registry.ts";
-import { bootstrapBrain } from "../../../src/core/brain/init.ts";
-import { deleteBySource } from "../../../src/core/brain/source-cleanup.ts";
+import { listEntities } from "../../../src/core/claims/entities/registry.ts";
+import { bootstrapBrain } from "../../../src/core/install/init.ts";
+import { deleteBySource } from "../../../src/core/sources/source-cleanup.ts";
 import {
   applySchemaMutations,
   previewSchemaMutations,
-} from "../../../src/core/brain/schema-mutate.ts";
-import { readManifest } from "../../../src/core/brain/ingest/content-manifest.ts";
-import { ingestSource } from "../../../src/core/brain/ingest/ingest.ts";
+} from "../../../src/core/claims/schema-mutate.ts";
+import { readManifest } from "../../../src/core/sources/ingest/content-manifest.ts";
+import { ingestSource } from "../../../src/core/sources/ingest/ingest.ts";
 import {
   denyConsultedLanesCheck,
   DENY_CONSULTED_LANES_CODE,
 } from "../../../src/core/brain/doctor/store-integrity.ts";
 import type { DoctorCheckContext, DoctorFindings } from "../../../src/core/brain/doctor/check.ts";
-import { WriteRefusedError, type WriteSubject } from "../../../src/core/brain/write-disposition.ts";
+import { WriteRefusedError, type WriteSubject } from "../../../src/core/rules/write-disposition.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
-import { refuseDocumentDeny } from "../../../src/core/brain/write-disposition.ts";
+import { refuseDocumentDeny } from "../../../src/core/rules/write-disposition.ts";
 import { resolveAgentName } from "../../../src/core/config.ts";
 import { SOURCE_CLEANUP_EFFECTS } from "../../helpers/destructive-effects.ts";
+import { writeSharedSettingEntries } from "../../helpers/policy-capabilities.ts";
 
 // The deny consult and the host reads the schema command supplies (`SchemaMutationHost`).
 const SCHEMA_MUTATION_HOST = {
   refuseDocumentDeny,
   resolveAgentName: () => resolveAgentName(),
   platformDirsEnv: () => processDirsEnv(),
+  writeSharedSettingEntries,
 };
 
 let vault: string;
@@ -86,6 +89,7 @@ function ingestFixture(source: string = SOURCE): void {
         entities: [{ category: "concept", name: source === SOURCE ? "Restaking" : "Slashing" }],
       },
     },
+    SNAPSHOT_GATE,
     {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "ingest-agent",

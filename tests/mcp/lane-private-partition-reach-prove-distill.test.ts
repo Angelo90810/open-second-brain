@@ -10,11 +10,12 @@
  * server on a twin store is the control.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { sourceIdentityHash } from "../../src/core/brain/provenance/provenance.ts";
+import { sourceIdentityHash } from "../../src/core/sources/provenance/provenance.ts";
 import { distillationPagePath } from "../../src/core/brain/paths.ts";
 import { wholeLaneStoreFold } from "../../src/core/store/lane-fold-cache.ts";
 import { laneEntryInPrivate, moveLanePage } from "../../src/core/store/lane-pages.ts";
@@ -84,7 +85,7 @@ async function seedPrivate(e: LaneEnv, stem: string): Promise<string> {
   expect(pages(e, "shared")).toEqual([]);
   const from = distillationPagePath(e.vault, written[0]!.replace(/^dist-/, ""));
   const to = distillationPagePath(e.vault, stem);
-  if (from !== to) moveLanePage(e.vault, from, to);
+  if (from !== to) moveLanePage(e.vault, from, to, SNAPSHOT_GATE);
   expect(laneEntryInPrivate(e.vault, to)).toBe(true);
   expect(pages(e, "private")).toEqual([`dist-${stem}`]);
   return to;

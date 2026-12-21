@@ -624,19 +624,19 @@ const ALLOWED: ReadonlyArray<{
   readonly why: string;
 }> = [
   {
-    path: "src/core/brain/entities/canonical.ts",
+    path: "src/core/claims/entities/canonical.ts",
     rule: "naming",
     count: 7,
     why: "NO_SPACE_SCRIPT_RE: a leading neighbour of a script written without word spaces does not block an entity mention; no Unicode property a regular expression can read names those scripts, and without the list every mention inside such text is lost",
   },
   {
-    path: "src/core/brain/entities/person-variants.ts",
+    path: "src/core/claims/entities/person-variants.ts",
     rule: "naming",
     count: 7,
     why: "the same list as canonical.ts: a name of a script written without word spaces gets no initial or word-order variant, since its tokens are not words",
   },
   {
-    path: "src/core/brain/policy/stance.ts",
+    path: "src/core/paths/stance.ts",
     rule: "naming",
     count: 32,
     why: "STANCE_SCRIPTS: Unicode script values a caller's negation markers can be written in; a stance is judged only for text mostly in the markers' scripts, and no property tells that two letters share a script without naming it",

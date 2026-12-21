@@ -12,11 +12,12 @@
  * twin store is the control.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { pendingLaneDir } from "../../src/core/brain/pending/pending-lanes.ts";
+import { pendingLaneDir } from "../../src/core/brain/notes/pending/pending-lanes.ts";
 import { wholeLaneStoreFold } from "../../src/core/store/lane-fold-cache.ts";
 import { laneEntryInPrivate, moveLanePage } from "../../src/core/store/lane-pages.ts";
 import { makeLaneEnv, type LaneEnv } from "../core/lanes/fixtures/lane-env.ts";
@@ -98,7 +99,7 @@ function refileOtherDay(e: LaneEnv, pendingLane: "notes" | "ingest", prefix: str
   const other = String(name).replace(today, OTHER_DAY);
   expect(String(name).startsWith(prefix)).toBe(true);
   const dir = pendingLaneDir(e.vault, pendingLane);
-  moveLanePage(e.vault, join(dir, `${name}.md`), join(dir, `${other}.md`));
+  moveLanePage(e.vault, join(dir, `${name}.md`), join(dir, `${other}.md`), SNAPSHOT_GATE);
   expect(laneEntryInPrivate(e.vault, join(dir, `${other}.md`))).toBe(true);
   expect(pendingEntries(e, pendingLane, "shared")).toEqual([]);
   return other;

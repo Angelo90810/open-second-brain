@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Routing coverage for the two capture marker kinds added by "signals
@@ -12,27 +13,29 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * no-op.
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_BRAIN_CONFIG_YAML } from "../../../src/core/brain/config-template.ts";
-import { scanInline } from "../../../src/core/brain/inline-scan.ts";
+import { scanInline } from "../../../src/core/brain/notes/inline-scan.ts";
+import * as policyDoor from "../../../src/core/brain/policy/index.ts";
 import { brainDirs, preferencePath } from "../../../src/core/brain/paths.ts";
-import { parsePreference, writePreference } from "../../../src/core/brain/preference.ts";
-import { deriveFact } from "../../../src/core/brain/derived-fact.ts";
+import { parsePreference, writePreference } from "../../../src/core/rules/preference.ts";
+import { deriveFact } from "../../../src/core/claims/derived-fact.ts";
 import {
   acceptSkillProposal,
   listPendingSkillProposals,
   rejectSkillProposal,
-} from "../../../src/core/brain/skill-proposals.ts";
+} from "../../../src/core/surface/skill-proposals.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import { slugify } from "../../../src/core/vault.ts";
 import { codePointsOf, ideographs, wordsOutsideLatin } from "../../helpers/unicode-samples.ts";
-import { memoryPageExists } from "../../../src/core/brain/memory-pages.ts";
-import { DECLARED_SKILL_PROPOSALS } from "../../../src/core/brain/skill-proposals.ts";
+import { memoryPageExists } from "../../../src/core/rules/memory-pages.ts";
+import { DECLARED_SKILL_PROPOSALS } from "../../../src/core/surface/skill-proposals.ts";
+import { unconfirmedWindowDays } from "../../helpers/policy-capabilities.ts";
 
 // The premise read and the preference write the caller supplies (`DeriveFactHost`).
 const DERIVE_FACT_HOST = { memoryPageExists, writePreference };
@@ -201,6 +204,32 @@ describe("fact markers route to an unconfirmed preference", () => {
     expect(result.errors).toEqual([]);
     expect(result.facts).toBe(1);
     expect(existsSync(preferencePath(vault, "block-fact"))).toBe(true);
+  });
+});
+
+describe("the settings read of a scan", () => {
+  test("a scan over several files opens the policy settings once", async () => {
+    for (const day of ["2026-07-25", "2026-07-26", "2026-07-27"]) {
+      writeNote(`Daily/${day}.md`, `# ${day}\n\nno markers here\n`);
+    }
+    const opened = spyOn(policyDoor, "openPolicy");
+    try {
+      const result = await scanInline(
+        vault,
+        {
+          platformDirsEnv: processDirsEnv(),
+          skillProposals: DECLARED_SKILL_PROPOSALS,
+          agent: "tester",
+          now: NOW,
+          configPath: defaultConfigPath(),
+        },
+        defaultConfigPath(),
+      );
+      expect(result.scanned).toBe(3);
+      expect(opened).toHaveBeenCalledTimes(1);
+    } finally {
+      opened.mockRestore();
+    }
   });
 });
 
@@ -551,7 +580,7 @@ describe("a dry run previews the routed kinds instead of hiding them", () => {
         )
       ).skills,
     ).toBe(1);
-    rejectSkillProposal(vault, listPendingSkillProposals(vault)[0]!.slug, {
+    rejectSkillProposal(vault, listPendingSkillProposals(vault)[0]!.slug, SNAPSHOT_GATE, {
       note: "not a skill",
       now: NOW,
     });
@@ -596,7 +625,7 @@ describe("a re-declared skill on a reviewed name is a named outcome, never a sil
       },
       defaultConfigPath(),
     );
-    rejectSkillProposal(vault, listPendingSkillProposals(vault)[0]!.slug, {
+    rejectSkillProposal(vault, listPendingSkillProposals(vault)[0]!.slug, SNAPSHOT_GATE, {
       note: "not a skill",
       now: NOW,
     });
@@ -643,7 +672,9 @@ describe("a re-declared skill on a reviewed name is a named outcome, never a sil
       },
       defaultConfigPath(),
     );
-    acceptSkillProposal(vault, listPendingSkillProposals(vault)[0]!.slug, { now: NOW });
+    acceptSkillProposal(vault, listPendingSkillProposals(vault)[0]!.slug, SNAPSHOT_GATE, {
+      now: NOW,
+    });
 
     const note = writeNote(
       "Daily/2026-07-27.md",
@@ -748,7 +779,12 @@ describe("the fact route reads its outcome off the destination's contract", () =
         premises: ["gate-green"],
         level: "deduced",
       },
-      { platformDirsEnv: processDirsEnv(), host: DERIVE_FACT_HOST, now: NOW },
+      {
+        unconfirmedWindowDays: unconfirmedWindowDays(vault, defaultConfigPath()),
+        platformDirsEnv: processDirsEnv(),
+        host: DERIVE_FACT_HOST,
+        now: NOW,
+      },
       defaultConfigPath(),
     );
     // `routeFactMarker` concludes "created" from the fact that deriveFact

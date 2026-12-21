@@ -1,3 +1,5 @@
+import { decisionThresholdsPathFor } from "../../../core/decision-model/config.ts";
+import { resolveConfiguredSecret } from "../../../core/config.ts";
 /**
  * `o2b brain extract-signals <session-ref>` (t_1dace26d): mine durable
  * taste signals out of an already-imported session's user turns.
@@ -29,19 +31,20 @@
  * payload, 2 on usage errors.
  */
 
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { readFileSync } from "node:fs";
-import { loadDedupIndex } from "../../../core/brain/dedup-telemetry.ts";
+import { loadDedupIndex } from "../../../core/audit/dedup-telemetry.ts";
 
 import {
   commitExtractedSignals,
   ExtractSignalsError,
-} from "../../../core/brain/extract-signals.ts";
+} from "../../../core/rules/extract-signals.ts";
 import {
   EXTRACT_MINING_TOMBSTONE_SKIP_REASON,
   planExtractSignalsPrefiltered,
   recordExtractPrefilterCommit,
   resolveExtractPrefilterConfig,
-} from "../../../core/brain/extract-signals-prefilter.ts";
+} from "../../../core/rules/extract-signals-prefilter.ts";
 import { resolveTokenImpactLedgerEnabled, defaultConfigPath } from "../../../core/config.ts";
 import { ResponseCheckError } from "../../../core/brain/response-checks.ts";
 import { ResponseShapeError } from "../../../core/brain/response-shape.ts";
@@ -62,7 +65,7 @@ import {
   usageError,
 } from "../helpers.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 
 const USAGE =
   "usage: o2b brain extract-signals <session-ref> [--payload <json> | --payload-file <path>] " +
@@ -110,6 +113,8 @@ export async function cmdBrainExtractSignals(argv: string[]): Promise<number> {
       restrictToOwner,
       processDirsEnv(),
       process.env,
+      decisionThresholdsPathFor(process.env, defaultConfigPath()),
+      resolveConfiguredSecret,
     );
     if (rawPayload === null) {
       const plan = await planExtractSignalsPrefiltered(
@@ -118,6 +123,8 @@ export async function cmdBrainExtractSignals(argv: string[]): Promise<number> {
         {
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
+          env: process.env,
+          resolveSecret: resolveConfiguredSecret,
           now: new Date(),
           decisionModel,
           tokenImpactEnabled: decisionModel !== null && resolveTokenImpactLedgerEnabled(config),
@@ -248,6 +255,7 @@ export async function cmdBrainExtractSignals(argv: string[]): Promise<number> {
         configPath: config ?? defaultConfigPath(),
         env: process.env,
         platformDirsEnv: processDirsEnv(),
+        warn: permissionWarningSinkFor(vault, config),
         now,
         // Loaded with parallel I/O here, where the caller can await it; the
         // commit's own fallback is the synchronous walk.

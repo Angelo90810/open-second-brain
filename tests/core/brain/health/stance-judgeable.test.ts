@@ -14,9 +14,9 @@ import {
   DEFAULT_NEGATION_MARKERS,
   detectNoteContradictions,
   stanceJudgeable,
-} from "../../../../src/core/brain/policy/stance.ts";
-import { monitorNotesAgainstTheses } from "../../../../src/core/brain/health/thesis.ts";
-import { classifyObservedUse } from "../../../../src/core/brain/observed-use.ts";
+} from "../../../../src/core/paths/index.ts";
+import { monitorNotesAgainstTheses } from "../../../../src/core/brain/doctor/health/thesis.ts";
+import { classifyObservedUse } from "../../../../src/core/audit/observed-use.ts";
 import { capitalised, ideographs, wordsOutsideLatin } from "../../../helpers/unicode-samples.ts";
 
 /** Words of cased letters outside the Latin script, in lowercase, from one region of the code space. */

@@ -4,7 +4,7 @@
  * A process of its own per MCP session (the default) reads its caller from
  * the process: `process.env` is the environment the host started it with,
  * `process.cwd()` the folder it started in. The shared MCP process
- * (`src/mcp/shared/`) serves many sessions at once, so the same reads must
+ * (`src/core/serving/shared/`) serves many sessions at once, so the same reads must
  * answer for the session whose call is running. Each connection's
  * environment and working folder are frozen at its hello into a
  * {@link ConnectionContext}, and every request of that connection runs
@@ -33,6 +33,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isAbsolute, resolve } from "node:path";
 
 /** One connection's caller facts, frozen at its hello. */
 export interface ConnectionContext {
@@ -75,6 +76,17 @@ export function callerEnv(): NodeJS.ProcessEnv {
 export function callerCwd(): string {
   const connection = storage.getStore();
   return connection === undefined ? realCwd() : connection.cwd;
+}
+
+/**
+ * A vault root as the filesystem reads it: a relative one against the
+ * working folder of the process, the folder every relative file operation
+ * of the process resolves against, an absolute one unchanged. The claims
+ * door takes absolute vault roots only, so a host that hands a vault it
+ * was given to a claims call passes it through here.
+ */
+export function absoluteVaultRoot(vault: string): string {
+  return isAbsolute(vault) ? vault : resolve(realCwd(), vault);
 }
 
 /**

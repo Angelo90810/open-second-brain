@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { NoteContradictionFinding } from "../../../src/core/brain/policy/stance.ts";
+import type { NoteContradictionFinding } from "../../../src/core/paths/index.ts";
 import { parseLogDay } from "../../../src/core/brain/log.ts";
 import { tensionsDir } from "../../../src/core/brain/paths.ts";
 import {
@@ -20,7 +20,7 @@ import {
   TensionError,
   tensionDedupKey,
   tensionWarningsForContextItems,
-} from "../../../src/core/brain/tensions.ts";
+} from "../../../src/core/claims/tensions.ts";
 import {
   REMOTE_DENY_VISIBILITY_TOKEN as RESERVED,
   strictestVisibility,

@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * `head_select` with a withheld head (design D20 item 2): the questions
@@ -13,7 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runHeadSelect } from "../../../src/core/agent-context/head-select.ts";
+import { runHeadSelect } from "../../../src/core/delivery/agent-context/head-select.ts";
 import { resolveDecisionModelConfig } from "../../../src/core/decision-model/config.ts";
 import {
   decisionThresholdsPath,
@@ -28,7 +29,7 @@ import { formatHlc } from "../../../src/core/store-engine/index.ts";
 import { FAKE_DECISION_KEY } from "../../helpers/fake-credentials.ts";
 import { FakeDecisionProvider } from "../../helpers/fake-decision-provider.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -68,7 +69,7 @@ describe("head_select masks", () => {
     const cfg = resolveDecisionModelConfig(
       {
         protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
+        markSource: processDirsEnv(),
         env: { O2B_TEST_HEADS_KEY: FAKE_DECISION_KEY } as NodeJS.ProcessEnv,
         config: {
           decision_model_enabled: "true",
@@ -80,6 +81,8 @@ describe("head_select masks", () => {
         },
         vault,
         thresholdsPath: null,
+
+        resolveSecret: resolveNamedSecret,
       },
       defaultConfigPath(),
     );
@@ -93,6 +96,9 @@ describe("head_select masks", () => {
       request: { project: "o2b", branch: null },
       remainingMs: 5000,
       provider,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(provider.requests).toHaveLength(1);
     expect(Object.keys(provider.requests[0]!.questions).toSorted()).toEqual([
@@ -126,7 +132,7 @@ describe("head_select masks", () => {
     const cfg = resolveDecisionModelConfig(
       {
         protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
+        markSource: processDirsEnv(),
         env: { O2B_TEST_HEADS_KEY: FAKE_DECISION_KEY } as NodeJS.ProcessEnv,
         config: {
           decision_model_enabled: "true",
@@ -138,6 +144,8 @@ describe("head_select masks", () => {
         },
         vault,
         thresholdsPath,
+
+        resolveSecret: resolveNamedSecret,
       },
       defaultConfigPath(),
     );
@@ -154,6 +162,9 @@ describe("head_select masks", () => {
       request: { project: "o2b", branch: null },
       remainingMs: 5000,
       provider,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     resetThresholdsStoreCache();
     expect(outcome.applied).toBe(true);
@@ -178,7 +189,7 @@ describe("head_select masks", () => {
     const cfg = resolveDecisionModelConfig(
       {
         protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
+        markSource: processDirsEnv(),
         env: { O2B_TEST_HEADS_KEY: FAKE_DECISION_KEY } as NodeJS.ProcessEnv,
         config: {
           decision_model_enabled: "true",
@@ -190,6 +201,8 @@ describe("head_select masks", () => {
         },
         vault,
         thresholdsPath: null,
+
+        resolveSecret: resolveNamedSecret,
       },
       defaultConfigPath(),
     );
@@ -201,6 +214,9 @@ describe("head_select masks", () => {
       request: { project: "o2b", branch: null },
       remainingMs: 5000,
       provider,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(provider.requests).toHaveLength(1);
     expect(JSON.stringify(provider.requests[0]!.state)).toContain("SHARED-ONE");

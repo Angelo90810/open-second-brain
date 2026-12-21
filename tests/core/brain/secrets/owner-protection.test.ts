@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import * as signing from "../../../../src/core/brain/attestation/signing.ts";
+import * as signing from "../../../../src/core/audit/attestation/signing.ts";
 import * as bundle from "../../../../src/core/brain/secrets/bundle.ts";
 import * as crypto from "../../../../src/core/brain/secrets/crypto.ts";
 import * as envelope from "../../../../src/core/brain/secrets/envelope.ts";
@@ -36,8 +36,8 @@ import {
 import * as syncExposure from "../../../../src/core/brain/secrets/sync-exposure.ts";
 import * as tokenStore from "../../../../src/core/brain/secrets/token-store.ts";
 import * as config from "../../../../src/core/config.ts";
-import * as search from "../../../../src/core/search/index.ts";
-import * as resolver from "../../../../src/core/secret-resolver.ts";
+import * as search from "../../../../src/core/search/search-config.ts";
+import * as resolver from "../../../../src/core/brain/secrets/secret-resolver.ts";
 import { STORE_ROOT_ENV } from "../../../../src/core/store/constants.ts";
 import { IS_WINDOWS } from "../../../helpers/platform.ts";
 
@@ -157,7 +157,15 @@ const ENTRIES: ReadonlyArray<Entry> = [
     "envelope.wrapKeyfile",
     (v) => envelope.wrapKeyfile(join(v, "keys", "secret.key"), "pass", Buffer.alloc(32), ABSENT),
   ],
-  ["exec.runWithSecret", (v) => exec.runWithSecret(v, "embed-key", ["true"], CTX, ABSENT, {})],
+  [
+    "exec.runWithSecret",
+    (v) =>
+      exec.runWithSecret(v, "embed-key", ["true"], {
+        ...CTX,
+        protectToOwner: ABSENT,
+        invoke: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+      }),
+  ],
   ["bundle.exportSecretBundle", (v) => bundle.exportSecretBundle(v, "pass", CTX, ABSENT)],
   [
     "bundle.importSecretBundle",
@@ -174,13 +182,21 @@ const ENTRIES: ReadonlyArray<Entry> = [
     "tokenStore.hasAnyAgentTokenAt",
     (v) => tokenStore.hasAnyAgentTokenAt(join(v, "t.json"), ABSENT),
   ],
-  ["tokenStore.resolveAgentForToken", (v, c) => tokenStore.resolveAgentForToken(v, "x", c, ABSENT)],
+  [
+    "tokenStore.resolveAgentForToken",
+    (v, c) => tokenStore.resolveAgentForToken(v, "x", c, ABSENT, Date.now),
+  ],
   [
     "tokenStore.resolveAgentForTokenAt",
-    (v) => tokenStore.resolveAgentForTokenAt(join(v, "t.json"), "x", ABSENT),
+    (v) => tokenStore.resolveAgentForTokenAt(join(v, "t.json"), "x", ABSENT, Date.now),
   ],
   ["syncExposure.secretsSyncExposure", (v) => syncExposure.secretsSyncExposure(v, ABSENT)],
   ["ownerCopy.ensureOwnerOnlyRoot", (v) => ownerCopy.ensureOwnerOnlyRoot(join(v, "copy"), ABSENT)],
+  [
+    "ownerCopy.copyOwnerOnly",
+    (v) =>
+      ownerCopy.copyOwnerOnly(join(v, "source"), join(v, "copy", "file"), join(v, "copy"), ABSENT),
+  ],
   [
     "signing.generateAttestationKeypair",
     (v) => signing.generateAttestationKeypair(v, { protectToOwner: ABSENT }),

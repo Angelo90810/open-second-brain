@@ -24,11 +24,11 @@ import {
 import {
   PERMISSIONS_DOCUMENT_SETTING,
   PermissionsDocumentError,
-} from "../../../../src/core/brain/permissions/document.ts";
+} from "../../../../src/core/brain/policy/permissions/document.ts";
 import {
   loadPermissionsDocumentFor,
   PERMISSIONS_SETTING_LABEL,
-} from "../../../../src/core/brain/permissions/document-source.ts";
+} from "../../../../src/core/brain/policy/permissions/document-source.ts";
 import {
   BrainSettingError,
   setBrainSetting,
@@ -36,7 +36,7 @@ import {
 import {
   resolveWriteDisposition,
   WriteRefusedError,
-} from "../../../../src/core/brain/write-disposition.ts";
+} from "../../../../src/core/rules/write-disposition.ts";
 import { appendRecord } from "../../../../src/core/store/appender.ts";
 import { AUTHORITY_FIELD, SETTING_SET_KIND } from "../../../../src/core/store/constants.ts";
 import { openStore } from "../../../../src/core/store/store-open.ts";
@@ -45,8 +45,9 @@ import { makeStoreEnv, type StoreEnv } from "../../store/fixtures/store-env.ts";
 import { partitionRecords, switchDevice } from "../store-only/fixtures.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../../src/core/search/attestation-index-stamp.ts";
+import { createPermissionWarningWriter } from "../../../../src/core/runtime/permission-warnings.ts";
 
 const DENY_ALL = "version: 1\ndefault_action: deny\n";
 const ALLOW_ALL = "version: 1\ndefault_action: allow\n";
@@ -127,12 +128,18 @@ describe("permissions.document setting", () => {
     env = makeStoreEnv("o2b-perm-src-switched-");
     writeLegacy(env.vault, ALLOW_ALL);
     switchDevice(env.storeRoot);
-    expect(loadPermissionsDocumentFor(env.vault).document).toBeNull();
+    expect(
+      loadPermissionsDocumentFor(env.vault, undefined, createPermissionWarningWriter()).document,
+    ).toBeNull();
     expect(refusal(() => resolveWriteDisposition(env!.vault, "notes", processDirsEnv()))).toBe(
       "none",
     );
     setBrainSetting(human(env.vault), PERMISSIONS_DOCUMENT_SETTING, DENY_ALL);
-    const loaded = loadPermissionsDocumentFor(env.vault);
+    const loaded = loadPermissionsDocumentFor(
+      env.vault,
+      undefined,
+      createPermissionWarningWriter(),
+    );
     expect(loaded.path).toBe(PERMISSIONS_SETTING_LABEL);
     expect(loaded.document?.default_action).toBe("deny");
     expect(refusal(() => resolveWriteDisposition(env!.vault, "notes", processDirsEnv()))).toBe(
@@ -144,7 +151,9 @@ describe("permissions.document setting", () => {
     env = makeStoreEnv("o2b-perm-src-lost-private-");
     switchDevice(env.storeRoot);
     // A read on the switched machine records the partitions it holds.
-    expect(loadPermissionsDocumentFor(env.vault).document).toBeNull();
+    expect(
+      loadPermissionsDocumentFor(env.vault, undefined, createPermissionWarningWriter()).document,
+    ).toBeNull();
     rmSync(join(env.storeRoot, "private", "store.json"));
     let caught: unknown = null;
     try {
@@ -179,13 +188,19 @@ describe("permissions.document setting", () => {
   test("an unswitched machine reads the legacy file until the setting is set", () => {
     env = makeStoreEnv("o2b-perm-src-legacy-");
     writeLegacy(env.vault, DENY_ALL);
-    const fromFile = loadPermissionsDocumentFor(env.vault);
+    const fromFile = loadPermissionsDocumentFor(
+      env.vault,
+      undefined,
+      createPermissionWarningWriter(),
+    );
     expect(fromFile.path).toBe(join(env.vault, "Brain", "_permissions.yaml"));
     expect(refusal(() => resolveWriteDisposition(env!.vault, "notes", processDirsEnv()))).toBe(
       "WriteRefusedError",
     );
     setBrainSetting(human(env.vault), PERMISSIONS_DOCUMENT_SETTING, ALLOW_ALL);
-    expect(loadPermissionsDocumentFor(env.vault).path).toBe(PERMISSIONS_SETTING_LABEL);
+    expect(
+      loadPermissionsDocumentFor(env.vault, undefined, createPermissionWarningWriter()).path,
+    ).toBe(PERMISSIONS_SETTING_LABEL);
     expect(refusal(() => resolveWriteDisposition(env!.vault, "notes", processDirsEnv()))).toBe(
       "none",
     );
@@ -201,7 +216,9 @@ describe("permissions.document setting", () => {
       agent: "a",
       body: { [AUTHORITY_FIELD]: "agent", key: PERMISSIONS_DOCUMENT_SETTING, value: ALLOW_ALL },
     });
-    expect(loadPermissionsDocumentFor(env.vault).document).toBeNull();
+    expect(
+      loadPermissionsDocumentFor(env.vault, undefined, createPermissionWarningWriter()).document,
+    ).toBeNull();
   });
 
   test("an operator value that does not parse fails closed", () => {
@@ -218,7 +235,9 @@ describe("permissions.document setting", () => {
         value: "version: 9\n",
       },
     });
-    expect(() => loadPermissionsDocumentFor(env!.vault)).toThrow(PermissionsDocumentError);
+    expect(() =>
+      loadPermissionsDocumentFor(env!.vault, undefined, createPermissionWarningWriter()),
+    ).toThrow(PermissionsDocumentError);
   });
 
   // POSIX modes only, and root reads a 0000 folder anyway.
@@ -234,7 +253,9 @@ describe("permissions.document setting", () => {
       const settings = join(env.storeRoot, "shared", "settings");
       chmodSync(settings, 0o000);
       try {
-        expect(() => loadPermissionsDocumentFor(env!.vault)).toThrow(PermissionsDocumentError);
+        expect(() =>
+          loadPermissionsDocumentFor(env!.vault, undefined, createPermissionWarningWriter()),
+        ).toThrow(PermissionsDocumentError);
         expect(() => resolveWriteDisposition(env!.vault, "notes", processDirsEnv())).toThrow();
         const out: DoctorFindings = { issues: [], uncertain: [] };
         permissionsDocumentCheck.run(doctorContext(env!), out);
@@ -262,7 +283,9 @@ describe("permissions.document setting", () => {
     );
     // Taken away mid-sync, `shared/store.json` left in place.
     rmSync(shard);
-    expect(() => loadPermissionsDocumentFor(env!.vault)).toThrow(PermissionsDocumentError);
+    expect(() =>
+      loadPermissionsDocumentFor(env!.vault, undefined, createPermissionWarningWriter()),
+    ).toThrow(PermissionsDocumentError);
     expect(() => resolveWriteDisposition(env!.vault, "notes", processDirsEnv())).toThrow();
     const out: DoctorFindings = { issues: [], uncertain: [] };
     permissionsDocumentCheck.run(doctorContext(env), out);
@@ -308,7 +331,9 @@ describe("a switched machine whose store cannot be opened", () => {
     test(`${name}: the operator's deny still refuses a note write`, () => {
       env = switchedWithDeny("o2b-perm-src-nostore-");
       breakStore(env);
-      expect(() => loadPermissionsDocumentFor(env!.vault)).toThrow(PermissionsDocumentError);
+      expect(() =>
+        loadPermissionsDocumentFor(env!.vault, undefined, createPermissionWarningWriter()),
+      ).toThrow(PermissionsDocumentError);
       expect(() => resolveWriteDisposition(env!.vault, "notes", processDirsEnv())).toThrow();
       const out: DoctorFindings = { issues: [], uncertain: [] };
       permissionsDocumentCheck.run(doctorContext(env), out);
@@ -321,7 +346,10 @@ describe("a switched machine whose store cannot be opened", () => {
     writeLegacy(env.vault, DENY_ALL);
     rmSync(identity(env, "shared"));
     rmSync(identity(env, "private"));
-    expect(loadPermissionsDocumentFor(env.vault).document?.default_action).toBe("deny");
+    expect(
+      loadPermissionsDocumentFor(env.vault, undefined, createPermissionWarningWriter()).document
+        ?.default_action,
+    ).toBe("deny");
   });
 });
 

@@ -11,7 +11,6 @@ import { defaultConfigPath } from "../../core/config.ts";
  * O2B runs no model on either path.
  */
 
-import { commitDesignNote, DesignNoteError, planDesignNote } from "../../core/brain/design-note.ts";
 import { gatedOwnerScopeView } from "../../core/brain/owner-scope-view.ts";
 import { ResponseCheckError } from "../../core/brain/response-checks.ts";
 import { ResponseShapeError } from "../../core/brain/response-shape.ts";
@@ -22,17 +21,18 @@ import type { ServerContext, ToolDefinition } from "../tool-contract.ts";
 import { wrapToolErrors } from "./shared.ts";
 import { readableAtContextReach } from "./reach-readable.ts";
 import { lanePath, laneVault } from "./lane-vault.ts";
-import { DESIGN_NOTE_READS } from "../../core/brain/decisions/design-note-reads.ts";
+import { DESIGN_NOTE_READS } from "../../core/commitments/decisions/design-note-reads.ts";
 
 const TOOL = "brain_design_note";
-
-/** The refusal classes this tool reports as caller errors, not server faults. */
-const NAMED_REFUSALS = [DesignNoteError, ResponseShapeError, ResponseCheckError];
 
 async function toolBrainDesignNote(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { commitDesignNote, DesignNoteError, planDesignNote } =
+    await import("../../core/claims/index.ts");
+  // The refusal classes this tool reports as caller errors, not server faults.
+  const namedRefusals = [DesignNoteError, ResponseShapeError, ResponseCheckError];
   const topic = coerceStr(args, "topic", true)!;
   const agentArg = coerceStr(args, "agent", false);
   const agent =
@@ -40,7 +40,7 @@ async function toolBrainDesignNote(
       ? agentArg
       : resolveAgentName(ctx.configPath ?? undefined);
 
-  return wrapToolErrors(TOOL, NAMED_REFUSALS, async () => {
+  return wrapToolErrors(TOOL, namedRefusals, async () => {
     // A record-lane tool works with no vault: its pages are store records then.
     const vault = laneVault(ctx);
     if (args["note"] === undefined) {

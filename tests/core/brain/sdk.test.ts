@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * In-process SDK (Brain Portability & Interop suite, Unit C).
@@ -7,15 +8,17 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * result and that the source CRUD lifecycle works end to end through it.
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootstrapBrain } from "../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import { createBrain } from "../../../src/core/brain/sdk.ts";
+import { oneRecoveryPointGate } from "../../../src/core/snapshots/snapshot-gate.ts";
+import { listSnapshots } from "../../../src/core/snapshots/snapshot.ts";
 import { BANK_BUNDLE_SCHEMA_VERSION } from "../../../src/core/brain/portability/bundle.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 
@@ -37,26 +40,29 @@ afterEach(() => {
 
 describe("createBrain", () => {
   test("exposes the bound vault", () => {
-    expect(createBrain(vault, defaultConfigPath()).vault).toBe(vault);
+    expect(createBrain(vault, defaultConfigPath(), () => SNAPSHOT_GATE).vault).toBe(vault);
   });
 
   test("exportBank delegates to the bank exporter", () => {
     writeFileSync(join(vault, "Note.md"), "---\ntitle: Note\n---\nlinks [[Other]].\n");
-    const bundle = createBrain(vault, defaultConfigPath()).exportBank();
+    const bundle = createBrain(vault, defaultConfigPath(), () => SNAPSHOT_GATE).exportBank();
     expect(bundle.schema).toBe(BANK_BUNDLE_SCHEMA_VERSION);
     expect(bundle.graph.nodes.some((n) => n.id === "Note")).toBe(true);
   });
 
   test("exportGraph / importGraph round-trip through the façade", () => {
     writeFileSync(join(vault, "Note.md"), "---\ntitle: Note\n---\nlinks [[Other]].\n");
-    const brain = createBrain(vault, defaultConfigPath());
+    const brain = createBrain(vault, defaultConfigPath(), () => SNAPSHOT_GATE);
     const graph = brain.exportGraph();
     const dest = mkdtempSync(join(tmpdir(), "o2b-sdk-dest-"));
     try {
-      const result = createBrain(dest, defaultConfigPath()).importGraph(graph, {
-        platformDirsEnv: processDirsEnv(),
-        mode: "skip",
-      });
+      const result = createBrain(dest, defaultConfigPath(), () => SNAPSHOT_GATE).importGraph(
+        graph,
+        {
+          platformDirsEnv: processDirsEnv(),
+          mode: "skip",
+        },
+      );
       expect(result.created).toContain("Note.md");
     } finally {
       rmSync(dest, { recursive: true, force: true });
@@ -64,13 +70,59 @@ describe("createBrain", () => {
   });
 
   test("exportPreferencesJson returns the schema-versioned export", () => {
-    const out = createBrain(vault, defaultConfigPath()).exportPreferencesJson();
+    const out = createBrain(
+      vault,
+      defaultConfigPath(),
+      () => SNAPSHOT_GATE,
+    ).exportPreferencesJson();
     expect(out.schema).toBeDefined();
     expect(Array.isArray(out.preferences)).toBe(true);
   });
 
+  test("each gated call builds its own gate: two deletions take two recovery points", () => {
+    // The facade outlives its calls; a gate it kept would run the second
+    // deletion behind the point the first one took.
+    const configPath = join(configHome, "config.yaml");
+    const brain = createBrain(vault, configPath, () =>
+      oneRecoveryPointGate(() => ({ configPath })),
+    );
+    mkdirSync(join(vault, "Articles"), { recursive: true });
+    for (const name of ["a", "b"]) {
+      writeFileSync(join(vault, "Articles", `${name}.md`), `bytes of ${name}\n`, "utf8");
+      brain.ingestSource(
+        {
+          sourcePath: `Articles/${name}.md`,
+          summary: `summary ${name}`,
+          extraction: { entities: [], relations: [] },
+        },
+        {
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          platformDirsEnv: processDirsEnv(),
+          agent: "claude",
+          now: new Date("2026-01-01T00:00:00Z"),
+        },
+      );
+    }
+    const ids = brain.listSources().map((source) => source.path);
+    expect(ids).toHaveLength(2);
+    const before = listSnapshots(vault).snapshots.length;
+    for (const id of ids) expect(brain.deleteSource(id)).toBe(true);
+    expect(listSnapshots(vault).snapshots.length - before).toBe(2);
+  });
+
+  test("an ingest without options refuses by the platform directories it lacks", () => {
+    const brain = createBrain(vault, defaultConfigPath(), () => SNAPSHOT_GATE);
+    const input = { sourcePath: "Articles/x.md", summary: "summary x" };
+    expect(() =>
+      brain.ingestSource(
+        input as never,
+        undefined as unknown as Parameters<typeof brain.ingestSource>[1],
+      ),
+    ).toThrow("ingestSource requires the platform directories from host or entry code");
+  });
+
   test("source CRUD lifecycle: ingest -> list -> get -> delete", () => {
-    const brain = createBrain(vault, defaultConfigPath());
+    const brain = createBrain(vault, defaultConfigPath(), () => SNAPSHOT_GATE);
     // The source file must exist for the ingest to read as trusted
     // (GitHub #160); an absent one quarantines the entities it introduces.
     mkdirSync(join(vault, "Articles"), { recursive: true });
@@ -102,7 +154,7 @@ describe("createBrain", () => {
   });
 
   test("createNote writes a vault note through the façade", () => {
-    const res = createBrain(vault, defaultConfigPath()).createNote({
+    const res = createBrain(vault, defaultConfigPath(), () => SNAPSHOT_GATE).createNote({
       path: "Notes/Sdk.md",
       platformDirsEnv: processDirsEnv(),
       frontmatter: { title: "Sdk" },

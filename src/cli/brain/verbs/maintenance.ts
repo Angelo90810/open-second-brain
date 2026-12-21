@@ -26,13 +26,14 @@
  * Exit codes: see {@link MAINTENANCE_EXIT}.
  */
 
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { PULSE_VIEW_OPERATIONS } from "../../../core/maintenance/pulse-operations.ts";
 import {
   createSafeguard,
   OPERATION,
   resolveSafeguardTimeoutMs,
-} from "../../../core/brain/safeguard.ts";
-import { currentLease, MAINTENANCE_LEASE_NAME } from "../../../core/brain/maintenance/lease.ts";
+} from "../../../core/brain/policy/index.ts";
+import { currentLease, MAINTENANCE_LEASE_NAME } from "../../../core/upkeep/maintenance/lease.ts";
 import {
   MAINTENANCE_BUSY_MINUTES,
   MAINTENANCE_BUSY_MINUTES_MAX,
@@ -43,23 +44,23 @@ import {
   type LaneTask,
   type LaneTaskId,
   type MaintenanceTaskResult,
-} from "../../../core/brain/maintenance/lane.ts";
+} from "../../../core/upkeep/maintenance/lane.ts";
 import {
   listJournal,
   MAINTENANCE_JOURNAL_CAP,
   recordedPriceSource,
   type MaintenanceSpendReceipt,
-} from "../../../core/brain/maintenance/journal.ts";
+} from "../../../core/upkeep/maintenance/journal.ts";
 import {
   customTasksOffNotice,
   resolveCustomTasks,
-} from "../../../core/brain/maintenance/custom-tasks.ts";
-import { isCustomLaneTask } from "../../../core/brain/maintenance/custom-task-id.ts";
-import { buildLaneTasks } from "../../../core/brain/maintenance/lane-tasks.ts";
+} from "../../../core/upkeep/maintenance/custom-tasks.ts";
+import { isCustomLaneTask } from "../../../core/upkeep/maintenance/custom-task-id.ts";
+import { buildLaneTasks } from "../../../core/upkeep/maintenance/lane-tasks.ts";
 import { o2bCommand } from "../../../core/maintenance/o2b-command.ts";
-import { dreamPassHost } from "../../../core/brain/maintenance/dream-pass-steps.ts";
+import { dreamPassHostAtStart } from "../../../core/upkeep/maintenance/dream-pass-steps.ts";
 import { BOARD_HOST } from "../../../core/install/board-host.ts";
-import type { RelinkAnchorsReport } from "../../../core/brain/maintenance/relink-anchors-task.ts";
+import type { RelinkAnchorsReport } from "../../../core/upkeep/maintenance/relink-anchors-task.ts";
 import { resolveAgentName, defaultConfigPath } from "../../../core/config.ts";
 import { CronTemplateError, parseRecipeFormat } from "../../cron-recipe.ts";
 import {
@@ -74,12 +75,12 @@ import {
   USD_DECIMALS,
 } from "../../../core/search/embedding-spend.ts";
 import type { EmbeddingSpendPreview } from "../../../core/search/indexer.ts";
-import { resolveSearchConfig } from "../../../core/search/index.ts";
+import { resolveSearchConfig } from "../../../core/search/search-config.ts";
 import { onInterrupt } from "../../interrupt.ts";
 import { attachProgress, reportProgressRefusal } from "../../progress-rail.ts";
 import { MAINTENANCE_USAGE, brainVerbContext, fail, ok, okJson, parse } from "../helpers.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 
 /**
  * What this verb's exit code says, and why a refusal has its own number.
@@ -387,9 +388,11 @@ export async function cmdBrainMaintenance(argv: string[]): Promise<number> {
       const lane = buildLaneTasks({
         env: process.env,
         o2bCommand,
-        dreamHost: dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS),
+        boardHost: BOARD_HOST,
+        dreamHost: dreamPassHostAtStart(BOARD_HOST, PULSE_VIEW_OPERATIONS, config),
         vault,
         configPath: config,
+        warn: permissionWarningSinkFor(vault, config),
         searchConfig,
         protectToOwner: searchConfig.ownerProtection,
         platformDirsEnv: searchConfig.platformDirsEnv,

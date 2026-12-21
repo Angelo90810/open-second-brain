@@ -24,22 +24,23 @@
  * declined, not attempted and broken.
  */
 
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { PULSE_VIEW_OPERATIONS } from "../../../core/maintenance/pulse-operations.ts";
 import "../../../core/board/dream-operations.ts";
 import { resolveAgentName, defaultConfigPath } from "../../../core/config.ts";
-import { dream, type DreamGateOverrides } from "../../../core/brain/dream.ts";
+import { dream, type DreamGateOverrides } from "../../../core/dream/dream.ts";
 import { CountGuardError, assertExpectedCount } from "../../../core/brain/count-guard.ts";
 import {
   DREAM_GATE_NAMES,
   DreamGateOverrideError,
   parseDreamGateOverrides,
-} from "../../../core/brain/dream-gates.ts";
+} from "../../../core/dream/dream-gates.ts";
 import {
   DREAM_STEP_RUNNABLE,
   DreamStepNotRunnableError,
   runDreamStep,
   type DreamStepResult,
-} from "../../../core/brain/dream-step.ts";
+} from "../../../core/dream/dream-step.ts";
 import {
   applyDreamBundle,
   discardDreamBundle,
@@ -49,27 +50,27 @@ import {
   stageDream,
   validateDreamBundle,
   type DreamRetriageEntry,
-} from "../../../core/brain/dream-stage.ts";
-import { assertDreamOwner, DreamNotOwnerError } from "../../../core/brain/dream-owner/gate.ts";
-import { DreamReplayBehindError } from "../../../core/brain/dream-replay/behind.ts";
+} from "../../../core/dream/dream-stage.ts";
+import { assertDreamOwner, DreamNotOwnerError } from "../../../core/dream/owner/gate.ts";
+import { DreamReplayBehindError } from "../../../core/dream/replay/behind.ts";
 import {
   holdDreamRunClaim,
   recordDreamOutcome,
   type RecordDreamOutcomeOptions,
-} from "../../../core/brain/dream-trigger/outcome.ts";
+} from "../../../core/dream/trigger/outcome.ts";
 import { isLockContention } from "../../../core/store/local-lock.ts";
 import {
   createSafeguard,
   OPERATION,
   resolveSafeguardTimeoutMs,
   SafeguardTimeoutError,
-} from "../../../core/brain/safeguard.ts";
+} from "../../../core/brain/policy/index.ts";
 import {
   prepareClosedQuestions,
   type PrepareClosedQuestionsOptions,
 } from "../../../core/topics/decide-auto.ts";
 import { readBoardDreamLogs } from "../../../core/board/dream-reads.ts";
-import { dreamPassHost } from "../../../core/brain/maintenance/dream-pass-steps.ts";
+import { dreamPassHost } from "../../../core/upkeep/maintenance/dream-pass-steps.ts";
 import { BOARD_HOST } from "../../../core/install/board-host.ts";
 import { o2bCommand } from "../../../core/maintenance/o2b-command.ts";
 import { nextCommandField } from "../../../core/brain/next-step.ts";
@@ -86,7 +87,7 @@ import {
   requireBrainVaultFor,
 } from "../helpers.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 
 // The runnable set is read from the step registry, never retyped: a
 // usage line that advertises a step the pass refuses is its own dead end.
@@ -343,7 +344,7 @@ async function brainDream(argv: string[]): Promise<number> {
     let result: DreamStepResult;
     try {
       result = runDreamStep(vaultFor("dream --step"), stepRequest, {
-        healEnrichment: dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS).healEnrichment,
+        healEnrichment: dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS, null).healEnrichment,
         safeguard: guard(),
         configPath: config,
         ...(stepObservation?.sink !== undefined ? { onProgress: stepObservation.sink } : {}),
@@ -409,6 +410,7 @@ async function brainDream(argv: string[]): Promise<number> {
       const bundle = stageDream(vaultFor(`dream ${action}`), {
         now: now ?? new Date(),
         platformDirsEnv: processDirsEnv(),
+        warn: permissionWarningSinkFor(vault, config),
         ...configOpt,
         safeguard: guard(),
         ...stagedProgress,
@@ -431,9 +433,15 @@ async function brainDream(argv: string[]): Promise<number> {
     if (action === "validate" || action === "apply") {
       const runId = positional[1]!;
       const stageOpts = {
-        host: dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS),
+        // `apply` runs the pass live; `stage` and `validate` dry-run it.
+        host: dreamPassHost(
+          BOARD_HOST,
+          PULSE_VIEW_OPERATIONS,
+          action === "apply" ? await PULSE_VIEW_OPERATIONS.boardPage.load(config) : null,
+        ),
         now: now ?? new Date(),
         platformDirsEnv: processDirsEnv(),
+        warn: permissionWarningSinkFor(vault, config),
         ...configOpt,
         safeguard: guard(),
         ...stagedProgress,
@@ -477,6 +485,7 @@ async function brainDream(argv: string[]): Promise<number> {
       const outcome = retriageDreamBundle(vaultFor(`dream ${action}`), runId, {
         now: now ?? new Date(),
         platformDirsEnv: processDirsEnv(),
+        warn: permissionWarningSinkFor(vault, config),
         ...configOpt,
         safeguard: guard(),
         ...(agent ? { agentName: agent } : {}),
@@ -578,13 +587,14 @@ async function brainDream(argv: string[]): Promise<number> {
           configPath: defaultConfigPath(),
           ...(now !== null ? { now } : {}),
           platformDirsEnv: processDirsEnv(),
+          warn: permissionWarningSinkFor(vault, config),
           dryRun: true,
           ...(agent ? { agentName: agent } : {}),
           // The guard must preview the run it is guarding, overrides and
           // all, or it asserts a count for a pass that will not happen.
           ...(gates !== null ? { gates } : {}),
         },
-        dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS),
+        dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS, null),
       );
       const matchList = [
         ...preview.new_unconfirmed,
@@ -684,6 +694,7 @@ async function brainDream(argv: string[]): Promise<number> {
         {
           ...(now !== null ? { now } : {}),
           platformDirsEnv: processDirsEnv(),
+          warn: permissionWarningSinkFor(vault, config),
           dryRun,
           ...(closedQuestions !== undefined ? { closedQuestions } : {}),
           ...(boardReads !== undefined ? { boardReads } : {}),
@@ -693,7 +704,11 @@ async function brainDream(argv: string[]): Promise<number> {
           ...(gates !== null ? { gates } : {}),
           configPath: config,
         },
-        dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS),
+        dreamPassHost(
+          BOARD_HOST,
+          PULSE_VIEW_OPERATIONS,
+          dryRun ? null : await PULSE_VIEW_OPERATIONS.boardPage.load(config),
+        ),
       );
     } catch (exc) {
       outcome({ threw: exc });

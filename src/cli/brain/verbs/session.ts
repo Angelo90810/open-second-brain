@@ -1,3 +1,4 @@
+import { defaultConfigSnapshotGate } from "../../../core/snapshots/snapshot-gate.ts";
 import { defaultConfigPath } from "../../../core/config.ts";
 /**
  * `o2b brain session <op>` (Agent Write Contract Suite, t_bc36a8a2):
@@ -18,17 +19,17 @@ import {
   approveSession,
   openArtifactSession,
   sessionEnvelope,
-} from "../../../core/brain/write-session/engine.ts";
-import { dispatchSubmit } from "../../../core/brain/write-session/panel.ts";
+} from "../../../core/brain/notes/write-session/engine.ts";
+import { dispatchSubmit } from "../../../core/brain/notes/write-session/panel.ts";
 import {
   listWriteSessions,
   readWriteSession,
   sweepWriteSessions,
-} from "../../../core/brain/write-session/store.ts";
+} from "../../../core/brain/notes/write-session/store.ts";
 import type {
   WriteSessionEnvelope,
   WriteSessionIntent,
-} from "../../../core/brain/write-session/types.ts";
+} from "../../../core/brain/notes/write-session/types.ts";
 import { brainVerbContext, fail, ok, okJson, parse, resolveBrainAgent } from "../helpers.ts";
 
 const USAGE =
@@ -185,7 +186,11 @@ export async function cmdBrainSession(argv: string[]): Promise<number> {
         return 0;
       }
       case "sweep": {
-        const res = sweepWriteSessions(vault, new Date().toISOString());
+        const res = sweepWriteSessions(
+          vault,
+          new Date().toISOString(),
+          defaultConfigSnapshotGate(),
+        );
         if (asJson) {
           okJson({ removed: res.removed, kept: res.kept });
           return 0;

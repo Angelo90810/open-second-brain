@@ -7,7 +7,8 @@
  * the same hash is the same record.
  */
 
-import { processDirsEnv } from "../../../../src/core/platform-dirs.ts";
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
+import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -21,9 +22,9 @@ import {
 import { basename, join, posix } from "node:path";
 import { tmpdir } from "node:os";
 
-import { bootstrapBrain } from "../../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../../src/core/install/init.ts";
 import { atomicWriteFileSync } from "../../../../src/core/fs-atomic.ts";
-import { ingestSource } from "../../../../src/core/brain/ingest/ingest.ts";
+import { ingestSource } from "../../../../src/core/sources/ingest/ingest.ts";
 import { slugify } from "../../../../src/core/vault.ts";
 import { capitalised, ideographs, wordsOutsideLatin } from "../../../helpers/unicode-samples.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/runtime/markdown-neutralize-mode.ts";
@@ -70,6 +71,7 @@ function ingest(sourcePath: string, now: Date, withFile = true) {
   return ingestSource(
     vault,
     { sourcePath, summary: "A summary.", extraction: { entities: [], relations: [] } },
+    SNAPSHOT_GATE,
     {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "claude",
@@ -133,6 +135,7 @@ test("an old-slug summary the caller may not read answers as an absent one", () 
   const withheld = ingestSource(
     vault,
     { sourcePath, summary: "A summary.", extraction: { entities: [], relations: [] } },
+    SNAPSHOT_GATE,
     {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: "claude",

@@ -1,3 +1,4 @@
+import { contextVault } from "../tool-contract.ts";
 import { defaultConfigPath } from "../../core/config.ts";
 /**
  * Brain general atomic batch write surface: `brain_write_batch`.
@@ -16,11 +17,12 @@ import { defaultConfigPath } from "../../core/config.ts";
  * brain_append_note tools.
  */
 
-import { processDirsEnv } from "../../core/platform-dirs.ts";
+import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
+import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
 import { contextRecordOrigin } from "./shared.ts";
 import { resolveAgentName } from "../../core/config.ts";
 import { normalizeAgentArgument } from "../../core/agent-identity.ts";
-import { BRAIN_ROLES } from "../../core/brain/trust/role.ts";
+import { BRAIN_ROLES } from "../../core/rules/trust/role.ts";
 import type { BrainApplyOutcome, BrainApplyResult } from "../../core/brain/types.ts";
 import {
   applyWriteBatch,
@@ -29,7 +31,7 @@ import {
   type WriteBatchReceipt,
   type WriteBatchResult,
   type WriteOperation,
-} from "../../core/brain/write-batch.ts";
+} from "../../core/brain/notes/write-batch.ts";
 import {
   IdempotencyKeyError,
   IdempotencyPayloadMismatchError,
@@ -42,9 +44,9 @@ import { refuseAgentClaim, tokenAgent } from "./agent-claim.ts";
 import { readableAtContextReach } from "./reach-readable.ts";
 import { toolPath } from "./device-path.ts";
 import { unknownOperationError } from "../coerce.ts";
-import { PENDING_STAGED_DIAGNOSTIC_CODE } from "../../core/brain/pending/pending-lanes.ts";
+import { PENDING_STAGED_DIAGNOSTIC_CODE } from "../../core/brain/notes/pending/pending-lanes.ts";
 import { nextCommandField } from "../../core/brain/next-step.ts";
-import { WRITE_PATH_ADVISORY_KEY } from "../../core/brain/write-path-advisory.ts";
+import { WRITE_PATH_ADVISORY_KEY } from "../../core/brain/notes/write-path-advisory.ts";
 
 /** Recognised batch operation discriminators. */
 const OP_KINDS = [
@@ -264,6 +266,7 @@ async function toolBrainWriteBatch(
   // update and append ops.
   const baseOpts = {
     platformDirsEnv: processDirsEnv(),
+    warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
     readable: readableAtContextReach(ctx),
     origin: contextRecordOrigin(ctx),
     configPath: ctx.configPath ?? defaultConfigPath(),

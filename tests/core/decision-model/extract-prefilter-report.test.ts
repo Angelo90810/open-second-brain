@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 /**
  * The commit side of the extract-signals turn pre-filter (issue #213,
  * Part 4) and its evaluation. Claims pinned here:
@@ -17,13 +18,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { listContinuityRecords } from "../../../src/core/brain/continuity/store.ts";
+import { listContinuityRecords } from "../../../src/core/audit/continuity/store.ts";
 import type { DedupIndexEntry } from "../../../src/core/brain/dedup-hash.ts";
-import { commitExtractedSignals } from "../../../src/core/brain/extract-signals.ts";
+import { commitExtractedSignals } from "../../../src/core/rules/extract-signals.ts";
 import {
   planExtractSignalsPrefiltered,
   recordExtractPrefilterCommit,
-} from "../../../src/core/brain/extract-signals-prefilter.ts";
+} from "../../../src/core/rules/extract-signals-prefilter.ts";
 import { ResponseShapeError } from "../../../src/core/brain/response-shape.ts";
 import { importSessionRecall } from "../../../src/core/brain/session-recall.ts";
 import type { ResolvedDecisionModelConfig } from "../../../src/core/decision-model/config.ts";
@@ -40,7 +41,7 @@ import {
   FakeDecisionProvider,
 } from "../../helpers/fake-decision-provider.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 const SESSION = "sess-report";
 let vault: string;
@@ -159,6 +160,9 @@ describe("report", () => {
         now: new Date(at),
         decisionModel: config("shadow"),
         provider,
+
+        env: process.env,
+        resolveSecret: resolveNamedSecret,
       },
       defaultConfigPath(),
     );

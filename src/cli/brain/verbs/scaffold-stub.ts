@@ -13,6 +13,7 @@
  * an empty list, which a shell reads as a clean vault.
  */
 
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { defaultConfigPath } from "../../../core/config.ts";
 import { scaffoldStub, type ScaffoldStubResult } from "../../../core/brain/notes/scaffold-stub.ts";
 import {
@@ -26,7 +27,7 @@ import {
 } from "../../../core/brain/notes/create-note.ts";
 import { normalizeFlagString, ok, okJson, parse, resolveBrainVault } from "../helpers.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 
 const USAGE_ERROR_EXIT = 2;
 
@@ -139,6 +140,7 @@ export async function cmdBrainScaffoldStub(argv: string[]): Promise<number> {
     const res = scaffoldStub(vault, {
       configPath: config,
       platformDirsEnv: processDirsEnv(),
+      warn: permissionWarningSinkFor(vault, config),
       target,
       ...(path !== null ? { path } : {}),
       sources,

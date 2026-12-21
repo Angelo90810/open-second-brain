@@ -1,3 +1,4 @@
+import { contextVault } from "../tool-contract.ts";
 import { defaultConfigPath } from "../../core/config.ts";
 /**
  * Administration: label vocabulary, frontmatter tier guard, secret custody, and the quiet-window maintenance lane.
@@ -7,27 +8,28 @@ import { defaultConfigPath } from "../../core/config.ts";
  * BRAIN_TOOLS surface.
  */
 
+import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
 import { PULSE_VIEW_OPERATIONS } from "../../core/maintenance/pulse-operations.ts";
 import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
 import { resolveAgentName } from "../../core/config.ts";
-import { resolveSearchConfig } from "../../core/search/index.ts";
+import { resolveSearchConfig } from "../../core/search/search-config.ts";
 import type { ProgressSink } from "../../core/brain/progress.ts";
 import { toolSafeguard } from "./shared.ts";
 import { pageSlice } from "../../core/brain/offset-cursor.ts";
 import { cursorOffsetArg, CURSOR_SCHEMA } from "./pagination.ts";
-import { currentLease } from "../../core/brain/maintenance/lease.ts";
+import { currentLease } from "../../core/upkeep/maintenance/lease.ts";
 import {
   journalEntryWithoutCapacityReading,
   listJournal,
   MAINTENANCE_JOURNAL_CAP,
-} from "../../core/brain/maintenance/journal.ts";
+} from "../../core/upkeep/maintenance/journal.ts";
 import {
   CUSTOM_TASK_MAX,
   customTasksOffNotice,
   resolveCustomTasks,
-} from "../../core/brain/maintenance/custom-tasks.ts";
-import { buildLaneTasks } from "../../core/brain/maintenance/lane-tasks.ts";
-import { dreamPassHost } from "../../core/brain/maintenance/dream-pass-steps.ts";
+} from "../../core/upkeep/maintenance/custom-tasks.ts";
+import { buildLaneTasks } from "../../core/upkeep/maintenance/lane-tasks.ts";
+import { dreamPassHostAtStart } from "../../core/upkeep/maintenance/dream-pass-steps.ts";
 import { BOARD_HOST } from "../../core/install/board-host.ts";
 import { o2bCommand } from "../../core/maintenance/o2b-command.ts";
 import {
@@ -40,7 +42,7 @@ import {
   type DailyWindow,
   type LaneTask,
   type LaneTaskId,
-} from "../../core/brain/maintenance/lane.ts";
+} from "../../core/upkeep/maintenance/lane.ts";
 import { normalizeAgentArgument } from "../../core/agent-identity.ts";
 import { coerceInt, coerceStrList, unknownOperationError } from "../coerce.ts";
 import { MCPError } from "../protocol.ts";
@@ -51,7 +53,7 @@ import { MCP_PREVIEW_BUDGET } from "../preview-budget.ts";
 import { toolBrainLabels, toolBrainSecrets, toolBrainTiers } from "./admin-policy-tools.ts";
 import { callerEnv } from "../../core/runtime/connection-context.ts";
 import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
 
 // ----- brain_maintenance (t_166d1226) ------------------------------------------
 
@@ -212,9 +214,15 @@ async function toolBrainMaintenance(
   const lane = buildLaneTasks({
     env: callerEnv(),
     o2bCommand,
-    dreamHost: dreamPassHost(BOARD_HOST, PULSE_VIEW_OPERATIONS),
+    boardHost: BOARD_HOST,
+    dreamHost: dreamPassHostAtStart(
+      BOARD_HOST,
+      PULSE_VIEW_OPERATIONS,
+      ctx.configPath ?? defaultConfigPath(),
+    ),
     vault: ctx.vault,
     configPath: ctx.configPath ?? defaultConfigPath(),
+    warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
     searchConfig,
     protectToOwner: searchConfig.ownerProtection,
     platformDirsEnv: searchConfig.platformDirsEnv,

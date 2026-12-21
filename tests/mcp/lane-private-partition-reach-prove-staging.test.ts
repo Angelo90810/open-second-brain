@@ -11,11 +11,12 @@
  * store is the control.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { pendingLaneDir } from "../../src/core/brain/pending/pending-lanes.ts";
+import { pendingLaneDir } from "../../src/core/brain/notes/pending/pending-lanes.ts";
 import { wholeLaneStoreFold } from "../../src/core/store/lane-fold-cache.ts";
 import { laneEntryInPrivate, moveLanePage } from "../../src/core/store/lane-pages.ts";
 import { makeLaneEnv, type LaneEnv } from "../core/lanes/fixtures/lane-env.ts";
@@ -94,7 +95,7 @@ async function seedOtherDay(e: LaneEnv): Promise<string> {
   expect(String(name).startsWith(`note-${today}-`)).toBe(true);
   const other = String(name).replace(today, OTHER_DAY);
   const dir = pendingLaneDir(e.vault, "notes");
-  moveLanePage(e.vault, join(dir, `${name}.md`), join(dir, `${other}.md`));
+  moveLanePage(e.vault, join(dir, `${name}.md`), join(dir, `${other}.md`), SNAPSHOT_GATE);
   expect(laneEntryInPrivate(e.vault, join(dir, `${other}.md`))).toBe(true);
   expect(pendingNotes(e, "shared")).toEqual([]);
   return other;

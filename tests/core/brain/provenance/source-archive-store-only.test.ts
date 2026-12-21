@@ -6,6 +6,7 @@
  * The citation probe finds source pages held as lane records too, so an
  * entry still cited never looks uncited on a switched machine.
  */
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
@@ -17,7 +18,7 @@ import {
   sourceArchiveCitingPages,
   sourceArchiveStats,
   verifySourceArchive,
-} from "../../../../src/core/brain/provenance/source-archive.ts";
+} from "../../../../src/core/sources/provenance/source-archive.ts";
 import { writeLanePage } from "../../../../src/core/store/lane-pages.ts";
 import { makeLaneEnv, type LaneEnv } from "../../lanes/fixtures/lane-env.ts";
 
@@ -48,10 +49,10 @@ describe("source archive on a switched machine", () => {
     const records = lane.laneRecords().length;
     putSourceArchive(lane.vault, SOURCE);
     expect(lane.laneRecords()).toHaveLength(records);
-    expect(discardSourceArchive(lane.vault, hash)).toBe(true);
+    expect(discardSourceArchive(lane.vault, hash, SNAPSHOT_GATE)).toBe(true);
     expect(readSourceArchiveEntry(lane.vault, hash)).toBeNull();
     expect(sourceArchiveStats(lane.vault)).toEqual({ entries: 0, totalBytes: 0 });
-    expect(discardSourceArchive(lane.vault, hash)).toBe(false);
+    expect(discardSourceArchive(lane.vault, hash, SNAPSHOT_GATE)).toBe(false);
     expect(lane.vaultHash()).toBe(before);
   });
 

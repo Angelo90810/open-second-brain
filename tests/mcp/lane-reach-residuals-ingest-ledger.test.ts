@@ -1,3 +1,4 @@
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * A refusal below local reach comes before the call's first durable step,
@@ -18,15 +19,15 @@ import { defaultConfigPath } from "../../src/core/config.ts";
  * control on the same kind of store.
  */
 
-import { processDirsEnv } from "../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { upsertEntity } from "../../src/core/brain/entities/registry.ts";
-import { ingestSource } from "../../src/core/brain/ingest/ingest.ts";
-import { queryDecisionLedger } from "../../src/core/brain/permissions/ledger.ts";
-import { PERMISSIONS_DOCUMENT_SETTING } from "../../src/core/brain/permissions/document.ts";
+import { upsertEntity } from "../../src/core/claims/entities/registry.ts";
+import { ingestSource } from "../../src/core/sources/ingest/ingest.ts";
+import { queryDecisionLedger } from "../../src/core/brain/policy/permissions/ledger.ts";
+import { PERMISSIONS_DOCUMENT_SETTING } from "../../src/core/brain/policy/permissions/document.ts";
 import { setBrainSetting } from "../../src/core/brain/policy/settings-write.ts";
 import { withPrivateWithheld } from "../../src/core/store/caller-reach.ts";
 import { wholeLaneStoreFold } from "../../src/core/store/lane-fold-cache.ts";
@@ -272,7 +273,7 @@ describe("an ingest on a fold that may miss a record writes no source archive", 
     let answer = "none";
     try {
       withPrivateWithheld(true, () =>
-        ingestSource(e.vault, extraction, {
+        ingestSource(e.vault, extraction, SNAPSHOT_GATE, {
           readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
           agent: AGENT,
           now: new Date(),
@@ -291,7 +292,7 @@ describe("an ingest on a fold that may miss a record writes no source archive", 
     const e = env("incomplete-local");
     seedPrivateDecision(e);
     dropPrivateEvents(e);
-    const res = ingestSource(e.vault, extraction, {
+    const res = ingestSource(e.vault, extraction, SNAPSHOT_GATE, {
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       agent: AGENT,
       now: new Date(),

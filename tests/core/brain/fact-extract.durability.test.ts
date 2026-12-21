@@ -8,25 +8,26 @@
  * operator `brain_feedback` path (a direct `writeSignal`) is NOT gated.
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootstrapBrain } from "../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import { brainDirs } from "../../../src/core/brain/paths.ts";
 import { readLogDay } from "../../../src/core/brain/log-jsonl.ts";
-import { writeSignal, FACT_ROUTE_HOST } from "../../../src/core/brain/signal.ts";
+import { writeSignal, FACT_ROUTE_HOST } from "../../../src/core/rules/signal.ts";
 import {
   factDedupHash,
   routeExtractedFacts,
   type ExtractedFact,
-} from "../../../src/core/brain/fact-extract.ts";
-import { compileDurabilityDenylist } from "../../../src/core/brain/gates/durability.ts";
+} from "../../../src/core/claims/fact-extract.ts";
+import { compileDurabilityDenylist } from "../../../src/core/rules/gates/durability.ts";
 import type { DedupIndexEntry } from "../../../src/core/brain/dedup-hash.ts";
+import { ambientGuardrails } from "../../helpers/policy-capabilities.ts";
 
 let vault: string;
 let configHome: string;
@@ -62,6 +63,7 @@ describe("routeExtractedFacts durability gate", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -103,6 +105,7 @@ describe("routeExtractedFacts durability gate", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -127,6 +130,7 @@ describe("routeExtractedFacts durability gate", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -172,6 +176,7 @@ describe("routeExtractedFacts durability gate", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -199,6 +204,7 @@ describe("routeExtractedFacts durability gate", () => {
     const result = routeExtractedFacts(
       vault,
       {
+        ...ambientGuardrails(vault, defaultConfigPath()),
         host: FACT_ROUTE_HOST,
         configPath: defaultConfigPath(),
         env: process.env,

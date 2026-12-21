@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { handleViewSubcommand } from "../../src/cli/view.ts";
-import { freezeVault } from "../../src/core/brain/freeze.ts";
+import { freezeVault } from "../../src/core/brain/policy/freeze.ts";
 import { resetFreezeMarkerCache } from "../../src/core/brain/freeze-marker.ts";
 import { resetVaultIdentityPins } from "../../src/core/brain/vault-identity.ts";
 import { forgetMachineStateCache } from "../../src/core/state/machine-state.ts";
@@ -77,7 +77,11 @@ function bed(rules: number): Bed {
 }
 
 function freeze(e: StoreEnv): void {
-  freezeVault(e.vault, { agent: "@operator", deviceId: "dev-a", reason: "hold the fleet" });
+  freezeVault(e.vault, {
+    agent: "@operator",
+    deviceProvider: () => "dev-a",
+    reason: "hold the fleet",
+  });
 }
 
 /** Run one `o2b view` command in this process and capture what it prints. */

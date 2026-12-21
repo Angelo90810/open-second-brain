@@ -1,4 +1,5 @@
 import { defaultConfigPath } from "../../../core/config.ts";
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../core/runtime/markdown-neutralize-mode.ts";
 import { existsSync } from "node:fs";
 import { atomicWriteFileSync } from "../../../core/fs-atomic.ts";
@@ -11,16 +12,19 @@ import {
   type ExplorerParseFailure,
   type LiveServerHandle,
 } from "../../../core/brain/explorer.ts";
-import { preferenceDenialNotice, type PreferenceDenial } from "../../../core/brain/export.ts";
+import {
+  preferenceDenialNotice,
+  type PreferenceDenial,
+} from "../../../core/brain/portability/export.ts";
 import {
   EGRESS_OUTCOME,
   EGRESS_REDACTION_NOTICE,
   redactForEgress,
 } from "../../../core/egress/guard.ts";
 import { brainVerbContext, fail, info, ok, parse } from "../helpers.ts";
-import { runDoctor } from "../../../core/brain/doctor.ts";
+import { runDoctor } from "../../../core/brain/doctor/run.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../core/search/attestation-index-stamp.ts";
 
 /** How many unreadable files the refusal names before it stops listing. */
@@ -133,6 +137,7 @@ export async function cmdBrainExplorer(argv: string[]): Promise<number> {
     server = buildLiveServer(vault, port, {
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
+      warn: permissionWarningSinkFor(vault, config),
       configPath: config ?? defaultConfigPath(),
       doctorPass: (target, options) =>
         runDoctor(

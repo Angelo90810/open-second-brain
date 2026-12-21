@@ -61,24 +61,24 @@ import { join } from "node:path";
 import { parseFrontmatter } from "../vault.ts";
 import { ensureInsideVault } from "../path-safety.ts";
 import { isoSecond } from "./time.ts";
-import { markManifestRetired } from "./ingest/content-manifest.ts";
-import { appendContinuitySourceInvalidation } from "./continuity/store.ts";
-import { removeFile } from "./source-cleanup.ts";
-import { basenameCollides, retargetWikilinks } from "./page-dedup.ts";
-import type { WikilinkRetargetReport } from "./page-dedup.ts";
-import { BRAIN_SNAPSHOT_REASON } from "./types.ts";
-import { withDestructiveSnapshot } from "./snapshot-gate.ts";
-import { REVIEW_LANE } from "./write-gate.ts";
+import { markManifestRetired } from "../sources/ingest/content-manifest.ts";
+import { appendContinuitySourceInvalidation } from "../audit/continuity/store.ts";
+import { removeFile } from "../sources/source-cleanup.ts";
+import { basenameCollides, retargetWikilinks } from "../upkeep/page-dedup.ts";
+import type { WikilinkRetargetReport } from "../upkeep/page-dedup.ts";
+import { BRAIN_SNAPSHOT_REASON, type DestructiveSnapshotGate } from "./types.ts";
+import { oneRecoveryPointGate } from "../snapshots/snapshot-gate.ts";
+import { REVIEW_LANE } from "./policy/write-gate.ts";
 import {
   classifyRecoverability,
   type DestructiveBlastRadius,
   type RecoverabilityVerdict,
-} from "./gates/recoverability.ts";
+} from "../rules/gates/recoverability.ts";
 import { assertVaultIdentityForWrite } from "./vault-identity.ts";
-import { refuseDocumentDeny, type WriteSubject } from "./write-disposition.ts";
-import type { ResolveWriteDispositionOptions } from "./write-disposition.ts";
-import { BRAIN_SOURCE_KIND } from "./ingest/ingest.ts";
-import type { SourceCleanupFailure } from "./source-cleanup.ts";
+import { refuseDocumentDeny, type WriteSubject } from "../rules/write-disposition.ts";
+import type { ResolveWriteDispositionOptions } from "../rules/write-disposition.ts";
+import { BRAIN_SOURCE_KIND } from "../sources/ingest/ingest.ts";
+import type { SourceCleanupFailure } from "../sources/source-cleanup.ts";
 
 /** The agent named on the audit record when the caller names none. */
 const DEFAULT_AGENT = "document_retire";
@@ -122,6 +122,8 @@ export interface RetireDocumentsOptions {
   /** The machine config path host or entry code resolved. */
   readonly configPath: string /** Platform directories of the host, for the review-disposition read. */;
   readonly platformDirsEnv: PlatformDirsEnv;
+  /** The warning sink of the caller for the permissions document read. */
+  readonly warn?: ((path: string, field: string, message: string) => void) | undefined;
   /** Named on the audit record. Defaults to {@link DEFAULT_AGENT}. */
   readonly agent?: string;
   /** Injected clock for the audit stamps. */
@@ -262,21 +264,33 @@ export function retireDocumentCopies(
   // BEFORE any read-for-deletion, one ledger row behind a deny - the
   // same ladder deleteBySource climbs. A deny throws here, so nothing
   // has been snapshotted or removed when it lands.
-  const denyOpts: ResolveWriteDispositionOptions = opts.now !== undefined ? { now: opts.now } : {};
+  const denyOpts: Omit<ResolveWriteDispositionOptions, "warn"> =
+    opts.now !== undefined ? { now: opts.now } : {};
   for (const copy of copies) {
     refuseDocumentDeny(vault, REVIEW_LANE.ingest, opts.platformDirsEnv, opts.subject, {
       target: copy.path,
       ...denyOpts,
+      warn: opts.warn,
     });
   }
 
   const retired: RetiredDocumentCopy[] = [];
   const failed: SourceCleanupFailure[] = [];
 
+  // Only snapshot when there is something to remove; a caller that
+  // passes no work gets no archive churn. Every removal of the pass runs
+  // behind the one point the pass takes.
+  const blastRadius: DestructiveBlastRadius = { brainTopLevel: true, outsideBrainRoot: false };
+  const snapshotGate = oneRecoveryPointGate(() => ({
+    ...(opts.now !== undefined ? { now: opts.now } : {}),
+    configPath: opts.configPath,
+    blastRadius,
+  }));
+
   const runRetirement = (): void => {
     for (const copy of copies) {
       try {
-        retired.push(retireOneCopy(vault, copy, opts));
+        retired.push(retireOneCopy(vault, copy, opts, snapshotGate));
       } catch (error) {
         failed.push({
           path: copy.path,
@@ -286,19 +300,7 @@ export function retireDocumentCopies(
     }
   };
 
-  // Only snapshot when there is something to remove; a caller that
-  // passes no work gets no archive churn.
-  const blastRadius: DestructiveBlastRadius = { brainTopLevel: true, outsideBrainRoot: false };
-  const gated = withDestructiveSnapshot(
-    vault,
-    BRAIN_SNAPSHOT_REASON.deleteBySource,
-    runRetirement,
-    {
-      ...(opts.now !== undefined ? { now: opts.now } : {}),
-      configPath: opts.configPath,
-      blastRadius,
-    },
-  );
+  const gated = snapshotGate(vault, BRAIN_SNAPSHOT_REASON.deleteBySource, runRetirement);
 
   // The disk accounting (review M6, retire half): the archive sits in a
   // counted surface, so the result states what the snapshot cost beside
@@ -326,6 +328,7 @@ function retireOneCopy(
   vault: string,
   copy: RetireDocumentCopyInput,
   opts: RetireDocumentsOptions,
+  snapshotGate: DestructiveSnapshotGate,
 ): RetiredDocumentCopy {
   const abs = join(vault, copy.path);
   // Containment before existence: removeFile answers a vault-escaping path
@@ -391,7 +394,7 @@ function retireOneCopy(
   // 2. Remove the stale page. `false` here means the page vanished
   // between the existence check and the unlink - that is a failure to
   // report, not a success to claim.
-  if (!removeFile(vault, copy.path)) {
+  if (!removeFile(vault, copy.path, snapshotGate)) {
     throw new Error(`retired copy vanished before removal: ${copy.path}`);
   }
 

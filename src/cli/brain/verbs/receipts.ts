@@ -14,13 +14,14 @@ import { defaultConfigPath } from "../../../core/config.ts";
  * brain_receipts tool cannot drift apart.
  */
 
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 import {
   compactReceiptLedgers,
   type ReceiptCompactResult,
-} from "../../../core/brain/receipts/compact.ts";
-import { scanReceiptLedgers } from "../../../core/brain/receipts/scan.ts";
-import { compactView, scanView } from "../../../core/brain/receipts/views.ts";
+} from "../../../core/audit/receipts/compact.ts";
+import { scanReceiptLedgers } from "../../../core/audit/receipts/scan.ts";
+import { compactView, scanView } from "../../../core/audit/receipts/views.ts";
 import {
   isReceiptMode,
   RECEIPT_FOLD_DEFAULT_AGE_DAYS,
@@ -29,11 +30,11 @@ import {
   RECEIPT_COMPACTION_OPERATION,
   parseReceiptShardRef,
   type ReceiptShardRef,
-} from "../../../core/brain/receipts/types.ts";
+} from "../../../core/audit/receipts/types.ts";
 import { brainVerbContext, fail, parse, resolveBrainAgent } from "../helpers.ts";
 import { resolveAgentName } from "../../../core/config.ts";
-import { refuseDocumentDeny } from "../../../core/brain/write-disposition.ts";
-import { withDestructiveSnapshot } from "../../../core/brain/snapshot-gate.ts";
+import { refuseDocumentDeny } from "../../../core/rules/write-disposition.ts";
+import { withDestructiveSnapshot } from "../../../core/snapshots/snapshot-gate.ts";
 
 export const RECEIPTS_USAGE =
   `usage: o2b brain receipts <${RECEIPT_MODES.join("|")}> [options]\n` +
@@ -195,7 +196,9 @@ export async function cmdBrainReceipts(argv: string[]): Promise<number> {
       resolveAgent: () => resolveAgentName(config),
       platformDirsEnv: processDirsEnv(),
       refuseDocumentDeny: (vault, lane, platformDirsEnv, subject) =>
-        refuseDocumentDeny(vault, lane, platformDirsEnv, subject),
+        refuseDocumentDeny(vault, lane, platformDirsEnv, subject, {
+          warn: permissionWarningSinkFor(vault, config),
+        }),
       withDestructiveSnapshot: (vault, reason, op, opts) =>
         withDestructiveSnapshot(vault, reason, op, { ...opts, configPath: defaultConfigPath() }),
     });

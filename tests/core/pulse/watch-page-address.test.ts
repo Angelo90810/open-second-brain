@@ -20,7 +20,7 @@ import { PULSE_BLOCK_CHARS } from "../../../src/core/pulse/constants.ts";
 import type { PulseCaller } from "../../../src/core/pulse/handler.ts";
 import { pulseSessionBlock } from "../../../src/core/pulse/session-block.ts";
 import { refreshPulse } from "../../../src/core/pulse/snapshot.ts";
-import { startPulseWatch, type PulseWatchService } from "../../../src/core/pulse/watch.ts";
+import { startPulseWatch, type PulseWatchService } from "../../../src/core/pages/pulse/watch.ts";
 import { tempDirs } from "../../helpers/temp-dir.ts";
 import type { TestStore } from "../../helpers/test-store.ts";
 import { raiseOn } from "./fixtures/machines.ts";
@@ -136,6 +136,7 @@ describe("the session block names the bound address", () => {
     const before = inner(
       pulseSessionBlock({
         view: PULSE_VIEW_OPERATIONS,
+        webAddress: PULSE_VIEW_OPERATIONS.servedAddress,
         vault: null,
         workspaceDir: dir,
         configPath: w.config,
@@ -147,6 +148,7 @@ describe("the session block names the bound address", () => {
     const block = inner(
       pulseSessionBlock({
         view: PULSE_VIEW_OPERATIONS,
+        webAddress: PULSE_VIEW_OPERATIONS.servedAddress,
         vault: null,
         workspaceDir: dir,
         configPath: w.config,
@@ -162,6 +164,7 @@ describe("the session block names the bound address", () => {
     const before = inner(
       pulseSessionBlock({
         view: PULSE_VIEW_OPERATIONS,
+        webAddress: PULSE_VIEW_OPERATIONS.servedAddress,
         vault: null,
         workspaceDir: dir,
         configPath: w.config,
@@ -171,6 +174,7 @@ describe("the session block names the bound address", () => {
     const block = inner(
       pulseSessionBlock({
         view: PULSE_VIEW_OPERATIONS,
+        webAddress: PULSE_VIEW_OPERATIONS.servedAddress,
         vault: null,
         workspaceDir: dir,
         configPath: w.config,

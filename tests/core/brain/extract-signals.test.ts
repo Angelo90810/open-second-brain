@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 /**
  * Model-mined session signals (salience-lifecycle-enrichment, unit 2,
  * t_1dace26d). Claims pinned here:
@@ -52,14 +53,14 @@ import {
   ExtractSignalsError,
   ExtractSignalsWriteError,
   planExtractSignals,
-} from "../../../src/core/brain/extract-signals.ts";
-import { listDeadLetters } from "../../../src/core/brain/dead-letter.ts";
-import { DURABILITY_DENYLIST_CONFIG_KEY } from "../../../src/core/brain/gates/durability.ts";
+} from "../../../src/core/rules/extract-signals.ts";
+import { listDeadLetters } from "../../../src/core/rules/dead-letter.ts";
+import { DURABILITY_DENYLIST_CONFIG_KEY } from "../../../src/core/rules/gates/durability.ts";
 import { NEEDS_LLM_STEP } from "../../../src/core/brain/llm-step.ts";
 import {
   EXTRACT_MINING_TOMBSTONE_SKIP_REASON,
   planExtractSignalsPrefiltered,
-} from "../../../src/core/brain/extract-signals-prefilter.ts";
+} from "../../../src/core/rules/extract-signals-prefilter.ts";
 import {
   minedTurnsHash,
   readSessionMiningLedger,
@@ -67,23 +68,23 @@ import {
   SESSION_MINING_LEDGER_SCHEMA_VERSION,
   sessionMiningLedgerPath,
   type SessionMiningEntry,
-} from "../../../src/core/brain/session-mining-ledger.ts";
-import { sessionMiningSurveysPath } from "../../../src/core/brain/session-mining-surveys.ts";
+} from "../../../src/core/rules/session-mining-ledger.ts";
+import { sessionMiningSurveysPath } from "../../../src/core/rules/session-mining-surveys.ts";
 import {
   ResponseCheckError,
   SEMANTIC_VIOLATION_CODES,
 } from "../../../src/core/brain/response-checks.ts";
 import { ResponseShapeError } from "../../../src/core/brain/response-shape.ts";
-import { bootstrapBrain } from "../../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { brainConfigPath } from "../../../src/core/brain/paths.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import { importSessionRecall } from "../../../src/core/brain/session-recall.ts";
 import type { DedupIndexEntry } from "../../../src/core/brain/dedup-hash.ts";
-import { parseSignal } from "../../../src/core/brain/signal.ts";
+import { parseSignal } from "../../../src/core/rules/signal.ts";
 import { BRAIN_SIGNAL_SOURCE_TYPE } from "../../../src/core/brain/types.ts";
 import type { SessionTurn } from "../../../src/core/brain/sessions/types.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 let vault: string;
 const NOW = new Date("2026-08-22T10:00:00Z");
@@ -877,6 +878,9 @@ test("a matching tombstone suppresses the plan with the recorded breakdown", asy
       protectToOwner: restrictToOwner,
       now: NOW,
       decisionModel: null,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );
@@ -895,6 +899,8 @@ test("a matching tombstone suppresses the plan with the recorded breakdown", asy
       protectToOwner: restrictToOwner,
       now: NOW,
       decisionModel: null,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );
@@ -912,6 +918,8 @@ test("a re-import that changes the turns re-opens the session", async () => {
       protectToOwner: restrictToOwner,
       now: NOW,
       decisionModel: null,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );
@@ -933,6 +941,8 @@ test("a corrupt mining ledger refuses the plan by name", async () => {
         protectToOwner: restrictToOwner,
         now: NOW,
         decisionModel: null,
+        env: process.env,
+        resolveSecret: resolveNamedSecret,
       },
       defaultConfigPath(),
     );
@@ -1145,6 +1155,8 @@ test("a turn imported between plan and commit is not suppressed unseen", async (
       protectToOwner: restrictToOwner,
       now: NOW,
       decisionModel: null,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );
@@ -1162,6 +1174,8 @@ function surfacePlan(): ReturnType<typeof planExtractSignalsPrefiltered> {
       protectToOwner: restrictToOwner,
       now: NOW,
       decisionModel: null,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );
@@ -1397,6 +1411,8 @@ test("below local reach a survey store failure names no host path", async () => 
       now: NOW,
       decisionModel: null,
       closeHostErrors: true,
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );

@@ -30,14 +30,14 @@
 
 import type { PlatformDirsEnv } from "../paths/index.ts";
 import { brainDirsForWrite } from "./paths.ts";
-import { writeSignal, type WriteSignalInput } from "./signal.ts";
-import type { BrainSignal } from "./types.ts";
+import { writeSignal, type WriteSignalInput } from "../rules/signal.ts";
+import type { BrainSignal, DestructiveSnapshotGate } from "./types.ts";
 import {
   WRITE_APPROVAL_ENABLED_CONFIG_KEY,
   WRITE_APPROVAL_ENABLED_ENV_KEY,
   REVIEW_LANE,
   resolveWriteApprovalLane,
-} from "./write-gate.ts";
+} from "./policy/write-gate.ts";
 import {
   InvalidPendingIdError,
   PendingApplyConflictError,
@@ -45,7 +45,7 @@ import {
   applyPendingLane,
   listPendingLane,
   rejectPendingLane,
-} from "./pending/pending-lanes.ts";
+} from "./notes/pending/pending-lanes.ts";
 
 /**
  * The queue's typed errors and id grammar moved to the lanes engine
@@ -101,6 +101,7 @@ export function stagePendingSignal(
   const res = writeSignal(vault, input, {
     targetDir: brainDirsForWrite(vault).pending,
     platformDirsEnv,
+    warn: undefined,
   });
   return { id: res.id, path: res.path };
 }
@@ -143,9 +144,10 @@ export interface PendingApplyResult extends StageResult {
 export function applyPending(
   vault: string,
   id: string,
+  snapshotGate: DestructiveSnapshotGate,
   opts: PendingApplyOptions = {},
 ): PendingApplyResult {
-  return applyPendingLane(vault, id, opts);
+  return applyPendingLane(vault, id, snapshotGate, opts);
 }
 
 export interface RejectPendingOptions {
@@ -165,7 +167,8 @@ export function rejectPending(
   vault: string,
   id: string,
   reason: string,
+  snapshotGate: DestructiveSnapshotGate,
   opts: RejectPendingOptions = {},
 ): StageResult {
-  return rejectPendingLane(vault, id, reason, opts);
+  return rejectPendingLane(vault, id, reason, snapshotGate, opts);
 }

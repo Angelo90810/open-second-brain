@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The minimum request time in the hook uses (design D20): `head_select`
@@ -12,8 +13,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runHeadSelect } from "../../../src/core/agent-context/head-select.ts";
-import { runNeighbourRelevant } from "../../../src/core/agent-context/neighbour-relevant.ts";
+import { runHeadSelect } from "../../../src/core/delivery/agent-context/head-select.ts";
+import { runNeighbourRelevant } from "../../../src/core/delivery/agent-context/neighbour-relevant.ts";
 import { resolveDecisionModelConfig } from "../../../src/core/decision-model/config.ts";
 import { MIN_REQUEST_MS } from "../../../src/core/decision-model/request-floor.ts";
 import { foldTopics, type TopicState } from "../../../src/core/topics/fold.ts";
@@ -23,7 +24,7 @@ import { FAKE_DECISION_KEY } from "../../helpers/fake-credentials.ts";
 import { listDecisionModelCalls } from "../../../src/core/decision-model/record.ts";
 import { FakeDecisionProvider, startFakeSystemOne } from "../../helpers/fake-decision-provider.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -45,7 +46,7 @@ function config(uses: string, hookBudgetMs?: number) {
   return resolveDecisionModelConfig(
     {
       protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
+      markSource: processDirsEnv(),
       env: { O2B_TEST_FLOOR_KEY: FAKE_DECISION_KEY } as NodeJS.ProcessEnv,
       config: {
         decision_model_enabled: "true",
@@ -60,6 +61,8 @@ function config(uses: string, hookBudgetMs?: number) {
       },
       vault,
       thresholdsPath: null,
+
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );
@@ -83,7 +86,7 @@ async function hangingChain(uses: string) {
   const cfg = resolveDecisionModelConfig(
     {
       protectToOwner: restrictToOwner,
-      platformDirsEnv: processDirsEnv(),
+      markSource: processDirsEnv(),
       env,
       config: {
         decision_model_enabled: "true",
@@ -98,6 +101,8 @@ async function hangingChain(uses: string) {
       },
       vault,
       thresholdsPath: null,
+
+      resolveSecret: resolveNamedSecret,
     },
     defaultConfigPath(),
   );
@@ -139,6 +144,9 @@ describe("the minimum request time in the hook uses", () => {
       request: { project: "o2b", branch: null },
       remainingMs: ENOUGH_MS,
       provider: enough,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(enough.requests).toHaveLength(1);
     const short = new FakeDecisionProvider({});
@@ -149,6 +157,9 @@ describe("the minimum request time in the hook uses", () => {
       request: { project: "o2b", branch: null },
       remainingMs: MIN_REQUEST_MS - 1,
       provider: short,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(short.requests).toEqual([]);
     expect(out.applied).toBe(false);
@@ -176,6 +187,9 @@ describe("the minimum request time in the hook uses", () => {
       prompt: "what changed in the shard writer",
       remainingMs: ENOUGH_MS,
       provider: enough,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(enough.requests).toHaveLength(1);
     const short = new FakeDecisionProvider({});
@@ -186,6 +200,9 @@ describe("the minimum request time in the hook uses", () => {
       prompt: "what changed in the shard writer",
       remainingMs: MIN_REQUEST_MS - 1,
       provider: short,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(short.requests).toEqual([]);
     expect(out.applied).toBe(false);
@@ -200,6 +217,9 @@ describe("the minimum request time in the hook uses", () => {
       request: { project: "o2b", branch: null },
       remainingMs: 10_000,
       provider: heads,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(heads.requests).toEqual([]);
     expect(selected.applied).toBe(false);
@@ -224,6 +244,9 @@ describe("the minimum request time in the hook uses", () => {
       prompt: "what changed in the shard writer",
       remainingMs: 10_000,
       provider: neighbours,
+
+      env: process.env,
+      resolveSecret: resolveNamedSecret,
     });
     expect(neighbours.requests).toEqual([]);
   });
@@ -241,6 +264,8 @@ describe("the minimum request time in the hook uses", () => {
         request: { project: "o2b", branch: null },
         remainingMs,
         env: heads.env,
+
+        resolveSecret: resolveNamedSecret,
       });
       expect(out.applied).toBe(false);
       await recordsLanded(heads.vault, 1);
@@ -272,6 +297,8 @@ describe("the minimum request time in the hook uses", () => {
         prompt: "what changed in the shard writer",
         remainingMs,
         env: neighbours.env,
+
+        resolveSecret: resolveNamedSecret,
       });
       expect(out.applied).toBe(false);
       await recordsLanded(neighbours.vault, 1);

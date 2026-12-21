@@ -15,11 +15,15 @@
  * caller counts it.
  */
 
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { listProceduralMemory, proceduralEntryId } from "../../src/core/brain/procedural-memory.ts";
+import {
+  listProceduralMemory,
+  proceduralEntryId,
+} from "../../src/core/surface/procedural-memory.ts";
 import { reachView } from "../../src/core/brain/reach-view.ts";
 import { TRANSPORT_REACH } from "../../src/core/graph/transport-reach.ts";
 import { withPrivateShown } from "../../src/core/store/caller-reach.ts";
@@ -90,7 +94,7 @@ async function seeded(prefix: string): Promise<LaneEnv> {
   });
   expect(reconciled["error"]).toBeUndefined();
   expect(indexedIds(e)).toEqual([HELD_ID, SHARED_ID].toSorted());
-  expect(removeLanePage(e.vault, join(e.vault, HELD))).toBe(true);
+  expect(removeLanePage(e.vault, join(e.vault, HELD), SNAPSHOT_GATE)).toBe(true);
   const place = lanePlaceOf(HELD.slice("Brain/".length));
   expect(place).not.toBeNull();
   expect(winnerHeldInPrivate(place!.lane, place!.entry, e.env.configPath)).toBe(true);

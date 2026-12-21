@@ -15,31 +15,34 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { applySchemaMutations } from "../../src/core/brain/schema-mutate.ts";
-import { loadSchemaPack } from "../../src/core/brain/schema-pack.ts";
-import { assignNoteLabel } from "../../src/core/brain/labels.ts";
-import { assignNoteAttribute, AttributeVocabularyError } from "../../src/core/brain/attributes.ts";
-import { bootstrapBrain } from "../../src/core/brain/init.ts";
+import { applySchemaMutations } from "../../src/core/claims/schema-mutate.ts";
+import { loadSchemaPack } from "../../src/core/claims/schema-pack.ts";
+import { assignNoteLabel } from "../../src/core/claims/labels.ts";
+import { assignNoteAttribute, AttributeVocabularyError } from "../../src/core/claims/attributes.ts";
+import { bootstrapBrain } from "../../src/core/install/init.ts";
 import { runWithSecret } from "../../src/core/brain/secrets/exec.ts";
 import { setSecret } from "../../src/core/brain/secrets/store.ts";
-import { runMaintenance } from "../../src/core/brain/maintenance/lane.ts";
-import { listJournal } from "../../src/core/brain/maintenance/journal.ts";
+import { runMaintenance } from "../../src/core/upkeep/maintenance/lane.ts";
+import { listJournal } from "../../src/core/upkeep/maintenance/journal.ts";
 import { atomicWriteFileSync } from "../../src/core/fs-atomic.ts";
 import { indexVault } from "../../src/core/search/indexer.ts";
 import { search } from "../../src/core/search/search.ts";
 import { Store } from "../../src/core/search/store.ts";
 import { makeConfig } from "../helpers/search-fixtures.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
-import { refuseDocumentDeny } from "../../src/core/brain/write-disposition.ts";
+import { bindSecretInvocation } from "../../src/core/runtime/secret-invocation.ts";
+import { refuseDocumentDeny } from "../../src/core/rules/write-disposition.ts";
 import { resolveAgentName } from "../../src/core/config.ts";
-import { processDirsEnv } from "../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { hostReindexStartInput } from "../helpers/reindex-start-input.ts";
+import { governWritePath, writeSharedSettingEntries } from "../helpers/policy-capabilities.ts";
 
 // The deny consult and the host reads the schema command supplies (`SchemaMutationHost`).
 const SCHEMA_MUTATION_HOST = {
   refuseDocumentDeny,
   resolveAgentName: () => resolveAgentName(),
   platformDirsEnv: () => processDirsEnv(),
+  writeSharedSettingEntries,
 };
 
 /** Schema tokens used by the cases below. */
@@ -108,6 +111,7 @@ test("the suite composes end to end on one vault", async () => {
       agent: "e2e",
       now: NOW,
       platformDirsEnv: processDirsEnv(),
+      governWritePath,
     },
     defaultConfigPath(),
   );
@@ -136,7 +140,7 @@ test("the suite composes end to end on one vault", async () => {
     assignNoteAttribute(
       vault,
       "notes-a.md",
-      { field: "rating", value: "5", pack },
+      { field: "rating", value: "5", pack, governWritePath },
       defaultConfigPath(),
     ),
   ).toThrow(AttributeVocabularyError);
@@ -147,6 +151,7 @@ test("the suite composes end to end on one vault", async () => {
       field: "status",
       value: "queued",
       pack,
+      governWritePath,
     },
     defaultConfigPath(),
   );
@@ -192,9 +197,12 @@ test("the suite composes end to end on one vault", async () => {
     vault,
     "deploy-token",
     ["bun", "-e", "console.log('t=' + process.env.DEPLOY_TOKEN)"],
-    { agent: "e2e", now: NOW },
-    restrictToOwner,
-    {},
+    {
+      agent: "e2e",
+      now: NOW,
+      protectToOwner: restrictToOwner,
+      invoke: bindSecretInvocation(),
+    },
   );
   expect(exec.exitCode).toBe(0);
   expect(exec.stdout).not.toContain("tok-e2e-secret-31337");

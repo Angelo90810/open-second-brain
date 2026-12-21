@@ -13,15 +13,16 @@
  * an apply is measured against the exact set of paths that changed.
  */
 
-import { processDirsEnv } from "../../src/core/platform-dirs.ts";
+import { SNAPSHOT_GATE } from "../helpers/destructive-effects.ts";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootstrapBrain } from "../../src/core/brain/init.ts";
+import { bootstrapBrain } from "../../src/core/install/init.ts";
 import { brainDirs } from "../../src/core/brain/paths.ts";
-import { ingestSource as ingestCore } from "../../src/core/brain/ingest/ingest.ts";
+import { ingestSource as ingestCore } from "../../src/core/sources/ingest/ingest.ts";
 import { atomicWriteFileSync } from "../../src/core/fs-atomic.ts";
 import { resetVaultIdentityPins } from "../../src/core/brain/vault-identity.ts";
 import { HYGIENE_TOOLS } from "../../src/mcp/brain/hygiene-tools.ts";
@@ -301,6 +302,7 @@ describe("the capture-scope archive finding on the CLI scan", () => {
         summary: "Kept durable.",
         extraction: { entities: [{ category: "concept", name: "Keep" }], relations: [] },
       },
+      SNAPSHOT_GATE,
       {
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         platformDirsEnv: processDirsEnv(),
@@ -372,6 +374,7 @@ describe("the doctor archive section", () => {
         summary: "Counted.",
         extraction: { entities: [{ category: "concept", name: "Counted" }], relations: [] },
       },
+      SNAPSHOT_GATE,
       {
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         platformDirsEnv: processDirsEnv(),

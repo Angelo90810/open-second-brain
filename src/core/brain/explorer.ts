@@ -33,10 +33,14 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildBacklinkIndex, type BacklinkIndex } from "./backlinks.ts";
-import { deniedReservationKey, PREFERENCE_DENY_REASON, type PreferenceDenial } from "./export.ts";
-import { memoryFolderPages, type MemoryFolder } from "./memory-pages.ts";
-import { parsePreferenceMeta, parseRetiredMeta } from "./preference.ts";
+import { buildBacklinkIndex, type BacklinkIndex } from "./link-graph/backlinks.ts";
+import {
+  deniedReservationKey,
+  PREFERENCE_DENY_REASON,
+  type PreferenceDenial,
+} from "./portability/export.ts";
+import { memoryFolderPages, type MemoryFolder } from "../rules/memory-pages.ts";
+import { parsePreferenceMeta, parseRetiredMeta } from "../rules/preference.ts";
 import {
   BRAIN_PREFERENCE_STATUS,
   type BrainConfidence,
@@ -44,9 +48,9 @@ import {
   type BrainRetired,
 } from "./types.ts";
 import { collectExplorerConsole } from "./explorer-console.ts";
-import { buildOperatorSnapshot, type SnapshotDoctorPass } from "./operator-snapshot.ts";
+import { buildOperatorSnapshot, type SnapshotDoctorPass } from "./temporal/operator-snapshot.ts";
 import { redactRawOutput } from "../redactor.ts";
-import { sortedDistinctLiterals } from "../secret-ref.ts";
+import { sortedDistinctLiterals } from "./secrets/secret-ref.ts";
 import type { OwnerProtection } from "./secrets/owner-protection.ts";
 import type { PlatformDirsEnv } from "../paths/index.ts";
 
@@ -439,6 +443,8 @@ export interface LiveServerHandle {
 export interface LiveServerOptions {
   readonly protectToOwner: OwnerProtection;
   readonly platformDirsEnv: PlatformDirsEnv;
+  /** The warning sink of the caller for the permissions document read. */
+  readonly warn?: ((path: string, field: string, message: string) => void) | undefined;
   readonly configPath: string;
   /** The doctor pass of the snapshot route, bound by entry composition. */
   readonly doctorPass: SnapshotDoctorPass;
@@ -477,6 +483,7 @@ export function buildLiveServer(
     doctorPass: options.doctorPass,
     protectToOwner: options.protectToOwner,
     platformDirsEnv: options.platformDirsEnv,
+    warn: options.warn,
     configPath,
   };
   const server = Bun.serve({

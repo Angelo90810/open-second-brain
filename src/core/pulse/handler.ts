@@ -123,7 +123,7 @@ import { replacesHintDue, type ReplacesHintResult } from "./replace-plan.ts";
 import { planName } from "./name-change.ts";
 import { callerProjectLetters, ownerAdoptCommand } from "./owner-command.ts";
 import { pulseNamesWriteLocked, type PulseNameContext } from "./project-names.ts";
-import { forgetDreamOwnerCheck } from "../brain/dream-trigger/forget.ts";
+import { forgetDreamOwnerCheck } from "../dream/trigger/forget.ts";
 import { pulseProjectNamesOf } from "./project-name-read.ts";
 import { parseSpelling } from "./resolver.ts";
 import { requirePulseViewOperations, type PulseViewOperations } from "./view-operations.ts";
@@ -132,7 +132,7 @@ import { nextToken, projectIdOf, type ProjectTake } from "./tokens.ts";
 import { isLanguageTag } from "./text-shape.ts";
 import type { LinesInput } from "./text-shape.ts";
 import type { PulseSnapshot, PulseResult } from "./types.ts";
-import { pokePulseWake } from "./web-wake.ts";
+import { pokePulseWake } from "./wake-signal.ts";
 import { PULSE_STRINGS } from "./i18n.ts";
 import { PULSE_ASK_RULE } from "./ask-rule.ts";
 

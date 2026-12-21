@@ -8,23 +8,39 @@
  * with one, 2 on bad input.
  */
 
-import { existsSync, lstatSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 import { readCatalogue, CATALOGUE_PATH } from "../boundaries/catalogue.ts";
 import { buildGraph } from "../boundaries/graph.ts";
+import { listDeclarations } from "../boundaries/units.ts";
 import { isRelativeSpecifier } from "../boundaries/resolve.ts";
 import { withRevisionTree } from "../boundaries/revision-tree.ts";
 import { moduleCycles, plannedModules, proposals } from "../boundaries/planned.ts";
 import { EDGE_SET_NAMES } from "../boundaries/cycles.ts";
 import { ENTRY_POINTS } from "../boundaries/load-points.ts";
 import { measureTree } from "../boundaries/measure-save.ts";
+import { validateShims, type ShimTargets } from "../boundaries/shims.ts";
+import { SourceFactsCollector } from "../boundaries/source-facts.ts";
 import { MIRRORS, type MirrorSpec } from "../sync-plugin-mirrors.ts";
 import { walkAll, workingFiles } from "./derive.ts";
-import { CODE_ROOTS, joinedPaths, walkTopTs } from "./direct-stage.ts";
+import { assembledPathNames, CODE_ROOTS, namedTarget, walkTopTs } from "./direct-stage.ts";
 import { readDirectPlan } from "./plan.ts";
-import { isReferenceLocation, mappedText, sourceRelativeNames } from "./references.ts";
+import {
+  isReferenceLocation,
+  mappedText,
+  namedDirectories,
+  namedWholePathSpans,
+  sourceRelativeNames,
+} from "./references.ts";
 import { loadedCandidate, parseSource } from "./syntax.ts";
 import {
   compareCodeUnits,
@@ -39,13 +55,16 @@ import {
 } from "./types.ts";
 import { bytesOf, textOf, sameBytes } from "./workspace.ts";
 import {
+  catalogueRowNames,
   compareCatalogue,
   compareDeclared,
   isSubMultiset,
+  jsonReferenceMatches,
   lineDiff,
   registryEqual,
   specifierSpans,
   tokensEqual,
+  type DeclaredShims,
   type HeadContext,
 } from "./verify-tokens.ts";
 import type { RunResult } from "./run.ts";
@@ -128,9 +147,11 @@ function mirrorBytes(
   return text === null ? null : bytesOf(mirror.spec.transform(text));
 }
 
-/** Whether a path is the declaration of a module. */
+/** Whether a path is the declaration at the root of a module unit. */
 function isDeclarationPath(path: string): boolean {
-  return path.startsWith("src/") && path.endsWith("/module.json");
+  if (!path.startsWith("src/")) return false;
+  const declaration = listDeclarations([path])[0];
+  return declaration !== undefined && declaration.placed;
 }
 
 function isRecordPath(path: string): boolean {
@@ -153,6 +174,43 @@ function readBytes(root: string, path: string): Uint8Array | null {
   }
 }
 
+/** The note a changed binary manual file reads in its diff. */
+export const BINARY_DIFF_NOTE = "Binary files differ";
+
+/** One side of a manual diff: its bytes and, when they are text, the decoded text. */
+interface ManualSide {
+  readonly bytes: Uint8Array | null;
+  readonly text: string | null;
+}
+
+/** Read one side of a manual diff from its bytes. */
+function manualSide(bytes: Uint8Array | null): ManualSide {
+  return { bytes, text: bytes === null ? null : textOf(bytes) };
+}
+
+/**
+ * The diff of a manual file: its text lines, or a binary-difference
+ * note when its bytes changed and either side is not text.
+ */
+function manualDiff(path: string, base: ManualSide, head: ManualSide): string {
+  const binary =
+    (base.bytes !== null && base.text === null) || (head.bytes !== null && head.text === null);
+  if (binary) {
+    const headers = lineDiff(path, "", "");
+    const unchanged =
+      base.bytes !== null && head.bytes !== null && sameBytes(base.bytes, head.bytes);
+    return unchanged ? headers : `${headers}\n${BINARY_DIFF_NOTE}`;
+  }
+  return lineDiff(path, base.text ?? "", head.text ?? "");
+}
+
+/** The validated shims of a tree, each shim path with the source file it forwards to. */
+function validatedShims(root: string): ShimTargets {
+  const collector = new SourceFactsCollector();
+  const graph = buildGraph(root, { visit: collector.visit });
+  return validateShims(root, graph, collector.facts, null, []);
+}
+
 /** Whether anything stands at a path, a dangling link included. */
 function standsAt(root: string, path: string): boolean {
   try {
@@ -161,6 +219,41 @@ function standsAt(root: string, path: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether a directory is gone or stands with no entry other than a
+ * directory of `planDirectories` that is itself vacated, at a path.
+ */
+function directoryVacated(
+  root: string,
+  path: string,
+  planDirectories: ReadonlySet<string>,
+  cache: Map<string, boolean>,
+): boolean {
+  const known = cache.get(path);
+  if (known !== undefined) return known;
+  const full = join(root, ...path.split("/"));
+  let stats;
+  try {
+    stats = lstatSync(full);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      cache.set(path, true);
+      return true;
+    }
+    throw error;
+  }
+  const vacated =
+    stats.isDirectory() &&
+    readdirSync(full, { withFileTypes: true }).every((entry) => {
+      if (!entry.isDirectory()) return false;
+      const child = `${path}/${entry.name}`;
+      return planDirectories.has(child) && directoryVacated(root, child, planDirectories, cache);
+    });
+  cache.set(path, vacated);
+  return vacated;
 }
 
 /**
@@ -342,15 +435,10 @@ function directionFindings(
       });
     }
   }
-  // A module keeps its row: the catalogue comparison holds the rows in
-  // place, so a row renamed in the head is the module of the same row in
-  // the base, and a file moved into another row never carries its old
-  // module's membership of a cycle with it.
-  const headNameOf = new Map<string, string>();
-  baseRead.catalogue.modules.forEach((module, index) => {
-    const headModule = headRead.catalogue.modules[index];
-    if (headModule !== undefined) headNameOf.set(module.name, headModule.name);
-  });
+  // A module keeps its row by name (or, when renamed, by the one unit it is
+  // renamed after), whatever the head inserts: a file moved into another row
+  // never carries its old module's membership of a cycle with it.
+  const headNameOf = catalogueRowNames(baseRead.catalogue.modules, headRead.catalogue.modules);
   for (const set of EDGE_SET_NAMES) {
     const transformed = new Set(
       moduleCycles(baseGraph, basePlanned.moduleOf, set)
@@ -370,19 +458,51 @@ function directionFindings(
   return findings;
 }
 
-/** The prefix of a path written from the current directory. */
-const CURRENT_DIRECTORY = "./";
-
 function staleFindings(
+  baseDir: string,
   headRoot: string,
   targetsAll: ReadonlyMap<string, string>,
+  headValues: ReadonlySet<string>,
   baseInventory: ReadonlySet<string>,
 ): Refusal[] {
   const findings: Refusal[] = [];
   const froms = new Set(targetsAll.keys());
   const working = new Set(presentFiles(headRoot));
+  // What a relative run names is read on both trees: a directory of the
+  // base that the move vacated still names a directory, not a file.
+  const stands = (candidate: string): boolean =>
+    standsAt(headRoot, candidate) || standsAt(baseDir, candidate);
   const stale = (file: string, detail: string): void => {
     findings.push({ from: file, code: "stale", detail });
+  };
+  // A literal names an old path when it holds it as a whole path, as a
+  // reference file does: alone, after a leading `./`, before a fragment,
+  // a line number, a query or more text, or after other text.
+  let longest = 0;
+  for (const [from, to] of targetsAll) longest = Math.max(longest, from.length, to.length);
+  const directOldPath = (value: string): string | null => {
+    for (const { start, end } of namedWholePathSpans(value, longest, froms, headValues)) {
+      return value.slice(start, end);
+    }
+    return null;
+  };
+  const specifierTarget = (from: string, value: string): string | null => {
+    const direct = directOldPath(value);
+    if (direct !== null) return direct;
+    const loaded = loadedCandidate(from, value, (candidate) => baseInventory.has(candidate));
+    return loaded !== undefined && froms.has(loaded) ? loaded : null;
+  };
+  // A free relative literal names the first candidate that stands in either
+  // tree, a directory included, as direct reads it, with whatever stands
+  // after the path in the literal; a module specifier of `.` or `..` loads
+  // the directory index beside the file, while a free literal of the same
+  // text names a directory, never a moved file.
+  const literalTarget = (from: string, value: string): string | null => {
+    if (value === "." || value === "..") return null;
+    const direct = directOldPath(value);
+    if (direct !== null) return direct;
+    if (!isRelativeSpecifier(value)) return null;
+    return namedTarget(from, value, targetsAll, stands) ?? null;
   };
   for (const path of walkTopTs(headRoot, CODE_ROOTS).filter((candidate) =>
     working.has(candidate),
@@ -390,25 +510,36 @@ function staleFindings(
     const bytes = readBytes(headRoot, path);
     const text = bytes === null ? null : textOf(bytes);
     if (text === null) continue;
-    const namesOld = (value: string): boolean =>
-      froms.has(value) ||
-      (value.startsWith(CURRENT_DIRECTORY) && froms.has(value.slice(CURRENT_DIRECTORY.length))) ||
-      froms.has(loadedCandidate(path, value, (candidate) => baseInventory.has(candidate)) ?? "");
-    const named = new Set<string>();
-    for (const span of specifierSpans(path, text)) {
-      if (isRelativeSpecifier(span.value) && namesOld(span.value)) named.add(span.value);
+    const named = new Map<string, string>();
+    const add = (target: string, spelling: string): void => {
+      if (!named.has(target)) named.set(target, spelling);
+    };
+    const spans = specifierSpans(path, text);
+    const spanKeys = new Set(spans.map((span) => `${span.start}:${span.end}`));
+    for (const span of spans) {
+      const target = specifierTarget(path, span.value);
+      if (target !== null) add(target, span.value);
     }
     const sourceFile = parseSource(path, text);
     const visit = (node: ts.Node): void => {
-      if (ts.isStringLiteralLike(node) && namesOld(node.text)) named.add(node.text);
+      if (ts.isStringLiteralLike(node)) {
+        const content = `${node.getStart(sourceFile) + 1}:${node.getEnd() - 1}`;
+        if (!spanKeys.has(content)) {
+          const target = literalTarget(path, node.text);
+          if (target !== null) add(target, node.text);
+        }
+      }
       ts.forEachChild(node, visit);
     };
     visit(sourceFile);
-    for (const joined of joinedPaths(sourceFile)) {
-      if (froms.has(joined)) named.add(joined);
+    for (const { target } of assembledPathNames(path, sourceFile, targetsAll, stands)) {
+      add(target, target);
     }
-    for (const source of sourceRelativeNames(sourceFile, targetsAll)) named.add(source);
-    for (const value of named) stale(path, `${path} still names ${value}`);
+    const isFile = (candidate: string): boolean => working.has(candidate);
+    for (const source of sourceRelativeNames(path, sourceFile, targetsAll, isFile)) {
+      add(source, source);
+    }
+    for (const spelling of named.values()) stale(path, `${path} still names ${spelling}`);
   }
   return findings;
 }
@@ -443,12 +574,18 @@ function compareTrees(
   ]);
   const headValues = new Set(targetsAll.values());
   const manualSet = new Set(plan.manual.map((entry) => entry.file));
+  const planPathOf = new Map(
+    [...plan.moves, ...plan.resources].map((move) => [move.to, move.from] as const),
+  );
+  const isManual = (path: string): boolean => manualSet.has(planPathOf.get(path) ?? path);
   const baseInventory = new Set(walkAll(baseDir));
   const headInventory = new Set(presentFiles(headRoot));
   const trees = { base: baseInventory, head: headInventory };
   const counts = new Map<ClassName, number>();
-  const count = (name: ClassName): void => {
+  const counted = new Set<string>();
+  const count = (name: ClassName, path?: string): void => {
     counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (path !== undefined) counted.add(path);
   };
   const findings: Refusal[] = [];
   const manualDiffs: string[] = [];
@@ -474,7 +611,7 @@ function compareTrees(
   };
   for (const move of plan.moves) {
     const manual = manualSet.has(move.from) || manualSet.has(move.to);
-    count(manual ? "manual" : "moved");
+    count(manual ? "manual" : "moved", move.to);
     handled.add(move.from);
     handled.add(move.to);
     leftAtOldPath("moved", move);
@@ -485,12 +622,12 @@ function compareTrees(
       finding("moved", move.to, `${move.from} -> ${move.to} is no regular file on one side`);
       continue;
     }
-    const baseText = textOf(baseBytes);
-    const headText = textOf(headBytes);
     if (manual) {
-      manualDiffs.push(lineDiff(move.to, baseText ?? "", headText ?? ""));
+      manualDiffs.push(manualDiff(move.to, manualSide(baseBytes), manualSide(headBytes)));
       continue;
     }
+    const baseText = textOf(baseBytes);
+    const headText = textOf(headBytes);
     if (baseText === null || headText === null) {
       if (!sameBytes(baseBytes, headBytes))
         finding("moved", move.to, `${move.to} differs in bytes`);
@@ -501,7 +638,8 @@ function compareTrees(
     }
   }
   for (const resource of plan.resources) {
-    count("resource");
+    const manual = isManual(resource.to);
+    count(manual ? "manual" : "resource", resource.to);
     handled.add(resource.from);
     handled.add(resource.to);
     leftAtOldPath("resource", resource);
@@ -514,11 +652,14 @@ function compareTrees(
         resource.to,
         `${resource.from} -> ${resource.to} is no regular file on one side`,
       );
+    } else if (manual) {
+      manualDiffs.push(manualDiff(resource.to, manualSide(baseBytes), manualSide(headBytes)));
     } else if (!sameBytes(baseBytes, headBytes)) {
       finding("resource", resource.to, `${resource.to} differs in bytes from ${resource.from}`);
     }
   }
   const headCatalogueRead = readCatalogue(headRoot);
+  const baseCatalogueRead = readCatalogue(baseDir);
   const headContext: HeadContext | null =
     "catalogue" in headCatalogueRead
       ? {
@@ -526,6 +667,12 @@ function compareTrees(
           moduleOf: plannedModules(buildGraph(headRoot), headCatalogueRead.catalogue).moduleOf,
         }
       : null;
+  const baseCatalogue = "catalogue" in baseCatalogueRead ? baseCatalogueRead.catalogue : null;
+  let declaredShims: DeclaredShims | null = null;
+  const shimsForDeclarations = (): DeclaredShims => {
+    declaredShims ??= { base: validatedShims(baseDir), head: validatedShims(headRoot) };
+    return declaredShims;
+  };
   let changeSeen = false;
   const union = [...new Set([...baseInventory, ...headInventory])].toSorted(compareCodeUnits);
   for (const path of union) {
@@ -541,7 +688,7 @@ function compareTrees(
       // A Codex mirror is regenerated from its source: changed or not, it
       // holds what the sync writes from the head's source.
       const unchanged = baseBytes !== null && headBytes !== null && sameBytes(baseBytes, headBytes);
-      if (!unchanged) count("record");
+      if (!unchanged) count("record", path);
       const expected = mirrorBytes(headRoot, mirror);
       const synced =
         expected === null
@@ -556,53 +703,83 @@ function compareTrees(
       // moved path and still names the old one is a finding. A source
       // file is held to its literals by the stale scan, not to comments.
       const unchangedText = textOf(baseBytes);
-      if (unchangedText === null || manualSet.has(path)) continue;
+      if (unchangedText === null) continue;
       if (isDeclarationPath(path)) {
-        const problem = compareDeclared(path, unchangedText, unchangedText, targetsAll, null);
+        const problem = compareDeclared(
+          path,
+          unchangedText,
+          unchangedText,
+          targetsAll,
+          headContext,
+          shimsForDeclarations,
+          baseCatalogue,
+        );
         if (problem !== null) {
-          count("declared");
+          count("declared", path);
           finding("declared", path, problem);
         }
-      } else if (
-        !path.endsWith(".ts") &&
-        isReferenceLocation(path) &&
-        mappedText(unchangedText, targetsAll) !== unchangedText
-      ) {
-        count("reference");
-        finding("reference", path, `${path} still names a moved path`);
+        continue;
+      }
+      if (isManual(path)) continue;
+      if (!path.endsWith(".ts") && isReferenceLocation(path)) {
+        // A reference maps to itself only when no token names a moved path,
+        // which the same comparison reports as a mismatch.
+        const stale = path.endsWith(".json")
+          ? !jsonReferenceMatches(unchangedText, unchangedText, targetsAll)
+          : mappedText(unchangedText, targetsAll) !== unchangedText;
+        if (stale) {
+          count("reference", path);
+          finding("reference", path, `${path} still names a moved path`);
+        }
       }
       continue;
     }
     if (isRecordPath(path)) {
-      count("record");
+      count("record", path);
       continue;
     }
     if (path === CATALOGUE_PATH) {
-      count("catalogue");
-      const baseText = baseBytes === null ? null : textOf(baseBytes);
-      const headText = headBytes === null ? null : textOf(headBytes);
-      if (baseText === null || headText === null || !compareCatalogue(baseText, headText)) {
+      count("catalogue", path);
+      const base = manualSide(baseBytes);
+      const head = manualSide(headBytes);
+      const baseText = base.text;
+      const headText = head.text;
+      // A catalogue listed as manual has its diff printed beside its class.
+      if (isManual(path)) manualDiffs.push(manualDiff(path, base, head));
+      if (
+        baseText === null ||
+        headText === null ||
+        !compareCatalogue(baseText, headText, [...headInventory])
+      ) {
         finding("catalogue", path, "the catalogue differs beyond its movable fields");
       }
       continue;
     }
     if (isDeclarationPath(path)) {
-      count("declared");
+      count("declared", path);
       const baseText = baseBytes === null ? null : textOf(baseBytes);
       const headText = headBytes === null ? null : textOf(headBytes);
       if (baseText === null || headText === null) {
         finding("declared", path, "a declaration is missing on one side");
         continue;
       }
-      const problem = compareDeclared(path, baseText, headText, targetsAll, headContext);
+      // The diff of an edited declaration is read beside its class.
+      manualDiffs.push(lineDiff(path, baseText, headText));
+      const problem = compareDeclared(
+        path,
+        baseText,
+        headText,
+        targetsAll,
+        headContext,
+        shimsForDeclarations,
+        baseCatalogue,
+      );
       if (problem !== null) finding("declared", path, problem);
       continue;
     }
-    if (manualSet.has(path)) {
-      count("manual");
-      const baseText = baseBytes === null ? "" : (textOf(baseBytes) ?? "");
-      const headText = headBytes === null ? "" : (textOf(headBytes) ?? "");
-      manualDiffs.push(lineDiff(path, baseText, headText));
+    if (isManual(path)) {
+      count("manual", path);
+      manualDiffs.push(manualDiff(path, manualSide(baseBytes), manualSide(headBytes)));
       continue;
     }
     if (baseBytes !== null && headBytes !== null) {
@@ -614,30 +791,37 @@ function compareTrees(
       }
       if (path.endsWith(".ts")) {
         if (tokensEqual(path, baseText, path, headText, targetsAll, headValues, trees)) {
-          count("importer");
+          count("importer", path);
         } else if (mappedText(baseText, targetsAll) === headText) {
-          count("reference");
+          count("reference", path);
         } else if (registryEqual(path, mappedText(baseText, targetsAll), headText)) {
-          count("registry");
+          count("registry", path);
         } else {
-          count("importer");
+          count("importer", path);
           finding("importer", path, `${path} differs beyond specifiers and mapped references`);
         }
         continue;
       }
       if (isReferenceLocation(path)) {
+        if (path.endsWith(".json")) {
+          count("reference", path);
+          if (!jsonReferenceMatches(baseText, headText, targetsAll)) {
+            finding("reference", path, `${path} differs beyond the mapped paths`);
+          }
+          continue;
+        }
         const mapped = mappedText(baseText, targetsAll);
-        if (mapped === headText) count("reference");
-        else if (registryEqual(path, mapped, headText)) count("registry");
+        if (mapped === headText) count("reference", path);
+        else if (registryEqual(path, mapped, headText)) count("registry", path);
         else if (isSubMultiset(mapped, headText) || isSubMultiset(headText, mapped)) {
-          count("registry");
+          count("registry", path);
           const reordered = isSubMultiset(mapped, headText) && isSubMultiset(headText, mapped);
           const detail = reordered
             ? "moved a line out of its order by path"
             : "lost or gained a line";
           finding("registry", path, `${path} ${detail}`);
         } else {
-          count("reference");
+          count("reference", path);
           finding("reference", path, `${path} differs beyond the mapped paths`);
         }
         continue;
@@ -655,14 +839,41 @@ function compareTrees(
   }
   if (selfPath !== null && isChangePath(selfPath, change)) changeSeen = true;
   if (changeSeen) count("change");
+  // A directory the move emptied has no destination a mapped path could
+  // name: a reference file outside the code that still names it is a
+  // finding, as `direct` refuses it, unless the plan lists it as manual.
+  const planDirectories = new Set<string>();
+  for (const from of targetsAll.keys()) {
+    for (let dir = posix.dirname(from); dir.includes("/"); dir = posix.dirname(dir)) {
+      planDirectories.add(dir);
+    }
+  }
+  const vacated = new Set<string>();
+  const vacatedCache = new Map<string, boolean>();
+  for (const dir of planDirectories) {
+    if (directoryVacated(headRoot, dir, planDirectories, vacatedCache)) vacated.add(dir);
+  }
+  if (vacated.size > 0) {
+    for (const path of [...headInventory].toSorted(compareCodeUnits)) {
+      if (path === selfPath || isChangePath(path, change) || isManual(path)) continue;
+      if (path.endsWith(".ts") || !isReferenceLocation(path)) continue;
+      const bytes = readBytes(headRoot, path);
+      const text = bytes === null ? null : textOf(bytes);
+      if (text === null) continue;
+      const directories = namedDirectories(text, [...vacated], path);
+      if (directories.length > 0 && !counted.has(path)) count("reference", path);
+      for (const directory of directories) {
+        finding("reference", path, `${path} still names the vacated directory ${directory}`);
+      }
+    }
+  }
   findings.push(...graphFindings(baseDir, headRoot, targetsAll));
   findings.push(...loadFindings(baseDir, headRoot, targetsAll));
   findings.push(...directionFindings(baseDir, headRoot, targetsAll));
-  findings.push(...staleFindings(headRoot, targetsAll, baseInventory));
+  findings.push(...staleFindings(baseDir, headRoot, targetsAll, headValues, baseInventory));
   const notes: string[] = [];
-  const baseCat = readCatalogue(baseDir);
-  if ("catalogue" in baseCat && headContext !== null) {
-    const baseModuleOf = plannedModules(buildGraph(baseDir), baseCat.catalogue).moduleOf;
+  if (baseCatalogue !== null && headContext !== null) {
+    const baseModuleOf = plannedModules(buildGraph(baseDir), baseCatalogue).moduleOf;
     for (const move of plan.moves) {
       const before = baseModuleOf.get(move.from) ?? "unassigned";
       const after = headContext.moduleOf.get(move.to) ?? "unassigned";

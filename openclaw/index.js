@@ -319,9 +319,40 @@ function isoSecond(d = new Date) {
 var init_time = () => {};
 
 // src/core/paths/context.ts
+function instantOf(context) {
+  if (context === null || typeof context !== "object")
+    throw new TypeError(TIME_CONTEXT_MISSING);
+  const nowMs = context.nowMs;
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs))
+    throw new TypeError(NOW_NOT_FINITE);
+  const date = new Date(nowMs);
+  if (Number.isNaN(date.getTime()))
+    throw new RangeError(`${NOW_OUT_OF_RANGE}: ${nowMs}`);
+  return date;
+}
+function isoSecondAt(context) {
+  return isoSecond(instantOf(context));
+}
+var TIME_CONTEXT_MISSING = "time context: a context with nowMs is required", NOW_NOT_FINITE = "time context: nowMs must be a finite number of milliseconds", NOW_OUT_OF_RANGE = "time context: nowMs is outside the range of a date";
 var init_context = __esm(() => {
   init_note_path();
   init_time();
+});
+
+// src/core/paths/secret-reference.ts
+function isSecretReferenceValue(value) {
+  return typeof value === "string" && value.trimStart().startsWith(REFERENCE_PREFIX);
+}
+var SecretReferenceError, REFERENCE_PREFIX = "$secret:";
+var init_secret_reference = __esm(() => {
+  SecretReferenceError = class SecretReferenceError extends Error {
+    nameValue;
+    constructor(message, nameValue) {
+      super(message);
+      this.name = "SecretReferenceError";
+      this.nameValue = nameValue;
+    }
+  };
 });
 
 // src/core/paths/freeze-lane.ts
@@ -1315,6 +1346,22 @@ var init_semver = __esm(() => {
   VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 });
 
+// src/core/text/neutralize-untrusted.ts
+var INJECTION_CONTROL_CHARS;
+var init_neutralize_untrusted = __esm(() => {
+  INJECTION_CONTROL_CHARS = new RegExp("[" + "\\u0000-\\u0008\\u000B-\\u001F" + "\\u007F-\\u009F" + "\\u200B-\\u200F\\u2060\\u202A-\\u202E\\u2066-\\u2069\\uFEFF" + "]", "gu");
+});
+
+// src/core/text/untrusted-source.ts
+var init_untrusted_source = __esm(() => {
+  init_neutralize_untrusted();
+});
+// src/core/text/similarity.ts
+var TOKEN_STOPWORDS;
+var init_similarity = __esm(() => {
+  TOKEN_STOPWORDS = new Set;
+});
+
 // src/core/text/index.ts
 var init_text = __esm(() => {
   init_citation_markers();
@@ -1330,6 +1377,9 @@ var init_text = __esm(() => {
   init_tag_value();
   init_chunk_tokens();
   init_semver();
+  init_untrusted_source();
+  init_similarity();
+  init_neutralize_untrusted();
 });
 
 // src/core/paths/host-memory-facts.ts
@@ -1372,11 +1422,127 @@ var init_destination_refusal = __esm(() => {
   init_board_host();
 });
 
+// src/core/paths/health-defaults.ts
+var BRAIN_HEALTH_DEFAULTS;
+var init_health_defaults = __esm(() => {
+  BRAIN_HEALTH_DEFAULTS = Object.freeze({
+    contradiction_jaccard: 0.5,
+    concept_gap_min_frequency: 3,
+    stale_claim_max_age_days: 180,
+    remediation_step_cap: 20,
+    materialize_max_age_days: 30,
+    silence_before: null
+  });
+});
+
+// src/core/paths/log-event-kinds.ts
+var BRAIN_LOG_EVENT_KIND;
+var init_log_event_kinds = __esm(() => {
+  BRAIN_LOG_EVENT_KIND = {
+    dream: "dream",
+    feedback: "feedback",
+    applyEvidence: "apply-evidence",
+    forceConfirmed: "force-confirmed",
+    reject: "reject",
+    promote: "promote",
+    retire: "retire",
+    notedRedundant: "noted-redundant",
+    skipCorruptedFrontmatter: "skip-corrupted-frontmatter",
+    pin: "pin",
+    unpin: "unpin",
+    rollback: "rollback",
+    snapshot: "snapshot",
+    signalSuppressed: "signal-suppressed",
+    scanInline: "scan-inline",
+    importSession: "import-session",
+    merge: "merge",
+    upgrade: "upgrade",
+    importClaudeMemory: "import-claude-memory",
+    promoteHostMemory: "promote-host-memory",
+    note: "note",
+    sessionLifecycle: "session-lifecycle",
+    reconcile: "reconcile",
+    writeSession: "write-session",
+    entityAnchorSkip: "entity-anchor-skip",
+    attributeWrite: "attribute-write",
+    durabilitySkip: "durability-skip",
+    ambientWithheld: "ambient-withheld",
+    writeConflictAdvisory: "write-conflict-advisory",
+    captureRoutingHint: "capture-routing-hint",
+    signalRetire: "signal-retire",
+    tombstone: "tombstone",
+    temporalReplace: "temporal-replace",
+    chainDecay: "chain-decay",
+    decisionRecord: "decision-record",
+    decisionOutcome: "decision-outcome",
+    decisionRating: "decision-rating",
+    decisionChangeReceipt: "decision-change-receipt",
+    decisionOpen: "decision-open",
+    decisionResolved: "decision-resolved",
+    decisionDiscarded: "decision-discarded",
+    authoredAtBackfill: "authored-at-backfill",
+    tension: "tension",
+    sourceCitation: "source-citation",
+    doctorRepair: "doctor-repair",
+    vectorBackfill: "vector-backfill",
+    eventAnchorBackfill: "event-anchor-backfill",
+    expirationSet: "expiration-set",
+    freeze: "freeze",
+    unfreeze: "unfreeze",
+    writeRefused: "write-refused",
+    noteWrite: "note-write",
+    lessonsApproved: "lessons-approved",
+    lessonsDenied: "lessons-denied",
+    lessonsPromoted: "lessons-promoted",
+    storeMigrationDone: "store-migration-done"
+  };
+});
+
+// src/core/paths/schema-vocab.ts
+var SCHEMA_VOCAB_CATEGORIES, DEFAULT_SCHEMA_VOCAB;
+var init_schema_vocab = __esm(() => {
+  init_log_event_kinds();
+  init_text();
+  SCHEMA_VOCAB_CATEGORIES = Object.freeze([
+    "preference_types",
+    "signal_types",
+    "page_types",
+    "log_event_kinds"
+  ]);
+  DEFAULT_SCHEMA_VOCAB = Object.freeze({
+    preference_types: Object.freeze(["preference"]),
+    signal_types: Object.freeze(["feedback"]),
+    page_types: Object.freeze(["note"]),
+    log_event_kinds: Object.freeze(Object.values(BRAIN_LOG_EVENT_KIND))
+  });
+});
+
+// src/core/paths/stance.ts
+var DEFAULT_NEGATION_MARKERS, coveredLetters;
+var init_stance = __esm(() => {
+  init_text();
+  DEFAULT_NEGATION_MARKERS = new Set([
+    "not",
+    "no",
+    "never",
+    "none",
+    "neither",
+    "nor",
+    "cannot",
+    "without"
+  ]);
+  coveredLetters = new Map;
+});
+
+// src/core/paths/signal-sign.ts
+var init_signal_sign = () => {};
+
 // src/core/paths/index.ts
 var init_paths = __esm(() => {
   init_agent_scope();
   init_agent_identity();
   init_context();
+  init_secret_reference();
   init_freeze_lane();
   init_harness();
   init_host_ids();
@@ -1399,9 +1565,14 @@ var init_paths = __esm(() => {
   init_host_config();
   init_sharded_file_name();
   init_destination_refusal();
+  init_health_defaults();
+  init_schema_vocab();
+  init_stance();
+  init_log_event_kinds();
+  init_signal_sign();
 });
 
-// src/core/platform-dirs.ts
+// src/core/runtime/platform-dirs.ts
 import { homedir } from "node:os";
 function processDirsEnv() {
   return { platform: process.platform, home: homedir(), env: process.env };
@@ -1434,7 +1605,7 @@ function sortedDistinctLiterals(values) {
 }
 var MIN_REDACTED_LITERAL_LENGTH = 8;
 
-// src/core/secret-ref.ts
+// src/core/brain/secrets/secret-ref.ts
 function storeSecretName(name) {
   return name.trim().toLowerCase();
 }
@@ -1445,9 +1616,6 @@ function parseSecretReference(value) {
   if (!match)
     return null;
   return Object.freeze({ raw: value.trim(), name: match[1] });
-}
-function isSecretReferenceValue(value) {
-  return typeof value === "string" && value.trimStart().startsWith(REFERENCE_PREFIX);
 }
 function resolveSecretReference(value, provider = process.env) {
   const ref = parseSecretReference(value);
@@ -1460,16 +1628,9 @@ function resolveSecretReference(value, provider = process.env) {
   }
   return resolved;
 }
-var SecretReferenceError, SECRET_REFERENCE_RE, REFERENCE_PREFIX = "$secret:";
+var SECRET_REFERENCE_RE;
 var init_secret_ref = __esm(() => {
-  SecretReferenceError = class SecretReferenceError extends Error {
-    nameValue;
-    constructor(message, nameValue) {
-      super(message);
-      this.name = "SecretReferenceError";
-      this.nameValue = nameValue;
-    }
-  };
+  init_paths();
   SECRET_REFERENCE_RE = /^\$secret:([A-Za-z0-9_][A-Za-z0-9_-]*)$/;
 });
 
@@ -4091,10 +4252,14 @@ function restrictPathToOwner(path, kind, platform = process.platform, force = fa
 `);
   return false;
 }
-var TOOL_TIMEOUT_MS = 1e4, cachedIdentity, restricted, restrictToOwner;
+function warnOnStandardError(text) {
+  process.stderr.write(text);
+}
+var TOOL_TIMEOUT_MS = 1e4, cachedIdentity, restricted, hostRestriction, restrictToOwner;
 var init_owner_acl = __esm(() => {
   restricted = new Set;
-  restrictToOwner = restrictPathToOwner;
+  hostRestriction = Object.assign(restrictPathToOwner, { warn: warnOnStandardError });
+  restrictToOwner = hostRestriction;
 });
 
 // src/core/redactor.ts
@@ -15213,11 +15378,6 @@ var init_audit_dirs = __esm(() => {
   ]);
 });
 
-// src/core/brain/time.ts
-var init_time2 = __esm(() => {
-  init_time();
-});
-
 // src/core/brain/secrets/value-cipher.ts
 import { createCipheriv, createDecipheriv, randomBytes as randomBytes6 } from "node:crypto";
 function encryptValue(key, plaintext, aad) {
@@ -15442,7 +15602,7 @@ function wrapKeyfile(keyPath, passphrase, dek, protectToOwner, seams = {}) {
     try {
       writeRawKeyfileBytes(keyPath, dek);
     } catch (restoreErr) {
-      process.stderr.write(`warning: could not restore the raw keyfile after a failed read-back check: ` + `${keyPath}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}
+      protectToOwner.warn(`warning: could not restore the raw keyfile after a failed read-back check: ` + `${keyPath}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}
 `);
     }
     throw err;
@@ -15452,7 +15612,7 @@ function wrapKeyfile(keyPath, passphrase, dek, protectToOwner, seams = {}) {
     try {
       chmodSync3(keyPath, 384);
     } catch (err) {
-      process.stderr.write(`warning: could not re-apply owner-only mode to the wrapped keyfile: ` + `${keyPath}: ${err instanceof Error ? err.message : String(err)}
+      protectToOwner.warn(`warning: could not re-apply owner-only mode to the wrapped keyfile: ` + `${keyPath}: ${err instanceof Error ? err.message : String(err)}
 `);
     }
   }
@@ -15570,7 +15730,7 @@ import {
   writeSync as writeSync9
 } from "node:fs";
 import { dirname as dirname33, join as join46 } from "node:path";
-function ensureSyncExclusionMarker(dir) {
+function ensureSyncExclusionMarker(dir, protectToOwner) {
   const marker = join46(dir, ".gitignore");
   if (existsSync12(marker))
     return;
@@ -15578,7 +15738,7 @@ function ensureSyncExclusionMarker(dir) {
     writeFileSync7(marker, SYNC_EXCLUSION_CONTENT, { encoding: "utf8", flag: "wx", mode: 384 });
   } catch (err) {
     if (err.code !== "EEXIST") {
-      process.stderr.write(`warning: could not write the sync-exclusion marker for the secrets directory: ` + `${marker}: ${err instanceof Error ? err.message : String(err)}
+      protectToOwner.warn(`warning: could not write the sync-exclusion marker for the secrets directory: ` + `${marker}: ${err instanceof Error ? err.message : String(err)}
 `);
     }
   }
@@ -15594,11 +15754,11 @@ function loadOrCreateKey(keyPath, protectToOwner) {
         chmodSync4(keyDir, 448);
         chmodSync4(keyPath, 384);
       } catch (err) {
-        process.stderr.write(`warning: could not re-apply owner-only modes to the secrets keyfile: ` + `${keyPath}: ${err instanceof Error ? err.message : String(err)}
+        protectToOwner.warn(`warning: could not re-apply owner-only modes to the secrets keyfile: ` + `${keyPath}: ${err instanceof Error ? err.message : String(err)}
 `);
       }
     }
-    ensureSyncExclusionMarker(keyDir);
+    ensureSyncExclusionMarker(keyDir, protectToOwner);
     const key = readFileSync34(keyPath);
     if (isEnvelopeBytes(key))
       return heldKeyOrRefusal(keyPath);
@@ -15609,7 +15769,7 @@ function loadOrCreateKey(keyPath, protectToOwner) {
   }
   mkdirSync24(keyDir, { recursive: true, mode: 448 });
   protectToOwner(keyDir, "directory");
-  ensureSyncExclusionMarker(keyDir);
+  ensureSyncExclusionMarker(keyDir, protectToOwner);
   const key = randomBytes8(KEY_BYTES);
   let fd;
   try {
@@ -15656,7 +15816,8 @@ function foldersFrom(root, dir) {
     out.push(`${out.at(-1)}${sep9}${segment}`);
   return out;
 }
-function copyOwnerOnly(source, target, root) {
+function copyOwnerOnly(source, target, root, protectToOwner) {
+  requireOwnerProtection(protectToOwner);
   mkdirSync25(dirname34(target), { recursive: true, mode: DIR_MODE });
   if (process.platform !== "win32") {
     for (const folder of foldersFrom(root, dirname34(target)))
@@ -15703,6 +15864,7 @@ import {
   statSync as statSync26,
   writeFileSync as writeFileSync8
 } from "node:fs";
+import { randomBytes as randomBytes9 } from "node:crypto";
 import { join as join47 } from "node:path";
 function secretsDir(vault, protectToOwner) {
   requireOwnerProtection(protectToOwner);
@@ -15716,12 +15878,12 @@ function adoptVaultSecrets(legacy, dir, protectToOwner) {
   const names = readdirSync7(legacy).filter((name) => statSync26(join47(legacy, name)).isFile());
   if (names.length === 0)
     return;
-  const staging = `${dir}.adopt-${process.pid}`;
+  const staging = `${dir}.adopt-${randomBytes9(8).toString("hex")}`;
   rmSync(staging, { recursive: true, force: true });
   try {
     ensureOwnerOnlyRoot(staging, protectToOwner);
     for (const name of names)
-      copyOwnerOnly(join47(legacy, name), join47(staging, name), staging);
+      copyOwnerOnly(join47(legacy, name), join47(staging, name), staging, protectToOwner);
     try {
       renameSync4(staging, dir);
     } catch (err) {
@@ -15815,7 +15977,7 @@ function setSecret(vault, input, protectToOwner) {
           ...encryptValue(key, input.value),
           env_var: envVar,
           allow,
-          created_at: current?.created_at ?? isoSecond(input.now),
+          created_at: current?.created_at ?? isoSecondAt({ nowMs: input.now.getTime() }),
           last_used_at: current?.last_used_at ?? null
         }
       }
@@ -15963,7 +16125,7 @@ function readStore(vault, protectToOwner) {
       if ((statSync26(path).mode & 511) !== 384)
         chmodSync6(path, 384);
     } catch (err) {
-      process.stderr.write(`warning: could not re-apply owner-only mode to the secrets store: ` + `${path}: ${err instanceof Error ? err.message : String(err)}
+      protectToOwner.warn(`warning: could not re-apply owner-only mode to the secrets store: ` + `${path}: ${err instanceof Error ? err.message : String(err)}
 `);
     }
   }
@@ -15997,7 +16159,10 @@ function touchLastUsed(vault, name, now, protectToOwner) {
       return;
     writeStore(vault, {
       version: SECRETS_SCHEMA_VERSION,
-      secrets: { ...file.secrets, [name]: { ...stored, last_used_at: isoSecond(now) } }
+      secrets: {
+        ...file.secrets,
+        [name]: { ...stored, last_used_at: isoSecondAt({ nowMs: now.getTime() }) }
+      }
     }, protectToOwner);
   }, protectToOwner);
 }
@@ -16017,7 +16182,7 @@ var init_store = __esm(() => {
   init_audit();
   init_audit_dirs();
   init_paths2();
-  init_time2();
+  init_paths();
   init_vault_identity();
   init_crypto();
   init_envelope3();
@@ -16159,14 +16324,14 @@ var EGRESS_SITES = Object.freeze({
   "brain-telegram-capture": {
     id: "brain-telegram-capture",
     verb: "o2b brain telegram-run",
-    module: "src/core/brain/capture/telegram-capture.ts",
+    module: "src/core/sources/capture/telegram-capture.ts",
     redaction: R.unscannedNetworkPayload,
     reason: "POSTs reply text to the Telegram Bot API, and the `/catchup` reply is composed " + "from vault content. The transport is built only by the CLI runner verb, so an " + "install that never starts the runner never reaches this path at all - which is " + "why it is a declared narrow exposure rather than a guard call: the bytes are a " + "chat message the operator asked to be sent, and refusing to send one because it " + "quotes a credential-shaped string would break the surface without protecting a " + "destination the operator did not already choose."
   },
   "research-external-fetch": {
     id: "research-external-fetch",
     verb: "o2b brain research",
-    module: "src/core/brain/research/external-fetch.ts",
+    module: "src/core/sources/research/external-fetch.ts",
     redaction: R.unscannedNetworkPayload,
     reason: "the one transport every research provider's POST goes through, which is why it is " + "declared here rather than at the provider modules that name the endpoints and " + "never call the network themselves. What leaves is an agent-composed search query, " + "not a page body, and the path is key-gated: with no key configured every call is " + "a typed `disabled` error, so an install that never sets one has no egress here."
   },
@@ -16213,7 +16378,7 @@ function redactConfigMapping(data, policy = {}) {
   return redactStructured(data, composeRedactionOptions(policy)).value;
 }
 
-// src/core/secret-resolver.ts
+// src/core/brain/secrets/secret-resolver.ts
 init_secret_ref();
 init_secret_ref();
 import { existsSync as existsSync14 } from "node:fs";
@@ -17126,13 +17291,13 @@ import {
 } from "node:fs";
 import { dirname as dirname39, join as join54 } from "node:path";
 
-// src/core/partner/codegraph.ts
+// src/core/project-history/partner/codegraph.ts
 init_config();
 init_fs_utils();
 import { existsSync as existsSync17, readdirSync as readdirSync8, realpathSync as realpathSync12 } from "node:fs";
 import { dirname as dirname38, join as join53, resolve as resolve31 } from "node:path";
 
-// src/core/project-manifests.ts
+// src/core/project-history/project-manifests.ts
 var MANIFEST_ECOSYSTEM = Object.freeze({
   npm: "npm",
   pypi: "pypi",
@@ -17163,7 +17328,7 @@ var CODE_MANIFEST_FILES = Object.freeze([
 ]);
 var SPEC_BY_FILE = new Map(DEPENDENCY_MANIFESTS.map((manifest) => [manifest.file, manifest]));
 
-// src/core/partner/codegraph-health.ts
+// src/core/project-history/partner/codegraph-health.ts
 var GRAPH_HEALTH_CODES = Object.freeze({
   emptyGraph: "empty-graph",
   collapsedEdges: "collapsed-edges",
@@ -17220,7 +17385,7 @@ function summarizeGraphHealth(report) {
   return `${report.warnings.length} warning(s) [${codes}]`;
 }
 
-// src/core/partner/codegraph.ts
+// src/core/project-history/partner/codegraph.ts
 var DEFAULT_LIMIT = 50;
 var CODEGRAPH_CLI = Object.freeze({
   bin: "codegraph",
@@ -17979,7 +18144,7 @@ init_vault();
 // src/core/graph/transport-reach.ts
 init_paths();
 
-// src/core/brain/entities/types.ts
+// src/core/claims/entities/types.ts
 var BRAIN_ENTITY_STATUS = {
   active: "active",
   archived: "archived",
@@ -17988,7 +18153,7 @@ var BRAIN_ENTITY_STATUS = {
 var BRAIN_ENTITY_STATUS_VALUES = Object.freeze(Object.values(BRAIN_ENTITY_STATUS));
 var BRAIN_ENTITY_KIND = "brain-entity";
 
-// src/core/brain/entities/status-scope.ts
+// src/core/claims/entities/status-scope.ts
 var ENTITY_STATUS_SCOPE = {
   canonical: "canonical",
   readable: "readable"
@@ -18006,7 +18171,7 @@ function entityStatusInScope(status, scope) {
   return SCOPES_BY_STATUS.get(status)?.includes(scope) ?? false;
 }
 
-// src/core/brain/entities/page-scope.ts
+// src/core/claims/entities/page-scope.ts
 function vaultPageInStatusScope(metadata, scope) {
   if (metadata["kind"] !== BRAIN_ENTITY_KIND)
     return true;

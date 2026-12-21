@@ -8,7 +8,7 @@
  * errors.
  */
 
-import { DEAD_END_MAX_ACTIVE, listDeadEnds, recordDeadEnd } from "../../../core/brain/dead-ends.ts";
+import { defaultConfigSnapshotGate } from "../../../core/snapshots/snapshot-gate.ts";
 import { brainVerbContext, fail, ok, okJson, parse, resolveBrainAgent } from "../helpers.ts";
 
 const USAGE =
@@ -16,6 +16,9 @@ const USAGE =
   "[--approach T --reason T [--context T]] [--max-active N] [--agent N] [--vault <path>] [--json]";
 
 export async function cmdBrainDeadEnd(argv: string[]): Promise<number> {
+  const { DEAD_END_MAX_ACTIVE, listDeadEnds, recordDeadEnd } =
+    await import("../../../core/claims/index.ts");
+
   const { flags, positional } = parse(argv, {
     vault: { type: "string" },
     approach: { type: "string" },
@@ -47,14 +50,18 @@ export async function cmdBrainDeadEnd(argv: string[]): Promise<number> {
         process.stderr.write(`brain dead-end record: --max-active must be a positive integer\n`);
         return 2;
       }
-      const result = recordDeadEnd(vault, {
-        approach,
-        reason,
-        ...(typeof flags["context"] === "string" ? { context: flags["context"] as string } : {}),
-        agent: resolveBrainAgent(flags, config),
-        now: new Date(),
-        maxActive,
-      });
+      const result = recordDeadEnd(
+        vault,
+        {
+          approach,
+          reason,
+          ...(typeof flags["context"] === "string" ? { context: flags["context"] as string } : {}),
+          agent: resolveBrainAgent(flags, config),
+          now: new Date(),
+          maxActive,
+        },
+        defaultConfigSnapshotGate(),
+      );
       if (asJson) {
         okJson({
           ok: true,

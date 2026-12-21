@@ -23,13 +23,14 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 import { renameWithRetry } from "../../fs-atomic.ts";
 import { appendAuditRecord } from "../../reliability/audit.ts";
 import { SECRET_CUSTODY_AUDIT_DIR } from "../audit-dirs.ts";
 import { brainDirsForWrite } from "../paths.ts";
-import { isoSecond } from "../time.ts";
+import { isoSecondAt } from "../../paths/index.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
 import { decryptValue, encryptValue, loadOrCreateKey, type EncryptedValue } from "./crypto.ts";
 import {
@@ -119,11 +120,12 @@ function adoptVaultSecrets(legacy: string, dir: string, protectToOwner: OwnerPro
   if (legacy === dir || existsSync(dir) || !existsSync(legacy)) return;
   const names = readdirSync(legacy).filter((name) => statSync(join(legacy, name)).isFile());
   if (names.length === 0) return;
-  const staging = `${dir}.adopt-${process.pid}`;
+  const staging = `${dir}.adopt-${randomBytes(8).toString("hex")}`;
   rmSync(staging, { recursive: true, force: true });
   try {
     ensureOwnerOnlyRoot(staging, protectToOwner);
-    for (const name of names) copyOwnerOnly(join(legacy, name), join(staging, name), staging);
+    for (const name of names)
+      copyOwnerOnly(join(legacy, name), join(staging, name), staging, protectToOwner);
     try {
       renameSync(staging, dir);
     } catch (err) {
@@ -275,7 +277,7 @@ export function setSecret(
             ...encryptValue(key, input.value),
             env_var: envVar,
             allow,
-            created_at: current?.created_at ?? isoSecond(input.now),
+            created_at: current?.created_at ?? isoSecondAt({ nowMs: input.now.getTime() }),
             last_used_at: current?.last_used_at ?? null,
           },
         },
@@ -589,7 +591,7 @@ export function readStore(vault: string, protectToOwner: OwnerProtection): Secre
     try {
       if ((statSync(path).mode & 0o777) !== 0o600) chmodSync(path, 0o600);
     } catch (err) {
-      process.stderr.write(
+      protectToOwner.warn(
         `warning: could not re-apply owner-only mode to the secrets store: ` +
           `${path}: ${err instanceof Error ? err.message : String(err)}\n`,
       );
@@ -651,7 +653,10 @@ function touchLastUsed(
         vault,
         {
           version: SECRETS_SCHEMA_VERSION,
-          secrets: { ...file.secrets, [name]: { ...stored, last_used_at: isoSecond(now) } },
+          secrets: {
+            ...file.secrets,
+            [name]: { ...stored, last_used_at: isoSecondAt({ nowMs: now.getTime() }) },
+          },
         },
         protectToOwner,
       );

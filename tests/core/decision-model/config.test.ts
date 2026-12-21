@@ -1,3 +1,5 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
+import { decisionThresholdsPathFor } from "../../../src/core/decision-model/config.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Decision-model config resolution: the feature is active only when it is
@@ -21,18 +23,24 @@ import {
   wrapKeyfile,
 } from "../../../src/core/brain/secrets/envelope.ts";
 import { loadOrCreateKey } from "../../../src/core/brain/secrets/crypto.ts";
-import { SecretReferenceError } from "../../../src/core/secret-ref.ts";
+import { SecretReferenceError } from "../../../src/core/brain/secrets/secret-ref.ts";
 import { makeDecisionProvider } from "../../../src/core/decision-model/provider.ts";
 import { buildDecisionModelCheck } from "../../../src/core/decision-model/diagnostics.ts";
 import type { DecisionRequest } from "../../../src/core/decision-model/contract.ts";
-import { loadBrainConfigDetailed } from "../../../src/core/brain/policy.ts";
+import { loadBrainConfigDetailed } from "../../../src/core/brain/policy/config-exports.ts";
 import { startFakeSystemOne } from "../../helpers/fake-decision-provider.ts";
 import { FAKE_DECISION_KEY, fakeCredential } from "../../helpers/fake-credentials.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 /** The host inputs entry code supplies: owner protection and the platform directories. */
-const host = () => ({ protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() });
+const host = () => ({
+  protectToOwner: restrictToOwner,
+  markSource: processDirsEnv(),
+  env: process.env,
+  thresholdsPath: decisionThresholdsPathFor(process.env, defaultConfigPath()),
+  resolveSecret: resolveNamedSecret,
+});
 
 const KEY_VAR = "O2B_TEST_DECISION_MODEL_KEY";
 const ENABLED = {
@@ -638,6 +646,7 @@ describe("decision-model provider factory through the custody store", () => {
         cfg,
         { [KEY_VAR]: "$secret:dm_key" } as NodeJS.ProcessEnv,
         restrictToOwner,
+        resolveNamedSecret,
         vault,
       );
       expect(provider).not.toBeNull();
@@ -658,6 +667,7 @@ describe("decision-model provider factory through the custody store", () => {
           [KEY_VAR]: "$secret:dm_key",
         } as NodeJS.ProcessEnv,
         restrictToOwner,
+        resolveNamedSecret,
       );
       expect(provider).not.toBeNull();
       await provider!.decide(REQUEST, { timeoutMs: 2000 });
@@ -682,10 +692,15 @@ describe("decision-model provider factory through the custody store", () => {
       );
       expect(cfg.status).toBe("active");
       const env = { [KEY_VAR]: FAKE_DECISION_KEY } as NodeJS.ProcessEnv;
-      await makeDecisionProvider(cfg, env, restrictToOwner)!.decide(REQUEST, { timeoutMs: 2000 });
-      await makeDecisionProvider(cfg, env, restrictToOwner, vault)!.decide(REQUEST, {
+      await makeDecisionProvider(cfg, env, restrictToOwner, resolveNamedSecret)!.decide(REQUEST, {
         timeoutMs: 2000,
       });
+      await makeDecisionProvider(cfg, env, restrictToOwner, resolveNamedSecret, vault)!.decide(
+        REQUEST,
+        {
+          timeoutMs: 2000,
+        },
+      );
       expect(fake.requests[0]!.headers["authorization"]).toBe(`Bearer ${FAKE_DECISION_KEY}`);
       expect(fake.requests[1]!.headers["authorization"]).toBe(`Bearer ${FAKE_DECISION_KEY}`);
     } finally {
@@ -701,6 +716,7 @@ describe("decision-model provider factory through the custody store", () => {
         cfg,
         { [KEY_VAR]: "$secret:absent_name" } as NodeJS.ProcessEnv,
         restrictToOwner,
+        resolveNamedSecret,
         vault,
       ),
     ).toThrow(SecretReferenceError);
@@ -727,6 +743,7 @@ describe("decision-model provider factory through the custody store", () => {
         cfg,
         { [KEY_VAR]: "$secret:dm_key" } as NodeJS.ProcessEnv,
         restrictToOwner,
+        resolveNamedSecret,
         vault,
       ),
     ).toThrow(SecretStoreLockedError);

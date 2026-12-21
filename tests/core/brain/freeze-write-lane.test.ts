@@ -12,13 +12,13 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * of itself.
  */
 
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
-import { freezeVault } from "../../../src/core/brain/freeze.ts";
+import { freezeVault } from "../../../src/core/brain/policy/freeze.ts";
 import {
   VaultFrozenError,
   WRITE_LANE,
@@ -27,9 +27,9 @@ import {
 import { appendLogEvent } from "../../../src/core/brain/log.ts";
 import { createNote } from "../../../src/core/brain/notes/create-note.ts";
 import { brainDirs, brainDirsForWrite } from "../../../src/core/brain/paths.ts";
-import { appendPrefAudit } from "../../../src/core/brain/pref-audit.ts";
-import { restoreSnapshot } from "../../../src/core/brain/snapshot.ts";
-import { applyWriteBatch } from "../../../src/core/brain/write-batch.ts";
+import { appendPrefAudit } from "../../../src/core/rules/pref-audit.ts";
+import { restoreSnapshot } from "../../../src/core/snapshots/snapshot.ts";
+import { applyWriteBatch } from "../../../src/core/brain/notes/write-batch.ts";
 import { resetVaultIdentityPins } from "../../../src/core/brain/vault-identity.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
@@ -52,7 +52,7 @@ afterEach(() => {
 function freeze(): void {
   freezeVault(vault, {
     agent: "@operator",
-    deviceId: "test-device",
+    deviceProvider: () => "test-device",
     reason: "migrating the fleet",
   });
 }
@@ -154,9 +154,9 @@ describe("the audit lane while frozen", () => {
 
 /**
  * The audit lane is an exemption from the freeze, and an exemption
- * spreads by being convenient. This is the bound: four modules ask for
+ * spreads by being convenient. This is the bound: six modules ask for
  * it, all of them are the record-keeping the freeze cannot silence, and
- * a fifth asking is a decision somebody has to make in front of this
+ * a seventh asking is a decision somebody has to make in front of this
  * test. The attestation pair joined with the delivery-trust wave: a
  * signed attestation is the store-integrity record itself, so a freeze
  * must not silence it any more than it silences the log.
@@ -164,13 +164,18 @@ describe("the audit lane while frozen", () => {
 describe("the audit lane's blast radius", () => {
   const ALLOWED = new Set([
     "src/core/brain/log.ts",
-    "src/core/brain/freeze.ts",
-    "src/core/brain/attestation/record.ts",
-    "src/core/brain/attestation/signing.ts",
+    "src/core/brain/policy/freeze.ts",
+    "src/core/audit/attestation/record.ts",
+    "src/core/audit/attestation/signing.ts",
     // The migration snapshot (design D11) is taken after the migration has
     // frozen the legacy writers, so it takes the audit lane the migration
     // gate lets through on purpose: the archive is of a tree at rest.
     "src/core/store-migration/backup.ts",
+    // Feedback events and learned weights are record-keeping under
+    // Brain/search: a freeze must not silence the feedback ledger. The
+    // exemption also covers the derived weights file, its rewrite and its
+    // reset, which kept the same freeze answer before the guard arrived.
+    "src/core/search/feedback.ts",
   ]);
 
   function sourceFiles(dir: string): string[] {

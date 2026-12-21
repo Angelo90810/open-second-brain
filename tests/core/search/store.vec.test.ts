@@ -1,3 +1,4 @@
+import { resolveNamedSecret } from "../../../src/core/brain/secrets/index.ts";
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import type {
 } from "../../../src/core/search/types.ts";
 import { sqliteVecLoadable } from "../../helpers/sqlite-vec.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../src/core/platform-dirs.ts";
+import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 
 let tmp: string;
 let dbPath: string;
@@ -37,6 +38,8 @@ function semanticConfig(
   return Object.freeze({
     ownerProtection: restrictToOwner,
     platformDirsEnv: processDirsEnv(),
+    env: process.env,
+    resolveSecret: resolveNamedSecret,
     vault: tmp,
     dbPath,
     scopeRules: Object.freeze({

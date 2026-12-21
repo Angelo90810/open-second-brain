@@ -16,12 +16,13 @@
  *    another machine forgot in `shared` meanwhile.
  */
 
+import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { preferencePath } from "../../../src/core/brain/paths.ts";
-import { moveToRetired, preferenceStoreRecords } from "../../../src/core/brain/preference.ts";
-import { withRuleState } from "../../../src/core/brain/rule-state-place.ts";
-import { removeFile } from "../../../src/core/brain/source-cleanup.ts";
+import { moveToRetired, preferenceStoreRecords } from "../../../src/core/rules/preference.ts";
+import { withRuleState } from "../../../src/core/rules/rule-state-place.ts";
+import { removeFile } from "../../../src/core/sources/source-cleanup.ts";
 import { appendRecords, type AppendInput } from "../../../src/core/store/appender.ts";
 import type { DualWriteRecord } from "../../../src/core/store/dual-write.ts";
 import { foldPreferences } from "../../../src/core/store/fold-preferences.ts";
@@ -114,7 +115,7 @@ test("a rule marked private adds no tombstone to shared when it is forgotten", (
   // Marked at the agent's authority, so the agent's forget below wins.
   appendRecords(store, [set("private", "pref-ask", { visibility: "private" })]);
   const before = sharedOf("pref-ask").length;
-  expect(removeFile(env.vault, "Brain/preferences/pref-ask.md")).toBe(true);
+  expect(removeFile(env.vault, "Brain/preferences/pref-ask.md", SNAPSHOT_GATE)).toBe(true);
   expect(sharedOf("pref-ask")).toHaveLength(before);
   expect(
     added("pref-ask", [privateWrite("preference-remove", "pref-ask", { authority: "agent" })]),

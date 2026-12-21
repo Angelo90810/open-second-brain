@@ -1,13 +1,14 @@
 import { defaultConfigPath } from "../../../core/config.ts";
+import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../core/runtime/markdown-neutralize-mode.ts";
 import {
   buildOperatorSnapshot,
   renderOperatorSnapshot,
-} from "../../../core/brain/operator-snapshot.ts";
+} from "../../../core/brain/temporal/operator-snapshot.ts";
 import { brainVerbContext, fail, parse } from "../helpers.ts";
-import { runDoctor } from "../../../core/brain/doctor.ts";
+import { runDoctor } from "../../../core/brain/doctor/run.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../core/platform-dirs.ts";
+import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../core/search/attestation-index-stamp.ts";
 
 /**
@@ -29,6 +30,7 @@ export async function cmdBrainStatus(argv: string[]): Promise<number> {
   try {
     snapshot = await buildOperatorSnapshot(vault, {
       platformDirsEnv: processDirsEnv(),
+      warn: permissionWarningSinkFor(vault, config),
       protectToOwner: restrictToOwner,
       configPath: config,
       doctorPass: (target, options) =>

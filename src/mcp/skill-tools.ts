@@ -1,4 +1,4 @@
-import { defaultConfigPath } from "../core/config.ts";
+import { defaultConfigPath, resolveConfiguredSecret } from "../core/config.ts";
 /**
  * Skill surface MCP tools (Agent Surface Suite).
  *
@@ -24,8 +24,10 @@ import {
   resolveDecisionModelConfig,
   type ResolvedDecisionModelConfig,
 } from "../core/decision-model/config.ts";
-import { deriveSkillUsage, skillUsageRankingWeights } from "../core/brain/skill-usage.ts";
+import { deriveSkillUsage, skillUsageRankingWeights } from "../core/surface/skill-usage.ts";
 import { buildSkillAttachment, type SkillAttachment } from "../core/surface/skill-attach.ts";
+import { decisionThresholdsPathFor } from "../core/decision-model/config.ts";
+import { callerEnv } from "../core/runtime/connection-context.ts";
 import {
   buildSkillAttachmentWithDecision,
   type SkillDecisionInfo,
@@ -45,7 +47,7 @@ import { INVALID_PARAMS } from "../core/serving/index.ts";
 import { contextVault, type ServerContext, type ToolDefinition } from "./tool-contract.ts";
 import { TOOL_ERROR_CODE, type ToolErrorCode } from "./tool-error-codes.ts";
 import { restrictToOwner } from "../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../core/platform-dirs.ts";
+import { processDirsEnv } from "../core/runtime/platform-dirs.ts";
 
 /**
  * The wire code for each `SkillError` kind. Total over the core union, so
@@ -136,12 +138,15 @@ function skillsDecisionConfig(ctx: ServerContext): ResolvedDecisionModelConfig |
   try {
     const cfg = resolveDecisionModelConfig(
       {
-        platformDirsEnv: processDirsEnv(),
+        markSource: processDirsEnv(),
         protectToOwner: restrictToOwner,
         config: discoverConfig(ctx.configPath ?? undefined).data,
         // With no vault there is no vault opt-out to read; `ctx.vault` would
         // refuse there and the catch below would turn the use off.
         vault: contextVault(ctx),
+        env: callerEnv() as NodeJS.ProcessEnv,
+        thresholdsPath: decisionThresholdsPathFor(callerEnv(), defaultConfigPath()),
+        resolveSecret: resolveConfiguredSecret,
       },
       defaultConfigPath(),
     );
@@ -221,6 +226,8 @@ function toolSkillsAttach(
   return buildSkillAttachmentWithDecision({
     ...attachmentOpts,
     config: decisionConfig,
+    env: callerEnv(),
+    resolveSecret: resolveConfiguredSecret,
     tokenImpact: resolveTokenImpactLedgerEnabled(ctx.configPath ?? undefined),
   }).then((attachment) => attachResult(attachment, attachment.decisionModel));
 }

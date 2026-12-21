@@ -9,6 +9,7 @@
  * half; and a verification distinguishes "gone" from "disagrees".
  */
 
+import { SNAPSHOT_GATE } from "../../../helpers/destructive-effects.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -37,8 +38,8 @@ import {
   sourceArchiveStats,
   sourceArchivesDir,
   verifySourceArchive,
-} from "../../../../src/core/brain/provenance/source-archive.ts";
-import { admitToIndex } from "../../../../src/core/vault-scope/index-admission.ts";
+} from "../../../../src/core/sources/provenance/source-archive.ts";
+import { admitToIndex } from "../../../../src/core/brain/policy/vault-scope/index-admission.ts";
 import { REDACTION_PLACEHOLDER, redactRawOutput } from "../../../../src/core/redactor.ts";
 import { createHash } from "node:crypto";
 
@@ -205,9 +206,9 @@ describe("sourceArchiveStats", () => {
 describe("discardSourceArchive", () => {
   test("removes the entry and says so; an absent entry was not removed", () => {
     const put = putSourceArchive(vault, "ephemeral");
-    expect(discardSourceArchive(vault, put.hash)).toBe(true);
+    expect(discardSourceArchive(vault, put.hash, SNAPSHOT_GATE)).toBe(true);
     expect(verifySourceArchive(vault, put.hash).state).toBe(ARCHIVE_VERIFICATION.missing);
-    expect(discardSourceArchive(vault, put.hash)).toBe(false);
+    expect(discardSourceArchive(vault, put.hash, SNAPSHOT_GATE)).toBe(false);
   });
 });
 
