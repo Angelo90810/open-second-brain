@@ -86,6 +86,16 @@ export function windowsRoamingAppData(source: PlatformDirsEnv): string {
   return nonEmpty(source.env["APPDATA"]) ?? win32.join(source.home, "AppData", "Roaming");
 }
 
+/**
+ * Windows only: a folder that takes the place of `%LOCALAPPDATA%` as every
+ * base directory of this tool, and of nothing else. A packaged (MSIX) host
+ * such as the Claude desktop app shows its children a merged view of
+ * `AppData\\Local`, where a directory cannot be created through a junction
+ * (`EEXIST`) and every lock therefore reads as held. This names a folder
+ * outside that view; the `XDG_*_HOME` variables would move other programs too.
+ */
+export const LOCAL_ROOT_ENV = "OPEN_SECOND_BRAIN_LOCAL_ROOT";
+
 export type BaseKind = "config" | "data" | "state" | "cache";
 
 const XDG_VARIABLE: Readonly<Record<BaseKind, string>> = Object.freeze({
@@ -105,7 +115,9 @@ const POSIX_DEFAULT: Readonly<Record<BaseKind, ReadonlyArray<string>>> = Object.
 function baseDir(kind: BaseKind, source: PlatformDirsEnv): string {
   const xdg = nonEmpty(source.env[XDG_VARIABLE[kind]]);
   if (xdg) return xdg;
-  if (isWindows(source)) return windowsLocalAppData(source);
+  if (isWindows(source)) {
+    return nonEmpty(source.env[LOCAL_ROOT_ENV]) ?? windowsLocalAppData(source);
+  }
   // A POSIX layout keeps POSIX separators even when resolved on a Windows
   // host (an injected source), so callers joining onto it stay consistent.
   return posix.join(source.home, ...POSIX_DEFAULT[kind]);

@@ -275,6 +275,9 @@ process.env["OPEN_SECOND_BRAIN_BOARD_OPEN_COMMAND"] = "none";
 // MCP server, a live dream pass) - the operator's real session logs to
 // scan. A test that needs a root points the variable at its own directory.
 delete process.env["CLAUDE_CONFIG_DIR"];
+// It wins over the sandboxed LOCALAPPDATA below (`platform-dirs.ts`), so an
+// exported one would send the suite's local state to the real folder.
+delete process.env["OPEN_SECOND_BRAIN_LOCAL_ROOT"];
 delete process.env["OPEN_SECOND_BRAIN_CLAUDE_SESSION_ROOTS"];
 
 // The brain store root defaults to a per-user data directory, and a store

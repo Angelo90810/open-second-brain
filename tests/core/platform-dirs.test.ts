@@ -85,6 +85,19 @@ describe("native Windows uses %LOCALAPPDATA%", () => {
     );
   });
 
+  test("OPEN_SECOND_BRAIN_LOCAL_ROOT replaces LOCALAPPDATA for the base directories only", () => {
+    const vars = { LOCALAPPDATA: LOCAL, OPEN_SECOND_BRAIN_LOCAL_ROOT: "D:\\o2b" };
+    for (const base of [configBaseDir, dataBaseDir, stateBaseDir, cacheBaseDir]) {
+      expect(base(windows(vars))).toBe("D:\\o2b");
+      expect(base(windows({ ...vars, OPEN_SECOND_BRAIN_LOCAL_ROOT: "" }))).toBe(LOCAL);
+    }
+    expect(windowsLocalAppData(windows(vars))).toBe(LOCAL);
+    expect(configBaseDir(windows({ ...vars, XDG_CONFIG_HOME: "D:\\cfg" }))).toBe("D:\\cfg");
+    expect(configBaseDir(posix({ OPEN_SECOND_BRAIN_LOCAL_ROOT: "/o2b" }))).toBe(
+      posixPath.join(POSIX_HOME, ".config"),
+    );
+  });
+
   test("launchers go to ~/.local/bin on every platform", () => {
     expect(userBinDir(windows())).toBe(join(WIN_HOME, ".local", "bin"));
     expect(userBinDir(posix())).toBe(join(POSIX_HOME, ".local", "bin"));

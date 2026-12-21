@@ -962,11 +962,11 @@ machine config set it, and only the machine config: none has an
 environment variable twin, none is a shared setting (`o2b brain settings
 set pulse_command ...` is refused), and no MCP argument reaches them.
 
-| Key | Value | Default |
-|---|---|---|
-| `pulse_command` | the command line, run through the platform shell (`sh -c`, or `cmd.exe /d /s /c` on Windows) | none: nothing runs |
-| `pulse_command_timeout_ms` | the time limit of one run, a whole number from 100 to 600000 | 30000 |
-| `pulse_command_window_ms` | the batching window, a whole number from 0 to 60000 | 2000 |
+| Key                        | Value                                                                                        | Default            |
+| -------------------------- | -------------------------------------------------------------------------------------------- | ------------------ |
+| `pulse_command`            | the command line, run through the platform shell (`sh -c`, or `cmd.exe /d /s /c` on Windows) | none: nothing runs |
+| `pulse_command_timeout_ms` | the time limit of one run, a whole number from 100 to 600000                                 | 30000              |
+| `pulse_command_window_ms`  | the batching window, a whole number from 0 to 60000                                          | 2000               |
 
 A number outside its range, or not a whole number, gives the default and
 one line in the trigger log naming the ignored value.
@@ -1038,13 +1038,13 @@ change it wrote, so the delays can be told apart.
 The keys are machine config keys, without an environment variable twin and
 never shared settings:
 
-| Key | Value | Default |
-|---|---|---|
-| `pulse_watch_interval_s` | how often the service checks, a whole number of seconds from 5 to 3600, read again at every check | 60 |
-| `pulse_web` | `on` or `off`: whether this machine serves the web page | `on` |
-| `pulse_web_bind` | one IPv4 or IPv6 address the page binds; any other than loopback needs `pulse_web_token` | `127.0.0.1` |
-| `pulse_web_hosts` | host names, comma-separated, a request may carry beside the bound address | none |
-| `pulse_web_token` | the access token, 16 or more letters, digits, `-`, `.`, `_` or `~`; required on every request when set | unset |
+| Key                      | Value                                                                                                  | Default     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------ | ----------- |
+| `pulse_watch_interval_s` | how often the service checks, a whole number of seconds from 5 to 3600, read again at every check      | 60          |
+| `pulse_web`              | `on` or `off`: whether this machine serves the web page                                                | `on`        |
+| `pulse_web_bind`         | one IPv4 or IPv6 address the page binds; any other than loopback needs `pulse_web_token`               | `127.0.0.1` |
+| `pulse_web_hosts`        | host names, comma-separated, a request may carry beside the bound address                              | none        |
+| `pulse_web_token`        | the access token, 16 or more letters, digits, `-`, `.`, `_` or `~`; required on every request when set | unset       |
 
 A value of the wrong shape gives the default and one line in the service's
 log naming it. The four web page keys are read again at every check too,
@@ -2594,6 +2594,7 @@ tool may run, and where the machine-local dedup cache lives. None of them has a
 | `OPEN_SECOND_BRAIN_WRITER_LOCK_STALE_MS`        | `60000` (one minute)                                       | The stale window of the search index writer lock: a lock whose holder has not refreshed it for this long counts as abandoned and the next writer takes it over. A live holder refreshes it every third of the window, from a worker thread while it is blocked in a bounded synchronous step (a `tar` or `zstd` run, an integrity scan, `VACUUM INTO`, an FTS rebuild, a migration), so a long snapshot, restore or rebuild keeps it; a holder stuck in such a step past its bound stops refreshing and is taken over one window later. Every process sharing an index should use the same value. Releases before this one always use one minute and ignore the variable, so a value below `60000` lets this process take over an older release's live lock: do not set one while an older release shares the index (a process that reads such a value warns about it once). A whole number of milliseconds from `1000` to `86400000` (one day); anything else is an error. |
 | `OPEN_SECOND_BRAIN_DEDUP_CACHE_DIR`             | the user cache directory, `open-second-brain/dedup-index/` | Where the signal dedup index cache is kept, one `<vault-digest>.json` per vault, outside the vault.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `OPEN_SECOND_BRAIN_DEDUP_CACHE`                 | on                                                         | `0` turns the dedup index cache off; every capture then walks the inbox, `processed/` and `archived/` in full.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `OPEN_SECOND_BRAIN_LOCAL_ROOT`                  | `%LOCALAPPDATA%`                                           | Windows only: the folder that holds `open-second-brain/` (config, data, state and cache) in place of `%LOCALAPPDATA%`; an `XDG_*_HOME` variable still wins. For a packaged host whose view of `AppData` breaks junctions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 The automatic Brain upgrade worker takes no override: its lock is
 `.open-second-brain/self-heal-upgrade.lock` in the vault, so a hook, the MCP
