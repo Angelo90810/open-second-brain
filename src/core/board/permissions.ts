@@ -292,7 +292,9 @@ function permitEdit(
   body: RecordBody,
   rules: PermitRules,
 ) {
-  if (!isOpenState(from)) return NOT_PERMITTED;
+  // The dream asks its routing question about a deferred card too, so its answer may land on one.
+  const routesDeferred = actor === "rule" && from === STATE_DEFERRED;
+  if (!isOpenState(from) && !routesDeferred) return NOT_PERMITTED;
   const touched = (field: string): boolean => body[field] !== undefined;
   const verdicts: Permit[] = [];
   if (actor === "rule") {

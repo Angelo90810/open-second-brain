@@ -290,6 +290,17 @@ describe("edits", () => {
     ).toBe(false);
   });
 
+  test("a routed answer lands on a deferred card, and on no closed, merged or expired one", () => {
+    const body = { topic: ulidAt(T0 + 8), rule: "routed" };
+    const active = { ...RULES, topicStatus: "active", currentTopic: null } as PermitRules;
+    expect(permit("deferred", "deferred", "rule", "card-edit", body, active)).toEqual(ok);
+    for (const state of ["done", "merged", "expired"] as const) {
+      expect(permit(state, state, "rule", "card-edit", body, active).ok).toBe(false);
+    }
+    const agentEdit = { topic: body.topic };
+    expect(permit("deferred", "deferred", "agent", "card-edit", agentEdit, active).ok).toBe(false);
+  });
+
   test("a rule the first version does not have is refused", () => {
     expect(permit("inbox", "todo", "rule", "card-move", { to: "todo", rule: "clustered" })).toEqual(
       refused("unknown-rule"),

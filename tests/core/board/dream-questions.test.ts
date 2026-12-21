@@ -262,6 +262,24 @@ describe("board-route in the pass (14.1e)", () => {
     expect(dreamWorkOperation(ROUTE)!.currentInput(other, context)).toBeNull();
   });
 
+  test("a deferred card is asked too, and a yes sets its topic and leaves it deferred", async () => {
+    const e = setup("o2b-questions-route-deferred-");
+    const c = card(e.d.e.vault, "Rewrite the parser module");
+    const t = topic("Parser rewrite", "personal");
+    ok(e.d.e.vault, {
+      action: "defer",
+      id: c,
+      until: "2099-01-01",
+      relay: "leave the parser for later",
+    });
+    await boardPass(e);
+    await fakeAgent(e, () => "yes", [ROUTE]);
+    await applyWithReads(e);
+    expect(itemsOf(e, ROUTE).map((i) => i.applied?.effects?.length)).toEqual([1]);
+    expect(cardOf(e, c).topic).toBe(t);
+    expect(cardOf(e, c).state).toBe("deferred");
+  });
+
   test("two yes answers for one card: the first sets its topic, the second ends rejected:stale (the card's topic is its one assignment)", async () => {
     const e = setup("o2b-questions-route-one-");
     const c = card(e.d.e.vault, "Rewrite the parser module");
