@@ -204,6 +204,35 @@ describe("what keeps the day of a pass open (change `dream-session-trigger`)", (
     expect(refused.unanswerable).toEqual({ "topic-route": privateItems });
   });
 
+  test("an item recorded while the pass ran counts as arrived; one from before does not", async () => {
+    await ask(f, "topic_route:off", route());
+    const saved = { ...process.env };
+    Object.assign(process.env, f.env("topic_route:enforce"));
+    try {
+      const read = (startedAt: number) =>
+        readQueueFacts(
+          null,
+          f.configPath,
+          f.still(),
+          restrictToOwner,
+          processDirsEnv(),
+          process.env,
+          startedAt,
+        ).facts!;
+      // A pass that started long before the item was recorded: it arrived during it.
+      const during = read(f.still() - 10 * 365 * 86_400_000);
+      expect(during.arrivedDuringPass).toBe(1);
+      expect(dayCompletion(null, during).onlyArrivedWork).toBe(true);
+      // A pass that started after it: the item was there and stays a reason to retry.
+      const before = read(f.still());
+      expect(before.arrivedDuringPass).toBe(0);
+      expect(dayCompletion(null, before).onlyArrivedWork).toBeUndefined();
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+      Object.assign(process.env, saved);
+    }
+  });
+
   test("an item not reached under an enforcing use keeps the day open", async () => {
     await ask(f, "topic_route:off", route());
     const queue = facts("topic_route:enforce");

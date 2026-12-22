@@ -214,20 +214,38 @@ export function readyByAnswerability(
   status: DreamQueueStatus,
   options: WaitingOptions,
   configPath: string,
+  /**
+   * Age under which a ready answerable item counts as arrived (the time a
+   * pass ran): never attempted, never released, and recorded within it.
+   */
+  arrivedWithinMs?: number,
 ): {
   readonly answerable: Readonly<Record<string, number>>;
   readonly unanswerable: Readonly<Record<string, number>>;
+  /** Of `answerable`, the items that arrived within `arrivedWithinMs`. */
+  readonly arrived: number;
 } {
   const answerable: Record<string, number> = {};
   const unanswerable: Record<string, number> = {};
-  if (!status.available) return { answerable, unanswerable };
+  let arrived = 0;
+  if (!status.available) return { answerable, unanswerable, arrived };
   const reasonOf = waitingReasons(options, configPath);
   for (const item of status.items) {
     if (!item.ready) continue;
-    const into = ANSWERABLE_REASONS.has(reasonOf(item)) ? answerable : unanswerable;
+    const isAnswerable = ANSWERABLE_REASONS.has(reasonOf(item));
+    const into = isAnswerable ? answerable : unanswerable;
     into[item.operation] = (into[item.operation] ?? 0) + 1;
+    if (
+      isAnswerable &&
+      arrivedWithinMs !== undefined &&
+      item.attempts === 0 &&
+      item.release === null &&
+      item.age_ms < arrivedWithinMs
+    ) {
+      arrived += 1;
+    }
   }
-  return { answerable, unanswerable };
+  return { answerable, unanswerable, arrived };
 }
 
 /**

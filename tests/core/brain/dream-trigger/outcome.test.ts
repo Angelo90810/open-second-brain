@@ -130,6 +130,47 @@ describe("what closes a day", () => {
   });
 });
 
+describe("work that arrived while the pass ran", () => {
+  const ARRIVED: QueueFacts = {
+    ...QUEUE_EMPTY,
+    answerable: { "board-route": 2 },
+    arrivedDuringPass: 2,
+  };
+
+  test("only arrived work: incomplete, but no failure and the first delay", () => {
+    const previous = { ...emptyDreamTriggerRecord("/r"), failures: 6 };
+    const r = decide(REPLAY_DONE, ARRIVED, previous);
+    expect(r.closed).toBe(false);
+    expect(r.last_run?.outcome).toBe("incomplete");
+    expect(r.failures).toBe(0);
+    expect(r.retry_at).toBe(new Date(END.getTime() + HOUR).toISOString());
+  });
+
+  test("work that was there before the pass still counts as a failure", () => {
+    const previous = { ...emptyDreamTriggerRecord("/r"), failures: 2 };
+    const r = decide(REPLAY_DONE, { ...ARRIVED, arrivedDuringPass: 1 }, previous);
+    expect(r.failures).toBe(3);
+    expect(r.retry_at).toBe(new Date(END.getTime() + 4 * HOUR).toISOString());
+  });
+
+  test("another reason beside arrived work still counts as a failure", () => {
+    const r = decide({ ...REPLAY_DONE, behind: ["2026-11-19"] }, ARRIVED);
+    expect(r.failures).toBe(1);
+    expect(
+      dayCompletion({ ...REPLAY_DONE, behind: ["2026-11-19"] }, ARRIVED).onlyArrivedWork,
+    ).toBeUndefined();
+  });
+
+  test("not read (no pass start given): counts as before", () => {
+    const r = decide(
+      REPLAY_DONE,
+      { ...ARRIVED, arrivedDuringPass: undefined },
+      { ...emptyDreamTriggerRecord("/r"), failures: 1 },
+    );
+    expect(r.failures).toBe(2);
+  });
+});
+
 describe("the backoff", () => {
   test("one hour after the first failure, doubling, at most one day", () => {
     expect([1, 2, 3, 4, 5, 6, 7, 20].map((n) => retryDelayMs(n) / HOUR)).toEqual([

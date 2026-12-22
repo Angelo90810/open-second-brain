@@ -88,6 +88,12 @@ export type QueueFacts = {
   readonly answerable: Readonly<Record<string, number>>;
   /** Ready, due items nothing here answers, by operation. */
   readonly unanswerable: Readonly<Record<string, number>>;
+  /**
+   * Of the answerable items, those that arrived while the pass ran (never
+   * attempted, recorded after it started): work the pass could not have
+   * seen, such as a live session's newest turns. Absent when not read.
+   */
+  readonly arrivedDuringPass?: number;
 } | null;
 
 export interface DayCompletion {
@@ -96,6 +102,11 @@ export interface DayCompletion {
   readonly reasons: ReadonlyArray<string>;
   /** Ready work nothing here answers, by operation. */
   readonly unanswerable: Readonly<Record<string, number>>;
+  /**
+   * The day is open only because of answerable work that arrived while
+   * the pass ran: the pass did all it could see, so it is no failure.
+   */
+  readonly onlyArrivedWork?: boolean;
 }
 
 function count(byOp: Readonly<Record<string, number>>): number {
@@ -105,6 +116,7 @@ function count(byOp: Readonly<Record<string, number>>): number {
 /** Whether the facts read after a pass close the day, and why not. */
 export function dayCompletion(replay: ReplayFacts, queue: QueueFacts): DayCompletion {
   const reasons: string[] = [];
+  let otherReasons = false;
   if (replay !== null) {
     if (replay.unreadable !== null) {
       reasons.push(`the replay could not be read completely (${replay.unreadable})`);
@@ -123,8 +135,17 @@ export function dayCompletion(replay: ReplayFacts, queue: QueueFacts): DayComple
       reasons.push(`the work queue could not be read completely (${queue.unreadable.join(", ")})`);
     }
     if (queue.privateUnknown) reasons.push("the private work of this device is unknown");
+    otherReasons = reasons.length > 0;
     const answerable = count(queue.answerable);
     if (answerable > 0) reasons.push(`${answerable} ready work item(s) this machine answers`);
+    if (!otherReasons && answerable > 0 && queue.arrivedDuringPass === answerable) {
+      return {
+        complete: false,
+        reasons,
+        unanswerable: queue.unanswerable,
+        onlyArrivedWork: true,
+      };
+    }
   }
   return {
     complete: reasons.length === 0,
@@ -272,7 +293,12 @@ export function decideDayOutcome(input: {
       line: waiting && end.note !== null ? { shown_day: null, text: end.note } : NO_LINE,
     };
   }
-  const failures = previous.failures + 1;
+  // A pass that did all the work it could see, and left only work that
+  // arrived while it ran (a live session keeps adding turns), is no
+  // failure: the next attempt waits the first delay, and the count of
+  // failures starts again. Work that was there and stayed still counts.
+  const arrivedOnly = end.kind === "returned" && end.completion.onlyArrivedWork === true;
+  const failures = arrivedOnly ? 0 : previous.failures + 1;
   return {
     ...previous,
     day,
@@ -326,6 +352,8 @@ export function readQueueFacts(
   protectToOwner: OwnerProtection,
   platformDirsEnv: PlatformDirsEnv,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  /** When the pass started: answerable work recorded since then arrived during it. */
+  startedAt?: number,
 ): { readonly facts: QueueFacts; readonly note: string | null } {
   const configOpt = { configPath };
   const status = queueStatus(
@@ -336,7 +364,7 @@ export function readQueueFacts(
   if (!status.available) return { facts: null, note: null };
   // Per item, by why it waits: a use in shadow or private evidence the
   // chain may not receive is not answered by another pass.
-  const { answerable, unanswerable } = readyByAnswerability(
+  const { answerable, unanswerable, arrived } = readyByAnswerability(
     status,
     {
       ...configOpt,
@@ -346,12 +374,14 @@ export function readQueueFacts(
       platformDirsEnv,
     },
     configPath,
+    startedAt !== undefined ? Math.max(0, now - startedAt) : undefined,
   );
   const facts = {
     unreadable: status.unreadable,
     privateUnknown: status.private === "unknown",
     answerable,
     unanswerable,
+    ...(startedAt !== undefined ? { arrivedDuringPass: arrived } : {}),
   };
   if (Object.keys(unanswerable).length === 0) return { facts, note: null };
   const groups = waitingByOperation(
@@ -607,6 +637,8 @@ export function recordDreamOutcomeResult(
             endedAt.getTime(),
             options.protectToOwner,
             options.platformDirsEnv,
+            process.env,
+            options.startedAt.getTime(),
           );
           const completion = dayCompletion(
             readReplayFacts(vault, options.configPath, options.startedAt),
