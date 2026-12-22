@@ -14,7 +14,7 @@ import {
 } from "../../../core/brain/notes/write-advisory.ts";
 import { emitNextStep, type AdvisoryStream } from "../../advisory-rail.ts";
 import { loadFeedbackDefaultScopeSafe } from "../../../core/brain/policy/config-exports.ts";
-import { appendLogEvent } from "../../../core/brain/log.ts";
+import { appendLogEvent, mirrorReportFields } from "../../../core/brain/log.ts";
 import { isoDate, isoSecond } from "../../../core/brain/time.ts";
 import {
   BRAIN_LOG_EVENT_KIND,
@@ -39,7 +39,11 @@ import type { SubjectWrite, RuleSubjectRead } from "../../../core/rules/index.ts
 const STORE_RECORD_PREFIX = "store:";
 
 export async function cmdBrainFeedback(argv: string[]): Promise<number> {
-  const rules = await import("../../../core/rules/index.ts");
+  const rules = await (
+    await import("../../../core/rules/index.ts")
+  )
+    .openRules()
+    .groups("expiry", "mirror", "pages", "preferences", "signals", "subjects");
   const { flags } = parse(argv, {
     vault: { type: "string" },
     topic: { type: "string" },
@@ -235,7 +239,16 @@ export async function cmdBrainFeedback(argv: string[]): Promise<number> {
 
   // Write-time conflict advisory (A4): non-blocking, computed BEFORE any
   // force-confirmed write so it never matches the pref this call creates.
+  const advisoryReads = {
+    signalPageRaw: rules.signalPageRaw,
+    storePagesIn: rules.storePagesIn,
+    parsePreference: rules.parsePreference,
+    parsePreferenceMeta: rules.parsePreferenceMeta,
+    parseSignal: rules.parseSignal,
+    parseStoreSignal: rules.parseStoreSignal,
+  };
   const advisory = adviseIncomingFeedback(vault, {
+    policy: advisoryReads,
     principle: String(flags["principle"]),
     ...(effectiveScope !== undefined ? { scope: effectiveScope } : {}),
     agent,
@@ -246,6 +259,7 @@ export async function cmdBrainFeedback(argv: string[]): Promise<number> {
   // with no scope, so no scoped recall reaches it. Non-blocking, and
   // silent unless this vault already uses scopes to suggest.
   const routingHint = adviseUnroutableCapture(vault, {
+    policy: advisoryReads,
     ...(effectiveScope !== undefined ? { scope: effectiveScope } : {}),
     agent,
     now,
@@ -348,7 +362,7 @@ export async function cmdBrainFeedback(argv: string[]): Promise<number> {
       signal_path: named(sigResult.path, sigResult.id),
       signal_id: sigResult.id,
       about: subjectWrite?.subject.about ?? "unclassified",
-      ...rules.mirrorReportFields(mirror),
+      ...mirrorReportFields(mirror),
       ...(advisory !== null ? { advisory } : {}),
       // The machine stream carries the exit as a field, which is where a
       // forward pointer belongs on a payload the caller parses. The key

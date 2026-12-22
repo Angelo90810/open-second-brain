@@ -1,13 +1,20 @@
 /**
- * The door of `core/claims`: pinned value and type inventory, source
- * bindings, whole-statement type exports, the private cache hooks kept
- * out, and the handler files that reach claims only through the door.
+ * The public surface of the door of `core/claims`: the door exports the
+ * opener `openClaims` and type names only, each type forwarded from the
+ * file that declares it in a whole type statement. Every operation is a
+ * member of exactly one group of the claims handle; `CLAIMS_GROUP_FILES`
+ * holds the files each group loads and `INVENTORY` the members each file
+ * contributes, each member the identical binding its file declares. The
+ * private cache hooks and the facts a kernel door declares stay out, and
+ * the handler files reach claims only through the door.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 
+import { openClaims } from "../../src/core/claims/index.ts";
+import { CLAIMS_GROUP_FILES } from "../helpers/claims-groups.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
 
 setDefaultTimeout(60_000);
@@ -70,12 +77,9 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
       "ENTITY_QUOTE_VARIANT_CAUSE",
       "InvalidEntityLabelError",
       "MIN_ANCHOR_FORM_LENGTH",
-      "QUOTE_VARIANT_FOLD_TARGET",
-      "QUOTE_VARIANT_FOLD_TARGET_DOUBLE",
       "anyDiffersOnlyByQuoteVariant",
       "entityIdentityKey",
       "entityMatchForms",
-      "foldQuoteVariantsByClass",
       "matchFormVariants",
       "matchVariantsOccurIn",
       "normalizeEntityName",
@@ -84,13 +88,7 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     types: ["EntityLexiconHandle", "ValidateEntityLabelOptions"],
   },
   "./entities/frontmatter-tier-merge.ts": {
-    values: [
-      "DEFAULT_TIER_MAP",
-      "FrontmatterTierConflictError",
-      "mergeFrontmatterTiered",
-      "resolveFieldTier",
-      "tieredFieldsForKind",
-    ],
+    values: ["FrontmatterTierConflictError", "mergeFrontmatterTiered"],
     types: ["MergeFrontmatterTieredOptions"],
   },
   "./entities/index-builder.ts": {
@@ -149,7 +147,6 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     values: ["ENTITY_STATUS_SCOPE", "entityStatusInScope"],
     types: [],
   },
-  "./entities/topic-key.ts": { values: ["topicKey"], types: [] },
   "./entities/types.ts": {
     values: [
       "BRAIN_ENTITY_KIND",
@@ -168,10 +165,9 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     types: [],
   },
   "./labels.ts": {
-    values: ["LabelVocabularyError", "assignNoteLabel", "readLabels", "removeNoteLabel"],
+    values: ["LabelVocabularyError", "assignNoteLabel", "removeNoteLabel"],
     types: [],
   },
-  "./owner-scoped-facts.ts": { values: ["isPreferenceVisible", "preferenceOwner"], types: [] },
   "./schema-admin.ts": {
     values: [
       "applySchemaAdminMutations",
@@ -208,16 +204,12 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     types: [],
   },
   "./schema-pack.ts": {
-    values: ["FRONTMATTER_TIERS", "declaredPageTypes", "linkConstraintAllows", "loadSchemaPack"],
-    types: ["BlockedRelationRow", "FrontmatterTier", "LinkConstraintMap", "SchemaPack"],
+    values: ["declaredPageTypes", "linkConstraintAllows", "loadSchemaPack"],
+    types: ["BlockedRelationRow", "LinkConstraintMap", "SchemaPack"],
   },
   "./schema-report.ts": {
     values: ["buildSchemaReport"],
     types: ["BrainSchemaReport", "SchemaReportFinding", "SchemaReportReads"],
-  },
-  "./schema-vocab.ts": {
-    values: ["SCHEMA_VOCAB_CATEGORIES", "isKnownSchemaToken", "normalizeSchemaToken"],
-    types: ["BrainSchemaVocabulary"],
   },
   "./tension-verdicts.ts": { values: ["verifyTensions"], types: [] },
   "./tensions.ts": {
@@ -242,41 +234,13 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
   "./truth/collision.ts": { values: ["collisionCandidates", "detectAgentCollisions"], types: [] },
   "./truth/conflicts.ts": { values: ["computeTruthStateWithConflicts"], types: [] },
   "./truth/contamination.ts": {
-    values: ["checkEntityContamination", "hasEntityContaminationMarker"],
+    values: ["checkEntityContamination"],
     types: ["ContaminationEntityLike"],
-  },
-  "./truth/correction-coupling.ts": {
-    values: ["chainVerdict", "couplingVerdict"],
-    types: ["ChainResolution", "CouplingInput", "CouplingVerdict"],
   },
   "./truth/correction-policy.ts": { values: ["correctionEndState"], types: ["CorrectionEndState"] },
   "./truth/events-window.ts": { values: ["claimEventLimit"], types: [] },
-  "./truth/frontmatter-validity.ts": {
-    values: ["VALID_FROM_KEY", "VALID_UNTIL_KEY", "boundaryToMs", "isValidAt"],
-    types: ["ValidityBounds"],
-  },
   "./truth/ingest.ts": { values: ["claimsFromAssertion"], types: [] },
   "./truth/merge-guard.ts": { values: ["guardEntityMerge"], types: ["GuardEntityLike"] },
-  "./truth/memory-lifecycle-state.ts": {
-    values: [
-      "LIFECYCLE_STATUS_KEY",
-      "LIFECYCLE_STATUS_KEY_NORMALIZED",
-      "MAX_CHAIN_DEPTH",
-      "SUPERSEDED_BY_KEY",
-      "TOMBSTONED_AT_KEY",
-      "TOMBSTONE_REASON_KEY",
-      "isTombstoned",
-      "normalizeChainLink",
-      "readLifecycleState",
-      "readScalar",
-      "resolveChainTip",
-    ],
-    types: ["ChainLookup", "ChainLookupEntry", "LifecycleState", "ResolveChainTipResult"],
-  },
-  "./truth/provenance-level.ts": {
-    values: ["PROVENANCE_LEVELS", "asProvenanceLevel", "provenanceTrustRank"],
-    types: ["ProvenanceLevel"],
-  },
   "./truth/stated-claims.ts": {
     values: ["StatedClaimsRefusal", "appendStatedClaims"],
     types: ["StatedClaim"],
@@ -293,19 +257,37 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     ],
     types: ["ResolveClaimDeviceId"],
   },
-  "./truth/trust-order.ts": { values: ["provenanceLevelOf", "sortByProvenanceTrust"], types: [] },
   "./truth/types.ts": { values: [], types: ["ClaimEvent"] },
   "./truth/validity.ts": { values: ["isValidityPoint"], types: [] },
 };
 
-const VALUE_COUNT = 179;
-const TYPE_COUNT = 48;
+/** The types the opener adds to the door, each forwarded from `./open.ts`. */
+const OPENER_TYPES: ReadonlyArray<string> = [
+  "ClaimsGroupName",
+  "ClaimsGroups",
+  "ClaimsGroupsOf",
+  "ClaimsHandle",
+  ...Object.keys(CLAIMS_GROUP_FILES).map(
+    (group) => `Claims${group[0]!.toUpperCase()}${group.slice(1)}Group`,
+  ),
+];
+/** The names the door forwarded from a kernel door before, by the door that declares each. */
+const KERNEL_NAMES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "src/core/paths/index.ts": ["SCHEMA_VOCAB_CATEGORIES", "isKnownSchemaToken"],
+  "src/core/text/index.ts": ["normalizeSchemaToken", "readLabels"],
+};
+
+const MEMBER_COUNT = 142;
+const TYPE_COUNT = 37;
 const PRIVATE_NAMES = ["__clearEntityIndexCache", "__clearEntityLexiconCache"] as const;
 /** The compiler codes of an import of a name a module does not export. */
 const MISSING_EXPORT = [2305, 2724];
 const sorted = (names: ReadonlyArray<string>): string[] => names.toSorted();
-const expectedValues = sorted(Object.values(INVENTORY).flatMap((f) => f.values));
-const expectedTypes = sorted(Object.values(INVENTORY).flatMap((f) => f.types));
+/** Every member of the groups: the values that left the door's own exports. */
+const memberValues = sorted(Object.values(INVENTORY).flatMap((f) => f.values));
+const inventoryTypes = sorted(Object.values(INVENTORY).flatMap((f) => f.types));
+const expectedValues = ["openClaims"];
+const expectedTypes = sorted([...inventoryTypes, ...OPENER_TYPES]);
 
 interface DoorStatements extends Forwarded {
   readonly origin: ReadonlyMap<string, string>;
@@ -352,6 +334,7 @@ const HANDLER_FILES = [
   "src/cli/brain/verbs/claims.ts",
   "src/cli/brain/verbs/tension.ts",
   "src/cli/brain/verbs/design-note.ts",
+  "src/cli/brain/verbs/bridges.ts",
   "src/mcp/brain/entity-tools.ts",
   "src/mcp/brain/knowledge-claim-tools.ts",
   "src/mcp/brain/knowledge-truth-tools.ts",
@@ -359,6 +342,7 @@ const HANDLER_FILES = [
   "src/mcp/brain/design-note-tools.ts",
   "src/mcp/brain/derive-tools.ts",
   "src/mcp/brain/tension-tools.ts",
+  "src/mcp/brain/knowledge-lane-tools.ts",
   "src/mcp/schema-tools.ts",
 ];
 // The one registration value a handler still takes from its recorded inner
@@ -368,11 +352,11 @@ const ALLOWED_INNER: Readonly<Record<string, string>> = {
 };
 
 describe("the door of core/claims", () => {
-  test("the inventory holds the measured values and types", () => {
-    expect([expectedValues.length, expectedTypes.length]).toEqual([VALUE_COUNT, TYPE_COUNT]);
+  test("the inventory holds the measured members and types", () => {
+    expect([memberValues.length, inventoryTypes.length]).toEqual([MEMBER_COUNT, TYPE_COUNT]);
   });
 
-  test("it exports exactly its values and whole-statement types", async () => {
+  test("it exports exactly its opener and whole-statement types", async () => {
     const statements = doorStatements(DOOR);
     expect(sorted(statements.values)).toEqual(expectedValues);
     expect(sorted(statements.types)).toEqual(expectedTypes);
@@ -380,18 +364,68 @@ describe("the door of core/claims", () => {
     expect(sorted(Object.keys(loaded))).toEqual(expectedValues);
   });
 
-  test("each name is forwarded from the file that declares it", () => {
+  test("each type name is forwarded from the file that declares it", () => {
     const { origin } = doorStatements(DOOR);
+    expect(origin.get("openClaims")).toBe("./open.ts");
+    for (const name of OPENER_TYPES) {
+      expect([name, origin.get(name)]).toEqual([name, "./open.ts"]);
+    }
     for (const [specifier, forwarded] of Object.entries(INVENTORY)) {
-      for (const name of [...forwarded.values, ...forwarded.types]) {
+      for (const name of forwarded.types) {
         expect([name, origin.get(name)]).toEqual([name, specifier]);
       }
     }
   });
 
-  test("the two private cache hooks are not exported", async () => {
-    const loaded = (await import(DOOR)) as Record<string, unknown>;
-    for (const name of PRIVATE_NAMES) expect(loaded[name]).toBeUndefined();
+  test("each group holds exactly the values of its files, each the value its file declares", async () => {
+    const handle = openClaims() as unknown as Record<string, () => Promise<object>>;
+    const loaded = await Promise.all(
+      Object.entries(CLAIMS_GROUP_FILES).map(async ([group, files]) => ({
+        group,
+        files,
+        members: (await handle[group]!()) as Record<string, unknown>,
+        modules: (await Promise.all(
+          files.map((file) => import(join(REPO, "src", "core", "claims", file))),
+        )) as ReadonlyArray<Record<string, unknown>>,
+      })),
+    );
+    const seen: string[] = [];
+    for (const { group, files, members, modules } of loaded) {
+      const expected = files.flatMap((file) => INVENTORY[file]?.values ?? []);
+      expect([group, sorted(Object.keys(members))]).toEqual([group, sorted(expected)]);
+      files.forEach((file, index) => {
+        for (const name of INVENTORY[file]!.values) {
+          expect([group, name, members[name] === modules[index]![name]]).toEqual([
+            group,
+            name,
+            true,
+          ]);
+        }
+      });
+      seen.push(...expected);
+    }
+    // Every member is in one group, so several groups merge without a clash.
+    expect(sorted(seen)).toEqual(memberValues);
+    const [merged, ledger, guards] = (await Promise.all([
+      openClaims().groups("ledger", "guards"),
+      openClaims().ledger(),
+      openClaims().guards(),
+    ])) as unknown as ReadonlyArray<Record<string, unknown>>;
+    expect(merged).toEqual({ ...ledger, ...guards });
+  });
+
+  test("no group holds a fact a kernel door declares, and that door exports it", async () => {
+    for (const [door, names] of Object.entries(KERNEL_NAMES)) {
+      const kernel = (await import(join(REPO, door))) as Record<string, unknown>;
+      for (const name of names) {
+        expect([name, name in kernel, memberValues.includes(name)]).toEqual([name, true, false]);
+      }
+    }
+    expect(expectedTypes).not.toContain("BrainSchemaVocabulary");
+  });
+
+  test("the two private cache hooks are neither exported nor a member of a group", () => {
+    for (const name of PRIVATE_NAMES) expect(memberValues).not.toContain(name);
     const compileCase = (source: string): number[] => {
       const dir = mkTemp("o2b-claims-door-private-");
       const file = join(dir, "case.ts");
@@ -405,9 +439,7 @@ describe("the door of core/claims", () => {
     };
     const door = JSON.stringify(DOOR);
     // The neighbour compiles clean, so a diagnostic below is the missing export.
-    expect(
-      compileCase(`import { buildEntityIndex } from ${door}; export { buildEntityIndex };`),
-    ).toEqual([]);
+    expect(compileCase(`import { openClaims } from ${door}; export { openClaims };`)).toEqual([]);
     for (const name of PRIVATE_NAMES) {
       const codes = compileCase(`import { ${name} } from ${door}; export { ${name} };`);
       expect([name, codes.some((code) => MISSING_EXPORT.includes(code))]).toEqual([name, true]);

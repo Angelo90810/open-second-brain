@@ -50,7 +50,14 @@ import {
   type NoteLifecycleResult,
   type NoteReferenceReport,
 } from "../../../core/brain/notes/lifecycle.ts";
-import { normalizeFlagString, ok, okJson, parse, resolveBrainVault } from "../helpers.ts";
+import {
+  normalizeFlagString,
+  ok,
+  okJson,
+  parse,
+  resolveBrainVault,
+  noteLifecycleOperations,
+} from "../helpers.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 import { withDestructiveSnapshot } from "../../../core/snapshots/snapshot-gate.ts";
@@ -311,6 +318,9 @@ export async function cmdBrainNoteLifecycle(argv: string[]): Promise<number> {
   const vault = resolveBrainVault(flags["vault"] as string | undefined, config);
 
   try {
+    // What the note and folder targets and the link retarget read, loaded
+    // here, where the command runs.
+    const policy = await noteLifecycleOperations();
     // The surface owns the dispatch: one vocabulary, two machines. A
     // folder action sent to the file module would be refused
     // `wrong_action` - the action exists and the caller named it
@@ -328,6 +338,7 @@ export async function cmdBrainNoteLifecycle(argv: string[]): Promise<number> {
       const res = await folderLifecycle(vault, {
         configPath: config,
         refresh: NOTE_REFRESH_OPERATIONS,
+        policy,
         refreshSpawn: hostFreshenSpawn,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
@@ -351,6 +362,7 @@ export async function cmdBrainNoteLifecycle(argv: string[]): Promise<number> {
       {
         configPath: config,
         refresh: NOTE_REFRESH_OPERATIONS,
+        policy,
         refreshSpawn: hostFreshenSpawn,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,

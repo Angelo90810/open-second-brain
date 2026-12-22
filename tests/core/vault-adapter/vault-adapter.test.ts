@@ -34,6 +34,8 @@ import {
   vaultAdapterActive,
 } from "../../../src/core/vault-adapter/index.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
+import { linkGraphSettings } from "../../helpers/policy-capabilities.ts";
+import { testRulePolicy } from "../../helpers/rule-policy.ts";
 
 let env: StoreEnv | null = null;
 afterEach(() => {
@@ -72,12 +74,14 @@ describe("vault adapter activation", () => {
   });
 
   test("wikilink audits and note tools refuse with no vault", () => {
-    expect(() => auditMoc(null, "x", { configPath: defaultConfigPath() })).toThrow(
-      VaultAdapterRequiredError,
-    );
+    expect(() =>
+      auditMoc(null, "x", { configPath: defaultConfigPath(), settings: linkGraphSettings }),
+    ).toThrow(VaultAdapterRequiredError);
     expect(() => findUnlinkedMentions(null, "x")).toThrow(VaultAdapterRequiredError);
     expect(() => buildAliasIndex(null)).toThrow(VaultAdapterRequiredError);
-    expect(() => buildConceptCluster(null, "x")).toThrow(VaultAdapterRequiredError);
+    expect(() =>
+      buildConceptCluster(null, "x", { nowMs: Date.parse("2026-06-05T12:00:00Z") }),
+    ).toThrow(VaultAdapterRequiredError);
     expect(() =>
       createNote(
         null as unknown as string,
@@ -85,6 +89,7 @@ describe("vault adapter activation", () => {
           path: "Notes/a.md",
           body: "x",
           platformDirsEnv: processDirsEnv(),
+          policy: testRulePolicy,
         } as never,
       ),
     ).toThrow(VaultAdapterRequiredError);

@@ -112,10 +112,6 @@
       "until": "core/store-engine claims this file and the import uses its door"
     },
     {
-      "imports": "core/brain/pending.ts",
-      "until": "a module claims this file and the import uses its door"
-    },
-    {
       "imports": "core/brain/record-name.ts",
       "until": "a module claims this file and the import uses its door"
     },
@@ -377,10 +373,6 @@
     },
     {
       "imports": "core/validate.ts",
-      "until": "core/paths claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/vault-unexaminable.ts",
       "until": "core/paths claims this file and the import uses its door"
     },
     {

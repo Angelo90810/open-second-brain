@@ -513,11 +513,20 @@ async function main(): Promise<void> {
     // degrades to the last-good cache (or empty) on any error, never emitting
     // a partial or poisoned payload. A successful non-empty body refreshes the
     // last-good snapshot.
+    // The lessons digest may render on demand inside the synchronous
+    // assembly, which reads the dead ends: the claims door loads here, at
+    // the entry, and its reader is passed in.
+    const { listDeadEnds } = await (
+      await import("../src/core/claims/index.ts")
+    )
+      .openClaims()
+      .groups("deadEnds");
     const loadedMemory = await loadInjectContextFailOpen({
       vault,
       key: "active",
       assemble: () => {
         const context = assembleActiveContext(vault, memoryBudget, meter, {
+          listDeadEnds,
           startsSession: hookEventName === "SessionStart",
           ...(memoryRoom !== undefined ? { roomChars: memoryRoom, measure } : {}),
           ...(target.missing !== undefined ? { missing: target.missing } : {}),

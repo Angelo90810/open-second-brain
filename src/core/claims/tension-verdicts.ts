@@ -27,6 +27,16 @@ import { requirePlatformDirsEnv, type PlatformDirsEnv } from "../paths/index.ts"
 import { existsSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
 
+import {
+  TENSION_QUESTIONS,
+  advisoryDecisionConfig,
+  advisoryUseActive,
+  decisionModelModeFor,
+  mayLeaveMachine,
+  orderByVerdicts,
+  pageEgressFacts,
+  runPairVerdicts,
+} from "../decision-model/index.ts";
 import type {
   AdvisoryDecisionOptions,
   AnnotatedItem,
@@ -36,7 +46,7 @@ import type {
 import { remoteDenyVisibilityTokens } from "../graph/privacy-markers.ts";
 import { readLanePage } from "../store/lane-pages.ts";
 import { parseFrontmatter } from "../vault.ts";
-import type { TensionNoteWalk, TensionRecord } from "./tensions.ts";
+import type { TensionNoteWalk, TensionRecord, TensionWalkFilesPolicy } from "./tensions.ts";
 
 export type TensionVerifyResult =
   | {
@@ -74,7 +84,7 @@ function resolveSubjects(
   noteWalk: TensionNoteWalk,
   platformDirsEnv: PlatformDirsEnv,
   configPath: string,
-  policy: import("../brain/policy/index.ts").RulePolicyPort,
+  policy: import("../brain/policy/index.ts").RulePolicyPort & TensionWalkFilesPolicy,
 ): Map<string, string> {
   const out = new Map<string, string>();
   const pending = new Set<string>();
@@ -88,7 +98,7 @@ function resolveSubjects(
   try {
     const roots = noteWalk.roots(vault, configPath, platformDirsEnv, policy);
     if (roots.length === 0) return out;
-    for (const file of noteWalk.files(vault, configPath, roots)) {
+    for (const file of noteWalk.files(vault, configPath, roots, policy)) {
       let meta: Readonly<Record<string, unknown>>;
       try {
         [meta] = parseFrontmatter(file.absPath);
@@ -145,7 +155,7 @@ export interface VerifyTensionsOptions extends AdvisoryDecisionOptions {
   /** The walk subject ids are resolved over (required; see `TensionNoteWalk`). */
   readonly noteWalk: TensionNoteWalk;
   /** The policy operations the note walk reads from its caller. */
-  readonly policy: import("../brain/policy/index.ts").RulePolicyPort;
+  readonly policy: import("../brain/policy/index.ts").RulePolicyPort & TensionWalkFilesPolicy;
 }
 
 export async function verifyTensions(
@@ -157,13 +167,12 @@ export async function verifyTensions(
   if (typeof opts?.noteWalk?.roots !== "function" || typeof opts.noteWalk.files !== "function") {
     throw new TypeError("verifyTensions: the note walk is required");
   }
-  const dm = await import("../decision-model/index.ts");
   const platformDirsEnv = requirePlatformDirsEnv(opts.markSource, "verifyTensions");
-  const cfg = dm.advisoryDecisionConfig(vault, opts, configPath);
-  if (!dm.advisoryUseActive(cfg, "tension")) {
+  const cfg = advisoryDecisionConfig(vault, opts, configPath);
+  if (!advisoryUseActive(cfg, "tension")) {
     return { available: false, reason: "decision_model_off", rows: plain(records) };
   }
-  const mode = dm.decisionModelModeFor(cfg, "tension") as "shadow" | "enforce";
+  const mode = decisionModelModeFor(cfg, "tension") as "shadow" | "enforce";
   if (records.length === 0) return { available: true, mode, rows: [] };
 
   const subjects = resolveSubjects(
@@ -176,16 +185,16 @@ export async function verifyTensions(
   );
   const facts = new Map<string, PageEgressFacts>();
   const factsOf = (abs: string | undefined): PageEgressFacts => {
-    if (abs === undefined) return dm.pageEgressFacts(null);
+    if (abs === undefined) return pageEgressFacts(null);
     let f = facts.get(abs);
     if (f === undefined) {
-      f = dm.pageEgressFacts(abs);
+      f = pageEgressFacts(abs);
       facts.set(abs, f);
     }
     return f;
   };
   const pairs: VerdictPairInput[] = records.map((t) => {
-    const pageAllowed = dm.mayLeaveMachine(tensionPageVisibility(vault, t.path));
+    const pageAllowed = mayLeaveMachine(tensionPageVisibility(vault, t.path));
     return {
       id: t.slug,
       a: t.subjectA,
@@ -195,14 +204,14 @@ export async function verifyTensions(
     };
   });
 
-  const run = await dm.runPairVerdicts(
+  const run = await runPairVerdicts(
     pairs,
     {
       use: "tension",
       pairKind: "tension",
-      options: dm.TENSION_QUESTIONS.options,
-      clipChars: dm.TENSION_QUESTIONS.clipChars,
-      question: dm.TENSION_QUESTIONS.question,
+      options: TENSION_QUESTIONS.options,
+      clipChars: TENSION_QUESTIONS.clipChars,
+      question: TENSION_QUESTIONS.question,
     },
     {
       config: cfg,
@@ -221,6 +230,6 @@ export async function verifyTensions(
   return {
     available: true,
     mode: run.mode,
-    rows: dm.orderByVerdicts(records, run.verdicts, run.mode, dm.TENSION_QUESTIONS.lowPriority),
+    rows: orderByVerdicts(records, run.verdicts, run.mode, TENSION_QUESTIONS.lowPriority),
   };
 }

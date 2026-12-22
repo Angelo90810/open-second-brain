@@ -7,6 +7,7 @@ import { defaultConfigPath } from "../../core/config.ts";
  * registry, which preserves the public FEEDBACK_TOOLS surface.
  */
 
+import { WRITE_REFUSAL_CODES, WriteRefusedError } from "../../core/paths/index.ts";
 import { contextRecordOrigin } from "./shared.ts";
 import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
 import { privateWithheld, withPrivateShown } from "../../core/store/caller-reach.ts";
@@ -37,21 +38,17 @@ import {
   BRAIN_PREFERENCE_STATUS,
   type BrainSignalSign,
 } from "../../core/brain/types.ts";
-import { appendLogEvent } from "../../core/brain/log.ts";
+import { appendLogEvent, mirrorReportFields } from "../../core/brain/log.ts";
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
-import {
-  PENDING_STAGED_DIAGNOSTIC_CODE,
-  WRITE_REFUSAL_CODES,
-  WriteRefusedError,
-} from "../../core/brain/notes/pending/pending-lanes.ts";
+import { PENDING_STAGED_DIAGNOSTIC_CODE } from "../../core/brain/notes/pending/pending-lanes.ts";
 import { nextCommandField, requireNextStep } from "../../core/brain/next-step.ts";
 import { resolvePermission } from "../../core/brain/policy/permissions/resolve.ts";
 import { computeDedupHash } from "../../core/brain/dedup-hash.ts";
 import type {
   RuleSubjectInput,
   RuleSubjectRead,
-  RuleSubjectRefusedError,
+  RulesSubjectsGroup,
   SubjectWrite,
 } from "../../core/rules/index.ts";
 import { contextVault, type ServerContext, openRulePolicy } from "../tool-contract.ts";
@@ -60,6 +57,8 @@ import { ownerQuoteOfSession } from "./owner-quote.ts";
 import { coerceStr, coerceIsoDate } from "../coerce.ts";
 import { toolPath } from "./device-path.ts";
 import { readableAtContextReachOrUndefined } from "./reach-readable.ts";
+
+type RuleSubjectRefusedError = InstanceType<RulesSubjectsGroup["RuleSubjectRefusedError"]>;
 
 /** The MCP refusal of a subject the rule pages refuse (`rule-subject-write.ts`). */
 function subjectRefusal(err: RuleSubjectRefusedError): MCPError {
@@ -206,7 +205,11 @@ export async function toolBrainFeedback(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  const rules = await import("../../core/rules/index.ts");
+  const rules = await (
+    await import("../../core/rules/index.ts")
+  )
+    .openRules()
+    .groups("expiry", "gates", "mirror", "pages", "preferences", "signals", "subjects");
   // `null` on a server with no vault: the writes are store records (D14).
   const vault = contextVault(ctx);
   // A store-only machine (no vault, or a switched one with a vault) wrote
@@ -725,7 +728,16 @@ export async function toolBrainFeedback(
   // Both advisories answer at the caller's reach: a preference or signal
   // the caller may not read is never scored, named or counted.
   const readable = readableAtContextReachOrUndefined(ctx);
+  const advisoryReads = {
+    signalPageRaw: rules.signalPageRaw,
+    storePagesIn: rules.storePagesIn,
+    parsePreference: rules.parsePreference,
+    parsePreferenceMeta: rules.parsePreferenceMeta,
+    parseSignal: rules.parseSignal,
+    parseStoreSignal: rules.parseStoreSignal,
+  };
   const advisory: WriteConflictAdvisory | null = adviseIncomingFeedback(vault, {
+    policy: advisoryReads,
     principle,
     ...(readable !== undefined ? { readable } : {}),
     ...(effectiveScope !== undefined ? { scope: effectiveScope } : {}),
@@ -737,6 +749,7 @@ export async function toolBrainFeedback(
   // no scope, so no scoped recall reaches it. Non-blocking like the
   // advisory, and absent entirely when this vault uses no scopes yet.
   const routingHint: CaptureRoutingHint | null = adviseUnroutableCapture(vault, {
+    policy: advisoryReads,
     ...(readable !== undefined ? { readable } : {}),
     ...(effectiveScope !== undefined ? { scope: effectiveScope } : {}),
     agent,
@@ -787,7 +800,7 @@ export async function toolBrainFeedback(
     kind: prefResult ? "preference" : "signal",
     about: ruleSubject?.about ?? "unclassified",
     ...(aboutRecorded !== undefined ? { about_recorded: aboutRecorded } : {}),
-    ...rules.mirrorReportFields(mirror),
+    ...mirrorReportFields(mirror),
     ...(advisory !== null ? { advisory } : {}),
     // Same key and same resolution as the CLI's `--json` renderer, from
     // the one composer: an agent that learns the exit on one surface

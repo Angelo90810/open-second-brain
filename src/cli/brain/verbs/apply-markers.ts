@@ -34,7 +34,10 @@ import {
   okJson,
   openRulePolicy,
   parse,
+  policyGroups,
   resolveBrainAgent,
+  vaultMapOperations,
+  noteAttributeOperations,
 } from "../helpers.ts";
 
 /** 1 MiB read cap, matching `scanInline`'s size limit for note walks. */
@@ -86,7 +89,12 @@ export async function cmdBrainApplyMarkers(argv: string[]): Promise<number> {
   const agent = resolveBrainAgent(flags, config);
   const apply = flags["apply"] === true;
   const asJson = flags["json"] === true;
-  const policy = await openRulePolicy();
+  const policy = {
+    ...(await openRulePolicy()),
+    ...(await policyGroups("scope", "binding")),
+    ...(await vaultMapOperations()),
+    ...(await noteAttributeOperations()),
+  };
 
   let report;
   try {
@@ -97,9 +105,9 @@ export async function cmdBrainApplyMarkers(argv: string[]): Promise<number> {
     // engine failure, instead of escaping the verb's clean handling.
     const explicitPaths = (flags["path"] as string[] | undefined) ?? [];
     const roots = resolveNoteRoots(vault, config, processDirsEnv(), policy, explicitPaths);
-    const rules = buildNoteWalkRules(vault, config);
+    const rules = buildNoteWalkRules(vault, config, policy);
     const files: string[] = [];
-    for (const file of walkMarkdownFiles(vault, roots, rules, {
+    for (const file of walkMarkdownFiles(vault, roots, rules, policy, {
       maxFileSizeBytes: MAX_FILE_SIZE_BYTES,
     })) {
       files.push(file.relPath);

@@ -254,7 +254,6 @@
         "core/audit",
         "core/brain/notes",
         "core/brain/policy",
-        "core/claims",
         "core/egress",
         "core/fs",
         "core/graph",
@@ -262,7 +261,8 @@
         "core/paths",
         "core/rules",
         "core/sources",
-        "core/store-engine"
+        "core/store-engine",
+        "core/text"
       ]
     },
     {
@@ -342,7 +342,6 @@
       "allow": [
         "core/audit",
         "core/brain/policy",
-        "core/brain/portability",
         "core/brain/secrets",
         "core/claims",
         "core/fs",
@@ -367,7 +366,6 @@
         "core/brain/notes",
         "core/brain/policy",
         "core/brain/secrets",
-        "core/claims",
         "core/decision-model",
         "core/egress",
         "core/fs",
@@ -456,7 +454,6 @@
       "allow": [
         "core/board",
         "core/brain/policy",
-        "core/brain/portability",
         "core/brain/secrets",
         "core/decision-model",
         "core/dream",
@@ -560,6 +557,7 @@
         "core/rules",
         "core/store-engine",
         "core/store-migration",
+        "core/text",
         "core/topics"
       ]
     },
@@ -671,7 +669,6 @@
       "groups": ["core/config.ts"],
       "hypothesis": true,
       "allow": [
-        "core/brain/link-graph",
         "core/brain/policy",
         "core/brain/portability",
         "core/brain/secrets",
@@ -781,7 +778,6 @@
         "core/integrity",
         "core/paths",
         "core/project-history",
-        "core/rules",
         "core/runtime",
         "core/search",
         "core/sources",
@@ -820,13 +816,13 @@
         "core/brain/secrets",
         "core/delivery",
         "core/graph",
-        "core/install",
         "core/maintenance",
         "core/pages",
         "core/paths",
         "core/pulse",
         "core/rules",
-        "core/runtime"
+        "core/runtime",
+        "core/text"
       ]
     },
     {

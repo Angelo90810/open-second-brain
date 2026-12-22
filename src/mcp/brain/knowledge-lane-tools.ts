@@ -15,7 +15,6 @@ import { existsSync } from "node:fs";
 import { resolveTriggerCooldownDays } from "../../core/config.ts";
 import { resolveSearchConfig } from "../../core/search/search-config.ts";
 import { Store } from "../../core/search/store.ts";
-import { loadSchemaPack } from "../../core/claims/schema-pack.ts";
 import {
   acceptBridge,
   bridgePairKey,
@@ -226,15 +225,37 @@ export async function toolBrainBridges(
       };
     }
     try {
-      const pack = loadSchemaPack(ctx.vault);
-      return {
-        ...acceptBridge(ctx.vault, ctx.configPath ?? defaultConfigPath(), source, target, { pack }),
-        source,
-        target,
-      };
+      const configPath = ctx.configPath ?? defaultConfigPath();
+      const claims = await (
+        await import("../../core/claims/index.ts")
+      )
+        .openClaims()
+        .groups("entityScope", "schemaPack");
+      const pack = claims.loadSchemaPack(ctx.vault);
+      const { openPolicy } = await import("../../core/brain/policy/index.ts");
+      const policy = openPolicy({ vault: ctx.vault, configPath });
+      try {
+        const scope = await policy.scope();
+        return {
+          ...acceptBridge(ctx.vault, source, target, {
+            pack,
+            matchScope: scope.matchScope,
+            resolveScopeRules: () => scope.resolveVaultScope().rules,
+            linkConstraintAllows: claims.linkConstraintAllows,
+            vaultPageInStatusScope: claims.vaultPageInStatusScope,
+            ENTITY_STATUS_SCOPE: claims.ENTITY_STATUS_SCOPE,
+          }),
+          source,
+          target,
+        };
+      } finally {
+        policy.close();
+      }
     } catch (exc) {
       const message = (exc as Error).message ?? String(exc);
-      if (/outside the vault|does not exist|link constraint/.test(message)) {
+      if (
+        /outside the vault|does not exist|link constraint|drive-relative note path/.test(message)
+      ) {
         throw new MCPError(INVALID_PARAMS, `brain_bridges accept: ${message}`);
       }
       throw exc;
@@ -542,12 +563,22 @@ export async function toolBrainMocAudit(
     throw new MCPError(INVALID_PARAMS, "brain_moc_audit: id must be a non-empty string");
   }
   const targetId = normaliseWikilinkTarget(idRaw);
+  const { openPolicy } = await import("../../core/brain/policy/index.ts");
+  const policy = openPolicy({ vault: null, configPath: "unused" });
   try {
+    const { loadBrainConfig, resolveLinkGraph, BRAIN_LINK_GRAPH_DEFAULTS, DEFAULT_BRAIN_CONFIG } =
+      await policy.settings();
     // `fragile[].id`, `bodyChars` and the exists-vs-missing verdict all
     // describe cluster members; unscoped they described another owner's
     // (a-label-is-not-a-boundary, U3, recon C4).
     const report = auditMoc(ctx.vault, targetId, {
       configPath: ctx.configPath ?? defaultConfigPath(),
+      settings: {
+        loadBrainConfig,
+        resolveLinkGraph,
+        BRAIN_LINK_GRAPH_DEFAULTS,
+        DEFAULT_BRAIN_CONFIG,
+      },
       ownerScope: gatedOwnerScopeView(
         ctx.vault,
         ctx.agentName,
@@ -571,6 +602,8 @@ export async function toolBrainMocAudit(
       throw new MCPError(INVALID_PARAMS, `brain_moc_audit: ${err.message}`);
     }
     throw err;
+  } finally {
+    policy.close();
   }
 }
 

@@ -27,7 +27,12 @@
  */
 
 import type { RecordOrigin } from "../record-origin.ts";
-import { requirePlatformDirsEnv, type PlatformDirsEnv } from "../../paths/index.ts";
+import {
+  type PlatformDirsEnv,
+  requirePlatformDirsEnv,
+  requirePolicyOperations,
+  REVIEW_LANE,
+} from "../../paths/index.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
@@ -35,6 +40,7 @@ import type { FrontmatterMap } from "../../types.ts";
 import { atomicWriteFileSync } from "../../fs-atomic.ts";
 import {
   CreateNoteError,
+  NOTE_WRITE_POLICY_MEMBERS,
   createNote,
   logWatchedNoteOwnerWrite,
   noteOwnerGateVerdict,
@@ -52,25 +58,16 @@ import { hasPrivacyDenyMarker, PRIVACY_MARKER_KEYS } from "../../graph/privacy-m
 import { normToken } from "../../graph/visibility.ts";
 import { DEGRADATION_CODE } from "../../integrity/index.ts";
 import { writePathAdvisoryField, type WritePathAdvisoryField } from "./write-path-advisory.ts";
-import {
-  appendApplyEvidence,
-  isApplyEvidenceTargetPresent,
-  type AppendApplyEvidenceInput,
-  type AppendApplyEvidenceOptions,
-} from "../../rules/apply-evidence.ts";
+import type { AppendApplyEvidenceInput, AppendApplyEvidenceOptions } from "../../rules/index.ts";
 import { appendBrainNote, type AppendBrainNoteInput } from "./note.ts";
 import { ORIGIN_CHANNEL, ORIGIN_CHANNEL_FIELD, originChannelStamp } from "../../origin-channel.ts";
 import { CONTENT_CLASS_FIELD } from "../../origin-channel.ts";
 import { preferencePath, validateSlug } from "../paths.ts";
-import {
-  refuseDocumentDeny,
-  type WriteDispositionPolicy,
-  type WriteSubject,
-} from "../../rules/write-disposition.ts";
-import { REVIEW_LANE } from "../policy/write-gate.ts";
+import type { WriteSubject } from "../../audit/receipts/types.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
 import { VaultUnexaminableError } from "../../vault-unexaminable.ts";
 import { writeBatchPrivacy } from "./write-batch-privacy.ts";
+import type { NoteBatchPolicy, NoteTargetPolicy } from "./note-walk.ts";
 import type { OperationPrivacy } from "../../store/operation-privacy.ts";
 import { withOperationPrivacy } from "../../store/operation-scope.ts";
 import { BRAIN_APPLY_RESULT } from "../types.ts";
@@ -85,7 +82,7 @@ import {
 } from "../idempotency-ledger.ts";
 
 /** The run memo the note target resolver takes: one per batch, owned by the batch. */
-type PolicyReadMemo = NonNullable<Parameters<typeof resolveNoteTarget>[4]>;
+type PolicyReadMemo = NonNullable<Parameters<typeof resolveNoteTarget>[5]>;
 
 /** Separator inserted between the existing body and appended text. */
 const APPEND_SEPARATOR = "\n\n";
@@ -173,7 +170,7 @@ export interface AppendNoteOperation {
 
 /**
  * Record one apply-evidence event against a preference. Maps to the
- * {@link appendApplyEvidence} core writer; the kernel only pre-validates
+ * `appendApplyEvidence` core writer of the policy value; the kernel only pre-validates
  * so an invalid op aborts the batch before any commit.
  */
 export interface ApplyEvidenceOperation {
@@ -417,10 +414,19 @@ interface PlannedOperation {
   readonly commit: () => WriteBatchOpResult;
 }
 
+/** The operations a batch reads from its policy value. */
+const NOTE_BATCH_POLICY_MEMBERS = Object.freeze([
+  ...NOTE_WRITE_POLICY_MEMBERS,
+  "applyEvidencePrivacy",
+  "appendApplyEvidence",
+  "isApplyEvidenceTargetPresent",
+  "refuseDocumentDeny",
+] as const satisfies ReadonlyArray<keyof NoteBatchPolicy>);
+
 /** Facts the kernel needs that are not part of any single operation. */
 export interface ApplyWriteBatchOptions {
   /** The policy operations the module reads from its caller. */
-  readonly policy: WriteDispositionPolicy;
+  readonly policy: NoteBatchPolicy;
   /** Platform directories of the host, for the create, signal and review reads. */
   readonly platformDirsEnv: PlatformDirsEnv;
   /** The warning sink of the caller for the permissions document read. */
@@ -497,6 +503,7 @@ export function applyWriteBatch(
   opts: ApplyWriteBatchOptions,
 ): WriteBatchResult {
   requirePlatformDirsEnv(opts?.platformDirsEnv, "applyWriteBatch");
+  requirePolicyOperations(opts?.policy, NOTE_BATCH_POLICY_MEMBERS, "applyWriteBatch");
   // Vault-identity write guard (context-integrity-gates, Unit J).
   assertVaultIdentityForWrite(vault);
   // The batch's shape is checked first: the request-ID consult hashes the
@@ -540,6 +547,7 @@ export function applyWriteBatch(
     opts.readable,
     opts.platformDirsEnv,
     opts.configPath,
+    opts.policy,
     memo,
   );
   // Every store record written from here on, by the batch or by any
@@ -712,6 +720,7 @@ function projectOperation(
         opts.readable,
         privacy,
         opts.platformDirsEnv,
+        opts.policy,
       );
     case "append_log_line":
       return projectAppendLogLine(
@@ -762,11 +771,12 @@ function reserveNoteTarget(
   noteTargets: Set<string>,
   platformDirsEnv: PlatformDirsEnv,
   configPath: string,
+  policy: NoteTargetPolicy,
   memo?: PolicyReadMemo,
 ): { readonly relPath: string; readonly abs: string } {
   let target;
   try {
-    target = resolveNoteTarget(vault, path, platformDirsEnv, configPath, memo);
+    target = resolveNoteTarget(vault, path, platformDirsEnv, configPath, policy, memo);
   } catch (err) {
     throw envelopeError(err, index);
   }
@@ -798,6 +808,7 @@ function projectCreateNote(
     noteTargets,
     opts.platformDirsEnv,
     opts.configPath,
+    opts.policy,
     memo,
   );
   // The owner gate at PROJECTION (write-side-trust, Task 13): a
@@ -811,6 +822,7 @@ function projectCreateNote(
     op.frontmatter,
     opts.configPath,
     opts.platformDirsEnv,
+    opts.policy,
     opts.subject,
     opts.warn,
   );
@@ -842,7 +854,6 @@ function projectCreateNote(
             path: op.path,
             ...(op.frontmatter !== undefined ? { frontmatter: op.frontmatter } : {}),
             ...(op.content !== undefined ? { content: op.content } : {}),
-            ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
             ...(opts.subject !== undefined ? { subject: opts.subject } : {}),
             platformDirsEnv: opts.platformDirsEnv,
             policy: opts.policy,
@@ -998,6 +1009,7 @@ function projectUpdateNote(
     noteTargets,
     opts.platformDirsEnv,
     opts.configPath,
+    opts.policy,
     memo,
   );
   // The document-deny consult rides the same seam ahead of the
@@ -1006,13 +1018,20 @@ function projectUpdateNote(
   // denies cannot rewrite it either - mutation is not a door around the
   // rule that refused the create. An ask and an allow change nothing
   // here: no row, no stage, the update proceeds exactly as before.
-  refuseDocumentDeny(vault, REVIEW_LANE.notes, opts.platformDirsEnv, opts.policy, opts.subject, {
-    target: target.relPath,
-    // The no-subject fallback answers for the principal THIS config
-    // declares - the same one the owner gate below resolves against.
-    ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
-    warn: opts.warn,
-  });
+  opts.policy.refuseDocumentDeny(
+    vault,
+    REVIEW_LANE.notes,
+    opts.platformDirsEnv,
+    opts.policy,
+    opts.subject,
+    {
+      target: target.relPath,
+      // The no-subject fallback answers for the principal THIS config
+      // declares - the same one the owner gate below resolves against.
+      ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
+      warn: opts.warn,
+    },
+  );
   // The owner gate rides the update seam AHEAD of the existing-note read
   // (write-side-trust, Task 13): a caller-named `owner:` the gate refuses
   // is refused with the same error whether the target exists or not, so
@@ -1030,6 +1049,7 @@ function projectUpdateNote(
     op.frontmatter,
     opts.configPath,
     opts.platformDirsEnv,
+    opts.policy,
     opts.subject,
     opts.warn,
   );
@@ -1121,6 +1141,7 @@ function projectUpdateNote(
           target.relPath,
           ownerGate.named,
           ownerGate.resolvedIdentity,
+          opts.policy,
           opts.subject?.via ?? "config",
         );
       }
@@ -1173,18 +1194,26 @@ function projectAppendNote(
     noteTargets,
     opts.platformDirsEnv,
     opts.configPath,
+    opts.policy,
     memo,
   );
   // The same deny-only consult the update runs (write-side trust): an
   // append mutates an admitted note, so the document's deny refuses it,
   // while an ask and an allow leave the append exactly as it was.
-  refuseDocumentDeny(vault, REVIEW_LANE.notes, opts.platformDirsEnv, opts.policy, opts.subject, {
-    target: target.relPath,
-    // The no-subject fallback answers for the principal THIS config
-    // declares, like the update's consult above.
-    ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
-    warn: opts.warn,
-  });
+  opts.policy.refuseDocumentDeny(
+    vault,
+    REVIEW_LANE.notes,
+    opts.platformDirsEnv,
+    opts.policy,
+    opts.subject,
+    {
+      target: target.relPath,
+      // The no-subject fallback answers for the principal THIS config
+      // declares, like the update's consult above.
+      ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
+      warn: opts.warn,
+    },
+  );
   const state = readExistingNote(target.abs, target.relPath, index, opts.readable);
   const appended = op.content.trim();
   const body = state.body.length > 0 ? `${state.body}${APPEND_SEPARATOR}${appended}` : appended;
@@ -1303,7 +1332,7 @@ const APPLY_RESULTS: ReadonlySet<string> = new Set([
  * Project an apply_evidence operation. Pre-validates the required fields,
  * the result enum, and the target preference's existence so an invalid
  * op aborts the batch before any commit. The commit delegates to the
- * {@link appendApplyEvidence} core writer, which re-validates and renders
+ * `appendApplyEvidence` core writer of the policy value, which re-validates and renders
  * the log event - the kernel does not reimplement it.
  */
 function projectApplyEvidence(
@@ -1313,6 +1342,7 @@ function projectApplyEvidence(
   readable: ((rel: string) => boolean) | undefined,
   privacy: OperationPrivacy,
   platformDirsEnv: PlatformDirsEnv,
+  policy: Pick<NoteBatchPolicy, "appendApplyEvidence" | "isApplyEvidenceTargetPresent">,
 ): PlannedOperation {
   const input = op.input;
   if (input === null || typeof input !== "object") {
@@ -1364,7 +1394,7 @@ function projectApplyEvidence(
       `operation ${index}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  if (!isApplyEvidenceTargetPresent(vault, preferencePath(vault, slug), readable)) {
+  if (!policy.isApplyEvidenceTargetPresent(vault, preferencePath(vault, slug), readable)) {
     throw new WriteBatchError(
       "preference_not_found",
       index,
@@ -1374,7 +1404,7 @@ function projectApplyEvidence(
   }
   return {
     commit: () => {
-      const res = appendApplyEvidence(vault, input, {
+      const res = policy.appendApplyEvidence(vault, input, {
         ...op.options,
         platformDirsEnv,
         ...(readable !== undefined ? { readable } : {}),

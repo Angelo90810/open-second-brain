@@ -3,7 +3,15 @@ export type { CitationMarker, CitationParseResult, MalformedCitation } from "./c
 export { fencedLineMask } from "./fenced-lines.ts";
 export type { FrontmatterMap, FrontmatterValue } from "./frontmatter.ts";
 export { nearestName } from "./nearest-name.ts";
-export { normalizeForDedup } from "./normalize.ts";
+export {
+  QUOTE_VARIANT_FOLD_TARGET,
+  QUOTE_VARIANT_FOLD_TARGET_DOUBLE,
+  foldQuoteVariants,
+  foldQuoteVariantsByClass,
+  normalizeEntityShape,
+  normalizeForDedup,
+  topicKey,
+} from "./normalize.ts";
 export { ISO_DATE_ONLY_RE, isValidIsoInstant, parseIsoUtc } from "./iso-time.ts";
 export { SCOPE_MAX_LEN, SCOPED_RULE_KEY_MAX_CHARS, scopedRuleKey } from "./scoped-key.ts";
 export {
@@ -15,16 +23,29 @@ export {
   titleKeySlug,
   titleSlug,
 } from "./slug.ts";
-export { plainText } from "./plain-text.ts";
+export {
+  CODEC_ESC,
+  CODEC_ESC_LITERAL,
+  CODEC_VERSION,
+  WIKI_LINK_FORMATS,
+  compress,
+  expand,
+  isWikiLinkFormat,
+  plainText,
+} from "./plain-text.ts";
+export type { WikiLinkFormat } from "./plain-text.ts";
 export {
   CLAUDE_CODE_SESSION_ENV,
+  KNOWLEDGE_PACK_FIELD,
   SESSION_ENV,
   SESSION_FIELD,
+  parseKnowledgePackStamp,
   recordSessionOf,
   sessionKey,
   sessionStamp,
   writerSessionKey,
 } from "./session-stamp.ts";
+export type { KnowledgePackStamp } from "./session-stamp.ts";
 export {
   SESSION_SCOPE_MAX_LENGTH,
   SessionScopeError,
@@ -44,8 +65,15 @@ export {
   fenceUntrustedContent,
   sourceContentHashFrontmatter,
   untrustedSourceFrontmatter,
+  ENTITY_CONTAMINATION_FRONTMATTER_KEY,
+  hasEntityContaminationMarker,
+  PROVENANCE_LEVELS,
+  asProvenanceLevel,
+  provenanceLevelOf,
+  provenanceTrustRank,
+  sortByProvenanceTrust,
 } from "./untrusted-source.ts";
-export type { IntakeTrust } from "./untrusted-source.ts";
+export type { IntakeTrust, ProvenanceLevel } from "./untrusted-source.ts";
 export { normalizeSchemaToken, splitCompoundSchemaKey } from "./schema-token.ts";
 export { brainSettingKey } from "./setting-key.ts";
 export { ENTITY_QUOTE_VARIANT_COLLISION_COMMAND } from "./entity-commands.ts";

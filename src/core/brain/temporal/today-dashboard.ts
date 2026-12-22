@@ -24,7 +24,8 @@
  * every nested array are frozen.
  */
 
-import type { PlatformDirsEnv } from "../../paths/index.ts";
+import { requirePolicyOperations, type PlatformDirsEnv } from "../../paths/index.ts";
+import { NOTE_WALK_POLICY_MEMBERS } from "../notes/note-walk.ts";
 import { COLUMN_DONE, COLUMN_INBOX } from "../../board/constants.ts";
 import { buildBoard } from "../../board/projection.ts";
 import { boardHeld, configuredBoardStore } from "../../board/read.ts";
@@ -43,7 +44,7 @@ import type { TemporalEvent, TimelineIndex } from "./types.ts";
 /** Options accepted by {@link buildTodayDashboard}. */
 export interface TodayDashboardOptions {
   /** The policy operations the module reads from its caller. */
-  readonly policy: import("../policy/index.ts").RulePolicyPort;
+  readonly policy: import("../notes/note-walk.ts").NoteWalkPolicy;
   /** The machine config path host or entry code resolved. */
   readonly configPath: string /** Platform directories of the host, for the note roots read. */;
   readonly platformDirsEnv: PlatformDirsEnv;
@@ -536,6 +537,9 @@ function renderDashboardText(
  * computation.
  */
 export function buildTodayDashboard(vault: string, opts: TodayDashboardOptions): TodayDashboard {
+  // Asked before the sections: a section that fails is reported empty,
+  // which a missing operation of the caller must never read as.
+  requirePolicyOperations(opts?.policy, NOTE_WALK_POLICY_MEMBERS, "buildTodayDashboard");
   const { lookbackDays, limit } = resolveWindowOptions(opts);
   const errors: TodayDashboardSectionError[] = [];
 

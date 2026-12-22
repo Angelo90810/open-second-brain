@@ -65,14 +65,14 @@
  * came from, which is strictly more than a `restore` op could carry.
  */
 
-import { requirePlatformDirsEnv, type PlatformDirsEnv } from "../../paths/index.ts";
+import { isoSecondAt, requirePlatformDirsEnv, type PlatformDirsEnv } from "../../paths/index.ts";
 import { REDACTION_PLACEHOLDER } from "../../redactor.ts";
 import {
   collectPreferenceRows,
   type ExportedPreferenceRow,
   type PreferenceParseFailure,
 } from "./export.ts";
-import { topicKey } from "../../claims/entities/topic-key.ts";
+import { topicKey } from "../../text/index.ts";
 import {
   BrainCollisionError,
   BRAIN_COLLISION_KIND,
@@ -82,7 +82,6 @@ import {
 import type { PreferencePolicy, WritePreferenceInput } from "../../rules/preference.ts";
 import { loadBrainConfig } from "../policy/config-exports.ts";
 import { DEFAULT_BRAIN_CONFIG } from "../policy/defaults.ts";
-import { isoSecond } from "../time.ts";
 import {
   BRAIN_CONFIDENCE,
   BRAIN_PREFERENCE_STATUS,
@@ -706,7 +705,7 @@ function demoteToUnconfirmed(
     confidence: BRAIN_CONFIDENCE.low,
     pinned: false,
     confirmed_at: undefined,
-    unconfirmed_until: isoSecond(addDays(restoreInstant, windowDays)),
+    unconfirmed_until: isoSecondAt({ nowMs: addDays(restoreInstant, windowDays).getTime() }),
   };
 }
 

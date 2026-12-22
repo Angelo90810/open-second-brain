@@ -10,6 +10,8 @@ import {
   parse,
   resolveBrainAgent,
   openRulePolicy,
+  policyGroups,
+  vaultMapOperations,
 } from "../helpers.ts";
 
 export async function cmdBrainScanCitations(argv: string[]): Promise<number> {
@@ -28,7 +30,11 @@ export async function cmdBrainScanCitations(argv: string[]): Promise<number> {
   let result;
   try {
     result = scanCitations(vault, {
-      policy: await openRulePolicy(),
+      policy: {
+        ...(await openRulePolicy()),
+        ...(await policyGroups("scope")),
+        ...(await vaultMapOperations()),
+      },
       configPath: defaultConfigPath(),
       platformDirsEnv: processDirsEnv(),
       agent,

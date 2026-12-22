@@ -447,7 +447,7 @@ import {
   isWriteRefusalCode,
   WRITE_REFUSAL_CODES,
   WRITE_REFUSAL_CODE_LIST,
-} from "../../../src/core/brain/notes/pending/pending-lanes.ts";
+} from "../../../src/core/paths/index.ts";
 import {
   isOriginReach,
   isOriginReachReason,
@@ -456,11 +456,7 @@ import {
   ORIGIN_REACH_REASONS,
   ORIGIN_REACHES,
 } from "../../../src/core/brain/portability/origin-reach.ts";
-import {
-  isMirrorOutcome,
-  MIRROR_OUTCOME,
-  MIRROR_OUTCOMES,
-} from "../../../src/core/rules/shared-namespace.ts";
+import { isMirrorOutcome, MIRROR_OUTCOME, MIRROR_OUTCOMES } from "../../../src/core/brain/log.ts";
 import {
   INSTALL_TARGET_ID,
   INSTALL_TARGET_IDS,

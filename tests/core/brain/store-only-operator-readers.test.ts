@@ -71,7 +71,10 @@ import {
 } from "../../../src/core/rules/preference.ts";
 import { parseSignal, parseStoreSignal } from "../../../src/core/rules/signal.ts";
 import type { FrontmatterMap } from "../../../src/core/types.ts";
-import { loadBrainConfig as policyLoadBrainConfig } from "../../helpers/policy-capabilities.ts";
+import {
+  linkGraphSettings,
+  loadBrainConfig as policyLoadBrainConfig,
+} from "../../helpers/policy-capabilities.ts";
 
 // The memory page reads and parsers the schema command supplies (`SchemaReportReads`).
 const SCHEMA_REPORT_READS = {
@@ -127,11 +130,18 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
   ],
   [
     "doctor/records readAllRetiredRecords",
-    (vault) => readAllRetiredRecords(vault).map((r) => ({ path: r.path, retired: r.retired })),
+    (vault) =>
+      readAllRetiredRecords(vault, testRulePolicy).map((r) => ({
+        path: r.path,
+        retired: r.retired,
+      })),
   ],
   [
     "doctor/records collectAllBasenames",
-    (vault) => [...collectAllBasenames(vault)].filter((n) => /^(pref|ret|sig)-/.test(n)).toSorted(),
+    (vault) =>
+      [...collectAllBasenames(vault, testRulePolicy)]
+        .filter((n) => /^(pref|ret|sig)-/.test(n))
+        .toSorted(),
   ],
   [
     "doctor issues",
@@ -194,7 +204,8 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
   ],
   [
     "write-advisory adviseUnroutableCapture",
-    (vault) => adviseUnroutableCapture(vault, { agent: "claude", now: FIXTURE_NOW }),
+    (vault) =>
+      adviseUnroutableCapture(vault, { policy: testRulePolicy, agent: "claude", now: FIXTURE_NOW }),
   ],
   [
     "hygiene runHygieneScan (dedup, usefulness)",
@@ -290,10 +301,10 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
   [
     "stale-dependency auditStaleDependencies",
     (vault) => {
-      const report = auditStaleDependencies(vault, { now: FIXTURE_NOW }) as unknown as Record<
-        string,
-        unknown
-      >;
+      const report = auditStaleDependencies(vault, {
+        policy: testRulePolicy,
+        now: FIXTURE_NOW,
+      }) as unknown as Record<string, unknown>;
       return report["states"] ?? report;
     },
   ],
@@ -305,6 +316,7 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
           minOutboundLinks: 3,
           minLinkRatio: 0.05,
           configPath: defaultConfigPath(),
+          settings: linkGraphSettings,
         }) as unknown as Record<string, unknown>;
         return report;
       } catch (err) {
@@ -319,7 +331,7 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
       const { generatedAt: _generated, ...cluster } = buildConceptCluster(
         vault,
         FIXTURE_IDS.prefNaming,
-        { includeUnlinked: true },
+        { nowMs: FIXTURE_NOW.getTime(), includeUnlinked: true },
       ) as unknown as Record<string, unknown>;
       return cluster;
     },
@@ -564,7 +576,7 @@ describe("legacy record listing order", () => {
         return {
           listed: [readdirSync(dirs.preferences), readdirSync(dirs.retired)],
           preferences: readAllPreferenceRecords(env.vault).map((r) => r.pref.id),
-          retired: readAllRetiredRecords(env.vault).map((r) => r.retired.id),
+          retired: readAllRetiredRecords(env.vault, testRulePolicy).map((r) => r.retired.id),
         };
       },
       { seed: false },

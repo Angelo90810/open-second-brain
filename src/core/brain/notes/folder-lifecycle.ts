@@ -95,27 +95,24 @@ import {
 } from "node:fs";
 import { dirname, join, posix, sep, win32 } from "node:path";
 
-import { checkWriteBinding } from "../policy/write-binding/index.ts";
 import { ensureInsideVault, realVaultRelative, toPosix } from "../../path-safety.ts";
-import { pathCovers } from "../policy/vault-scope/defaults.ts";
 import { assertExpectedCount } from "../count-guard.ts";
 import {
+  BrainConfigError,
   classifyRecoverability,
+  type PlatformDirsEnv,
   type RecoverabilityVerdict,
-} from "../../rules/gates/recoverability.ts";
+  requireOwnerProtection,
+  requirePlatformDirsEnv,
+  requirePolicyOperations,
+} from "../../paths/index.ts";
 import { minimalSpellingFor } from "./minimal-spelling.ts";
-import { retargetWikilinks } from "./wikilink-retarget.ts";
+import { WIKILINK_RETARGET_POLICY_MEMBERS, retargetWikilinks } from "./wikilink-retarget.ts";
 import { BRAIN_LOG_REL, BRAIN_CONFIG_FILE, BRAIN_ROOT_REL, isUnderBrainRoot } from "../paths.ts";
-import { viewFolderRefusalWith } from "../../rules/gates/view-guard.ts";
-import { BrainConfigError } from "../policy/config-exports.ts";
 import { requireNextStep } from "../next-step.ts";
 import { assertNoteVaultForWrite } from "../../vault-adapter/index.ts";
-import {
-  inspectPath,
-  resolveVaultScope,
-  type InspectResult,
-  type VaultScope,
-} from "../policy/vault-scope/index.ts";
+import type { InspectResult, VaultScope } from "../policy/index.ts";
+import type { NoteTargetPolicy, WikilinkRetargetPolicy } from "./note-walk.ts";
 import {
   BASENAME_REWRITE,
   INDEX_REFRESH,
@@ -132,10 +129,19 @@ import {
 // vocabulary and the evidence read are, for reporters): sibling writers
 // import it from the module that owns it, exactly as the create and
 // content-update writers do.
-import { CreateNoteError, NOTE_CONFIG_INVALID_CODE } from "./create-note.ts";
-import { type OwnerProtection, requireOwnerProtection } from "../secrets/owner-protection.ts";
+import {
+  CreateNoteError,
+  NOTE_CONFIG_INVALID_CODE,
+  NOTE_TARGET_POLICY_MEMBERS,
+} from "./create-note.ts";
+import type { OwnerProtection } from "../secrets/index.ts";
 import { type NoteRefreshOperations, requireNoteRefreshOperations } from "./index-refresh.ts";
-import { type PlatformDirsEnv, requirePlatformDirsEnv } from "../../paths/index.ts";
+
+/** The operations a folder lifecycle reads from its policy value. */
+const LIFECYCLE_POLICY_MEMBERS = Object.freeze([
+  ...NOTE_TARGET_POLICY_MEMBERS,
+  ...WIKILINK_RETARGET_POLICY_MEMBERS,
+]);
 
 // ----- What a caller may ask for --------------------------------------------
 
@@ -178,6 +184,8 @@ export function isFolderLifecycleAction(value: unknown): value is FolderLifecycl
 // ----- Inputs, results, refusals --------------------------------------------
 
 export interface FolderLifecycleInput {
+  /** The vault scope and write binding operations, supplied by host or entry code. */
+  readonly policy: NoteTargetPolicy & WikilinkRetargetPolicy;
   /** The machine config path host or entry code resolved. */
   readonly configPath: string;
   /** The post-write index operations, supplied by host or entry code. */
@@ -399,6 +407,7 @@ function resolveFolderTarget(
   configPath: string,
   path: string,
   platformDirsEnv: PlatformDirsEnv,
+  policy: NoteTargetPolicy,
   opts: { readonly allowVaultRoot?: boolean } = {},
 ): { relPath: string; abs: string } {
   if (path.startsWith(posix.sep) || path.startsWith(FOLDER_WINDOWS_SEP)) {
@@ -406,11 +415,13 @@ function resolveFolderTarget(
   }
   assertHostPathSeparators(path);
 
-  const scope = withConfigFault(() => resolveVaultScope(vault, configPath));
+  const scope = withConfigFault(() => policy.resolveVaultScopeAt(vault, configPath));
   let inspected;
   try {
-    inspected = inspectPath(path, scope, vault);
+    inspected = policy.inspectPathAt(path, scope, vault);
   } catch (err) {
+    // A fault of the caller's policy value is never a refusal of the path.
+    if (err instanceof TypeError) throw err;
     throw new CreateNoteError("invalid_path", err instanceof Error ? err.message : String(err));
   }
   const relPath = inspected.relPath;
@@ -463,13 +474,18 @@ function resolveFolderTarget(
   // The human view folder in the vault is the view writer's
   // (`core/view/vault-guard.ts`): no folder moves into or out of it.
   for (const rel of new Set([relPath, landsAt])) {
-    const viewRefusal = viewFolderRefusalWith(vault, rel, "the folder lifecycle", platformDirsEnv);
+    const viewRefusal = policy.viewFolderRefusalWith(
+      vault,
+      rel,
+      "the folder lifecycle",
+      platformDirsEnv,
+    );
     if (viewRefusal !== null) throw new CreateNoteError("excluded", viewRefusal);
   }
   if (inspected.excluded) {
     throw new CreateNoteError("excluded", `${scopeRefusal(scope, inspected)}: ${relPath}`);
   }
-  const refusal = withConfigFault(() => checkWriteBinding(vault, relPath, configPath));
+  const refusal = withConfigFault(() => policy.checkWriteBinding(vault, relPath, configPath));
   if (refusal !== null) {
     throw new CreateNoteError("write_binding", refusal.message);
   }
@@ -677,6 +693,7 @@ function resolveFolderDestination(
       input.configPath,
       input.to,
       input.platformDirsEnv,
+      input.policy,
       {
         allowVaultRoot: true,
       },
@@ -730,6 +747,7 @@ function resolveFolderDestination(
         input.configPath,
         posix.join(destinationDirectory.relPath, folderBasename(source.relPath)),
         input.platformDirsEnv,
+        input.policy,
       ),
     );
     if (destination.relPath === source.relPath) {
@@ -758,6 +776,7 @@ function resolveFolderDestination(
       input.configPath,
       posix.join(folderParent(source.relPath), input.to),
       input.platformDirsEnv,
+      input.policy,
     ),
   );
   if (destination.relPath === source.relPath) {
@@ -921,6 +940,9 @@ export async function folderLifecycle(
   input: FolderLifecycleInput,
 ): Promise<FolderLifecycleResult> {
   const apply = input.apply === true;
+  // The policy operations the target resolution and the link rewrite read,
+  // checked before any read or write.
+  requirePolicyOperations(input?.policy, LIFECYCLE_POLICY_MEMBERS, "folderLifecycle");
   // Vault-identity write guard (context-integrity-gates, Unit J) - on the
   // planning path too, exactly as the file surface asserts it: a plan
   // names real vault paths, and computing one against a vault this
@@ -945,9 +967,15 @@ export async function folderLifecycle(
     );
   }
   const action = input.action;
-  const source = resolveFolderTarget(vault, input.configPath, input.path, input.platformDirsEnv);
+  const source = resolveFolderTarget(
+    vault,
+    input.configPath,
+    input.path,
+    input.platformDirsEnv,
+    input.policy,
+  );
   // A folder that holds the view folder moves the view's pages with it.
-  const holdsView = viewFolderRefusalWith(
+  const holdsView = input.policy.viewFolderRefusalWith(
     vault,
     source.relPath,
     "the folder lifecycle",
@@ -977,6 +1005,7 @@ export async function folderLifecycle(
   // and the filesScanned denominator - one walk, so no two of those can
   // see different vaults.
   const walk = retargetWikilinks(vault, input.configPath, [], {
+    policy: input.policy,
     root: VAULT_ROOT_REL,
     apply: false,
   });
@@ -1123,7 +1152,7 @@ export async function folderLifecycle(
     vault,
     input.configPath,
     plannedPairs.map((pair) => ({ from: pair.from })),
-    { root: VAULT_ROOT_REL, apply: false },
+    { policy: input.policy, root: VAULT_ROOT_REL, apply: false },
   );
   const inboundFiles = probe.matched.filter(reported);
   const filesScanned = vaultFiles.filter(reported).length;
@@ -1327,6 +1356,7 @@ export async function folderLifecycle(
     );
     appliedPairs = pairsFor(movedPlanned);
     const pass = retargetWikilinks(vault, input.configPath, appliedPairs, {
+      policy: input.policy,
       root: VAULT_ROOT_REL,
       apply: true,
       neverRewrite: APPEND_ONLY_REL,
@@ -1344,8 +1374,10 @@ export async function folderLifecycle(
   const recoverability = classifyRecoverability({
     recoveryPoint: false,
     blastRadius: {
-      ...(rewritten.some((rel) => pathCovers(BRAIN_ROOT_REL, rel)) ? { brainTopLevel: true } : {}),
-      ...(rewritten.some((rel) => !pathCovers(BRAIN_ROOT_REL, rel))
+      ...(rewritten.some((rel) => input.policy.pathCovers(BRAIN_ROOT_REL, rel))
+        ? { brainTopLevel: true }
+        : {}),
+      ...(rewritten.some((rel) => !input.policy.pathCovers(BRAIN_ROOT_REL, rel))
         ? { outsideBrainRoot: true }
         : {}),
     },

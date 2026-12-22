@@ -1,8 +1,11 @@
 /**
- * The public surface of the door of `core/rules`: the exact value and
- * type names `src/core/rules/index.ts` exports, the file each name is
- * forwarded from, the whole-statement form of its type exports, and the
- * lifecycle replay names taken as stated contract additions.
+ * The public surface of the door of `core/rules`: the door exports the
+ * opener `openRules` and type names only, each type forwarded from the
+ * file that declares it in a whole type statement. Every value the rule
+ * lifecycle door exported is a member of exactly one group of the rules
+ * handle; `GROUP_FILES` pins the files each group loads and `INVENTORY`
+ * the members each file contributes, each member the identical binding
+ * its file declares.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -53,6 +56,7 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     values: ["buildCaptureBoundary"],
     types: ["CaptureBoundary", "SessionCaptureDecision"],
   },
+  "./claims-port.ts": { values: [], types: ["RuleCallerPort", "RuleClaimsPort"] },
   "./commitment.ts": { values: ["readCommitmentTier", "validateCommitmentTier"], types: [] },
   "./compiled-digest-path.ts": {
     values: ["compiledDigestPath", "digestCacheRoot", "digestsRenderedOnDemand"],
@@ -207,14 +211,6 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
   "./lifecycle/curator.ts": { values: ["curatorSlices"], types: ["CuratorEntry"] },
   "./lifecycle/edit-history.ts": { values: ["readEditHistory", "renderEditHistory"], types: [] },
   "./lifecycle/memory-target.ts": { values: ["memoryIdOfStoreRef"], types: [] },
-  "./lifecycle/page-axes.ts": {
-    values: ["PAGE_LIFECYCLE", "isMergeResolved", "mergePointerLookup", "readMergedInto"],
-    types: ["MergePointerLookup", "PageLifecycle"],
-  },
-  "./lifecycle/session-codec.ts": {
-    values: ["CODEC_ESC", "CODEC_ESC_LITERAL", "CODEC_VERSION", "compress", "expand"],
-    types: [],
-  },
   "./lifecycle/signal-records.ts": { values: [], types: ["SignalArchivePlan", "SignalRecord"] },
   "./lifecycle/temporal-replace.ts": {
     values: ["TemporalReplaceError", "temporalReplace"],
@@ -416,10 +412,7 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     types: ["MinedTurnMaterial", "SessionMiningEntry"],
   },
   "./session-mining-surveys.ts": { values: ["recordMiningSurvey"], types: [] },
-  "./shared-namespace.ts": {
-    values: ["mirrorNote", "mirrorReportFields", "mirrorSignal", "resolveSharedNamespace"],
-    types: ["MirrorOutcome"],
-  },
+  "./shared-namespace.ts": { values: ["mirrorSignal", "resolveSharedNamespace"], types: [] },
   "./signal-archive.ts": {
     values: ["archiveEnabled", "planSignalArchive", "selectArchivableSignals"],
     types: [],
@@ -434,7 +427,13 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     types: [],
   },
   "./signal-state.ts": {
-    values: ["removeStoreSignal", "routeSignalState", "signalsStoreOnly", "writeStoreSignalStates"],
+    values: [
+      "removeStoreSignal",
+      "routeSignalState",
+      "signalsStoreOnly",
+      "storeSignal",
+      "writeStoreSignalStates",
+    ],
     types: [],
   },
   "./signal.ts": {
@@ -490,7 +489,7 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     types: ["OperatorDreamSummary", "SummaryDoctorPass"],
   },
   "./trust/owner-write-gate.ts": {
-    values: ["OWNER_SCOPE_WRITES_KEY", "refuseCrossOwnerWrite"],
+    values: ["refuseCrossOwnerWrite"],
     types: [],
   },
   "./trust/retrieval-gate.ts": {
@@ -516,10 +515,6 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     types: ["RetrievalTrustRefusal"],
   },
   "./trust/role.ts": { values: ["BRAIN_ROLES"], types: [] },
-  "./trust/rules-block-id.ts": {
-    values: ["DEFAULT_BEGIN_MARKER", "DEFAULT_END_MARKER", "RULES_BLOCK_ID", "RULES_BLOCK_MARKERS"],
-    types: ["RulesBlockId"],
-  },
   "./trust/self-approval-guardrail.ts": { values: ["applySelfApprovalGuardrail"], types: [] },
   "./trust/untrusted-provenance.ts": {
     values: [
@@ -532,19 +527,132 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     types: ["IntakeTrust"],
   },
   "./write-disposition.ts": {
-    values: [
-      "WriteRefusedError",
-      "decideWriteDisposition",
-      "refuseDocumentDeny",
-      "substrateSubject",
-    ],
-    types: ["ResolveWriteDispositionOptions", "WriteSubject"],
+    values: ["decideWriteDisposition", "refuseDocumentDeny", "substrateSubject"],
+    types: ["ResolveWriteDispositionOptions", "WriteDispositionPolicy", "WriteSubject"],
   },
 };
 
+/** The groups of the handle and the files each loads; every value of the inventory is a member of one group. */
+const GROUP_FILES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  facts: [
+    "./gates/repair-key.ts",
+    "./gates/view-names.ts",
+    "./gates/view-paths.ts",
+    "./preference-provenance.ts",
+    "./signal-archive.ts",
+    "./trust/assess-rule-quality.ts",
+    "./trust/compute-trust-verdict.ts",
+    "./trust/instruction-file-ceiling.ts",
+    "./trust/retrieval-receipts.ts",
+    "./trust/role.ts",
+    "./trust/self-approval-guardrail.ts",
+    "./active-budget.ts",
+    "./active-budget-pressure.ts",
+  ],
+  signals: ["./signal.ts", "./signal-state.ts"],
+  preferencePages: ["./preference-page-write.ts", "./preference-store.ts"],
+  preferences: [
+    "./preference.ts",
+    "./preference-txn.ts",
+    "./preferences-collect.ts",
+    "./preference-body.ts",
+  ],
+  pages: ["./memory-pages.ts"],
+  pageRecords: ["./memory-page-records.ts"],
+  gates: ["./write-disposition.ts", "./gates/view-guard.ts", "./trust/owner-write-gate.ts"],
+  checks: [
+    "./gates/recoverability.ts",
+    "./gates/durability.ts",
+    "./gates/legacy-archive.ts",
+    "./commitment.ts",
+    "./confidence.ts",
+  ],
+  vaultMap: ["./gates/role-tokens.ts"],
+  subjects: [
+    "./rule-subject.ts",
+    "./rule-subject-write.ts",
+    "./rule-subject-store.ts",
+    "./rule-subject-summary.ts",
+    "./rule-subject-place.ts",
+    "./rule-classify.ts",
+    "./rule-state-place.ts",
+  ],
+  evidence: [
+    "./apply-evidence.ts",
+    "./evidence.ts",
+    "./evidence-read.ts",
+    "./most-applied.ts",
+    "./pref-audit.ts",
+  ],
+  lifecycle: [
+    "./merge.ts",
+    "./merge-candidates.ts",
+    "./lifecycle/correction.ts",
+    "./lifecycle/curator.ts",
+    "./lifecycle/tombstone.ts",
+    "./lifecycle/tombstone-read.ts",
+    "./lifecycle/temporal-replace.ts",
+    "./lifecycle/memory-target.ts",
+    "./lifecycle/edit-history.ts",
+    "./retire-siblings.ts",
+    "./signal-retire.ts",
+  ],
+  expiry: ["./expiration.ts", "./expiration-set.ts", "./retention.ts"],
+  digests: ["./active.ts", "./compiled-digest-path.ts", "./lessons.ts", "./lessons-promotion.ts"],
+  capture: ["./capture-boundary.ts", "./session-mining-ledger.ts", "./session-mining-surveys.ts"],
+  extraction: ["./extract-signals.ts", "./dead-letter.ts"],
+  standing: [
+    "./standing-rules.ts",
+    "./standing-rules-write.ts",
+    "./scoped-rules.ts",
+    "./scoped-rule-key.ts",
+  ],
+  trust: [
+    "./trust/retrieval-gate.ts",
+    "./trust/untrusted-provenance.ts",
+    "./trust/operator-summary.ts",
+    "./trust/compute-verification-delta.ts",
+  ],
+  mirror: ["./shared-namespace.ts"],
+  prefilter: ["./extract-signals-prefilter.ts"],
+};
+
+/** The types the opener adds to the door, each forwarded from `./open.ts`. */
+const OPENER_TYPES: ReadonlyArray<string> = [
+  "RulesGroupName",
+  "RulesGroups",
+  "RulesGroupsOf",
+  "RulesHandle",
+  "RulesCaptureGroup",
+  "RulesChecksGroup",
+  "RulesDigestsGroup",
+  "RulesEvidenceGroup",
+  "RulesExpiryGroup",
+  "RulesExtractionGroup",
+  "RulesFactsGroup",
+  "RulesGatesGroup",
+  "RulesLifecycleGroup",
+  "RulesMirrorGroup",
+  "RulesPageRecordsGroup",
+  "RulesPagesGroup",
+  "RulesPreferencePagesGroup",
+  "RulesPreferencesGroup",
+  "RulesPrefilterGroup",
+  "RulesSignalsGroup",
+  "RulesStandingGroup",
+  "RulesSubjectsGroup",
+  "RulesTrustGroup",
+  "RulesVaultMapGroup",
+];
+
 const sorted = (names: ReadonlyArray<string>): string[] => names.toSorted();
-const expectedValues = sorted(Object.values(INVENTORY).flatMap((f) => f.values));
-const expectedTypes = sorted(Object.values(INVENTORY).flatMap((f) => f.types));
+/** Every value of the inventory: the members of the groups, removed from the door's own exports. */
+const memberValues = sorted(Object.values(INVENTORY).flatMap((f) => f.values));
+const expectedValues = ["openRules"];
+const expectedTypes = sorted([
+  ...Object.values(INVENTORY).flatMap((f) => f.types),
+  ...OPENER_TYPES,
+]);
 
 interface DoorStatements extends Forwarded {
   readonly origin: ReadonlyMap<string, string>;
@@ -642,7 +750,7 @@ function innerRuleImports(
 }
 
 describe("the door of core/rules", () => {
-  test("it exports exactly its values and whole-statement types", async () => {
+  test("it exports exactly its opener and whole-statement types", async () => {
     const statements = doorStatements(DOOR);
     expect(sorted(statements.values)).toEqual(expectedValues);
     expect(sorted(statements.types)).toEqual(expectedTypes);
@@ -650,11 +758,93 @@ describe("the door of core/rules", () => {
     expect(sorted(Object.keys(loaded))).toEqual(expectedValues);
   });
 
-  test("each name is forwarded from the file that declares it", () => {
+  test("the session codec is a fact of the text door: no export and no group of the rules door carries it", async () => {
+    const codec = ["CODEC_ESC", "CODEC_ESC_LITERAL", "CODEC_VERSION", "compress", "expand"];
+    const text = await import(join(REPO, "src", "core", "text", "index.ts"));
+    const door = await import(DOOR);
+    const handle = door.openRules() as Record<string, () => Promise<Record<string, unknown>>>;
+    expect(Object.keys(INVENTORY).includes("./lifecycle/session-codec.ts")).toBe(false);
+    for (const name of codec) {
+      expect([name, name in text]).toEqual([name, true]);
+      expect([name, name in door]).toEqual([name, false]);
+      expect([name, memberValues.includes(name)]).toEqual([name, false]);
+    }
+    const loaded = await Promise.all(
+      Object.entries(GROUP_FILES).map(async ([group, files]) => ({
+        group,
+        files,
+        members: await handle[group]!(),
+      })),
+    );
+    for (const { group, files, members } of loaded) {
+      for (const name of codec) {
+        expect([group, name, name in members]).toEqual([group, name, false]);
+        for (const file of files) {
+          expect([group, file, name, INVENTORY[file]!.values.includes(name)]).toEqual([
+            group,
+            file,
+            name,
+            false,
+          ]);
+        }
+      }
+    }
+  });
+
+  test("each type name is forwarded from the file that declares it", () => {
     const { origin } = doorStatements(DOOR);
+    expect(origin.get("openRules")).toBe("./open.ts");
+    for (const name of OPENER_TYPES) {
+      expect([name, origin.get(name)]).toEqual([name, "./open.ts"]);
+    }
     for (const [specifier, forwarded] of Object.entries(INVENTORY)) {
-      for (const name of [...forwarded.values, ...forwarded.types]) {
+      for (const name of forwarded.types) {
         expect([name, origin.get(name)]).toEqual([name, specifier]);
+      }
+    }
+  });
+
+  test("each group holds exactly the values of its files, each the value its file declares", async () => {
+    const { openRules } = await import(DOOR);
+    const handle = openRules();
+    const groups = Object.entries(GROUP_FILES);
+    const loaded = await Promise.all(
+      groups.map(async ([group, files]) => ({
+        group,
+        files,
+        members: (await handle[group]()) as Record<string, unknown>,
+        modules: (await Promise.all(
+          files.map((file) => import(join(REPO, "src", "core", "rules", file))),
+        )) as ReadonlyArray<Record<string, unknown>>,
+      })),
+    );
+    const seen: string[] = [];
+    for (const { group, files, members, modules } of loaded) {
+      const expected = files.flatMap((file) => INVENTORY[file]?.values ?? []);
+      expect([group, sorted(Object.keys(members))]).toEqual([group, sorted(expected)]);
+      files.forEach((file, index) => {
+        for (const name of INVENTORY[file]!.values) {
+          expect([group, name, members[name] === modules[index]![name]]).toEqual([
+            group,
+            name,
+            true,
+          ]);
+        }
+      });
+      seen.push(...expected);
+    }
+    expect(sorted(seen)).toEqual(memberValues);
+    const [merged, signals, gates] = (await Promise.all([
+      handle.groups("signals", "gates"),
+      handle.signals(),
+      handle.gates(),
+    ])) as ReadonlyArray<Record<string, unknown>>;
+    expect(sorted(Object.keys(merged!))).toEqual(
+      sorted([...Object.keys(signals!), ...Object.keys(gates!)]),
+    );
+    for (const part of [signals!, gates!]) {
+      for (const [name, member] of Object.entries(part)) {
+        expect([name, merged![name] === member]).toEqual([name, true]);
       }
     }
   });

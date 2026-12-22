@@ -54,7 +54,7 @@ import { join, posix, relative, resolve } from "node:path";
 import type { WriteSubject } from "../audit/receipts/types.ts";
 import type { FrontmatterMap } from "../types.ts";
 import { sanitiseTextField } from "../redactor.ts";
-import { SCOPE_MAX_LEN } from "../text/index.ts";
+import { CODEC_VERSION, SCOPE_MAX_LEN, compress, expand } from "../text/index.ts";
 
 export { SCOPE_MAX_LEN };
 import {
@@ -81,11 +81,11 @@ import {
 import { requireObsidianTagValue, scopeTagValues, topicTagValue } from "../brain/tag-syntax.ts";
 import { REVIEW_LANE } from "../paths/index.ts";
 import {
-  requireRulePolicy,
+  requireRulePolicyMembers,
+  WRITE_DISPOSITION_POLICY_MEMBERS,
   resolveWriteDisposition,
   type WriteDispositionPolicy,
 } from "./write-disposition.ts";
-import { compress, expand, CODEC_VERSION } from "./lifecycle/session-codec.ts";
 import {
   allocateAndCreate,
   brainDirsForWrite,
@@ -391,7 +391,7 @@ export function writeSignal(
   options: WriteSignalOptions,
 ): WriteSignalResult {
   requirePlatformDirsEnv(options?.platformDirsEnv, "writeSignal");
-  requireRulePolicy(options?.policy, "writeSignal");
+  requireRulePolicyMembers(options?.policy, "writeSignal", WRITE_DISPOSITION_POLICY_MEMBERS);
   // Resolve the effective scope FIRST: an explicit non-empty per-call
   // scope wins; otherwise the configured `defaultScope` fallback applies;
   // otherwise the field is dropped so the signal stays scope-less and

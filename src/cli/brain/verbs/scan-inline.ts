@@ -14,6 +14,9 @@ import {
   parse,
   resolveBrainAgent,
   openRulePolicy,
+  policyGroups,
+  vaultMapOperations,
+  markerScanOperations,
 } from "../helpers.ts";
 import { DECLARED_SKILL_PROPOSALS } from "../../../core/surface/skill-proposals.ts";
 
@@ -32,21 +35,22 @@ export async function cmdBrainScanInline(argv: string[]): Promise<number> {
 
   let result;
   try {
-    result = await scanInline(
-      vault,
-      {
-        configPath: defaultConfigPath(),
-        policy: await openRulePolicy(),
-        platformDirsEnv: processDirsEnv(),
-        warn: permissionWarningSinkFor(vault, config),
-        skillProposals: DECLARED_SKILL_PROPOSALS,
-        agent,
-        dryRun: Boolean(flags["dry-run"]),
-        paths: (flags["path"] as string[] | undefined) ?? [],
-        exclude: (flags["exclude"] as string[] | undefined) ?? [],
+    result = await scanInline(vault, {
+      configPath: defaultConfigPath(),
+      policy: {
+        ...(await openRulePolicy()),
+        ...(await policyGroups("scope")),
+        ...(await vaultMapOperations()),
+        ...(await markerScanOperations()),
       },
-      defaultConfigPath(),
-    );
+      platformDirsEnv: processDirsEnv(),
+      warn: permissionWarningSinkFor(vault, config),
+      skillProposals: DECLARED_SKILL_PROPOSALS,
+      agent,
+      dryRun: Boolean(flags["dry-run"]),
+      paths: (flags["path"] as string[] | undefined) ?? [],
+      exclude: (flags["exclude"] as string[] | undefined) ?? [],
+    });
   } catch (exc) {
     return fail(`scan-inline failed: ${(exc as Error).message ?? exc}`);
   }

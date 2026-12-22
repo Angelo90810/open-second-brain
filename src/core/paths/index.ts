@@ -1,11 +1,14 @@
 export {
   isOwnerVisible,
+  isPreferenceVisible,
   normalizeAgentScope,
   OWNER_UNRESOLVED,
   ownerStampFor,
   ownerToken,
   pageOwner,
+  preferenceOwner,
 } from "./agent-scope.ts";
+export type { PreferenceOwnerField } from "./agent-scope.ts";
 export {
   delegatedAgentName,
   deriveRuntimeAgentName,
@@ -66,7 +69,16 @@ export {
   SKILL_REWRITE_ROUNDS_DIR,
   skillBenchmarkRelPath,
 } from "./skill-benchmark-path.ts";
-export { MS_PER_DAY, fileAgeMs, msToWholeDays } from "./time.ts";
+export {
+  MS_PER_DAY,
+  VALID_FROM_KEY,
+  VALID_UNTIL_KEY,
+  boundaryToMs,
+  fileAgeMs,
+  isValidAt,
+  msToWholeDays,
+} from "./time.ts";
+export type { ValidityBounds } from "./time.ts";
 export {
   APP_DIR_NAME,
   cacheBaseDir,
@@ -76,14 +88,22 @@ export {
   describeBaseDir,
   isWindows,
   noVaultRootFrom,
+  requireOwnerProtection,
   requirePlatformDirsEnv,
+  requirePolicyOperations,
   stateBaseDir,
   stateRootDir,
   userBinDir,
   windowsLocalAppData,
   windowsRoamingAppData,
 } from "./platform-dirs.ts";
-export type { BaseKind, PlatformDirsEnv } from "./platform-dirs.ts";
+export type {
+  BaseKind,
+  OwnerProtection,
+  OwnerRestriction,
+  OwnerWarning,
+  PlatformDirsEnv,
+} from "./platform-dirs.ts";
 export {
   ConfigReadError,
   discoverConfigAt,
@@ -182,10 +202,37 @@ export {
   REMOTE_DENY_VISIBILITY_TOKEN,
   strictestVisibility,
   strictestVisibilityOf,
+  BRAIN_TOMBSTONE_STATUS,
+  LIFECYCLE_STATUS_KEY,
+  LIFECYCLE_STATUS_KEY_NORMALIZED,
+  MAX_CHAIN_DEPTH,
+  SUPERSEDED_BY_KEY,
+  TOMBSTONED_AT_KEY,
+  TOMBSTONE_REASON_KEY,
+  isTombstoned,
+  normalizeChainLink,
+  readLifecycleState,
+  readScalar,
+  resolveChainTip,
+  chainVerdict,
+  couplingVerdict,
+} from "./visibility.ts";
+export type {
+  ChainLookup,
+  ChainLookupEntry,
+  LifecycleState,
+  ResolveChainTipResult,
+  ChainResolution,
+  CouplingInput,
+  CouplingVerdict,
 } from "./visibility.ts";
 
 export {
+  DEFAULT_BEGIN_MARKER,
+  DEFAULT_END_MARKER,
   HOST_MEMORY_WRITE_KIND,
+  RULES_BLOCK_ID,
+  RULES_BLOCK_MARKERS,
   mergePreservingEvidence,
   planAction,
   renderPreferenceFromMemory,
@@ -199,6 +246,7 @@ export type {
   PlanActionInput,
   PlannedFile,
   RenderMemoryInput,
+  RulesBlockId,
 } from "./host-memory-facts.ts";
 export {
   pluginConfigData,
@@ -227,6 +275,13 @@ export type {
   BrainSchemaVocabulary,
   SchemaVocabularyCategory,
 } from "./schema-vocab.ts";
+export {
+  DEFAULT_TIER_MAP,
+  FRONTMATTER_TIERS,
+  resolveFieldTier,
+  tieredFieldsForKind,
+} from "./schema-vocab.ts";
+export type { FrontmatterTier, TierPack } from "./schema-vocab.ts";
 export {
   DEFAULT_NEGATION_MARKERS,
   deriveNoteStance,
@@ -286,6 +341,7 @@ export {
   REVIEW_LANE,
   REVIEW_LANES,
   isReviewLane,
+  OWNER_SCOPE_WRITES_KEY,
 } from "./policy-vocabulary.ts";
 export {
   VAULT_MAP_SETTING,
@@ -293,8 +349,20 @@ export {
   parseVaultMapText,
   invalidVaultMapValue,
 } from "./vault-map-document.ts";
-export { BrainConfigError, BrainSettingsUnreadableError } from "./policy-errors.ts";
-export type { BrainConfigLoadWarning } from "./policy-errors.ts";
+export {
+  BrainConfigError,
+  BrainSettingsUnreadableError,
+  WRITE_REFUSAL_CODE_LIST,
+  WRITE_REFUSAL_CODES,
+  WriteRefusedError,
+  isWriteRefusalCode,
+} from "./policy-errors.ts";
+export type {
+  BrainConfigLoadWarning,
+  WriteRefusalCode,
+  WriteRefusalVia,
+  WriteRefusedFields,
+} from "./policy-errors.ts";
 export type {
   DestructiveBlastRadius,
   RecoverabilityBlocker,
@@ -314,3 +382,11 @@ export type {
   PermissionVerdict,
   PermissionsDocument,
 } from "./permission-resolve.ts";
+export {
+  PAGE_LIFECYCLE,
+  PAGE_TIER,
+  isMergeResolved,
+  mergePointerLookup,
+  readMergedInto,
+} from "./visibility.ts";
+export type { MergePointerLookup, PageLifecycle, PageTier } from "./visibility.ts";

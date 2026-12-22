@@ -1,0 +1,162 @@
+/**
+ * The claims operations the rule writers take from a tool of this server,
+ * composed at the demand point: the claims door loads when a rule tool
+ * opens its policy, and no tool registry imports this file. The policy
+ * groups a notes tool hands over load here the same way.
+ */
+
+import type { PolicyGroupName, PolicyGroupsOf } from "../core/brain/policy/index.ts";
+import type {
+  BasenameReadPolicy,
+  NoteRootsPolicy,
+  NoteBatchPolicy,
+  NoteTargetPolicy,
+  RetiredReadPolicy,
+  WikilinkRetargetPolicy,
+} from "../core/brain/notes/note-walk.ts";
+import type { SessionSubmitPolicy } from "../core/brain/notes/write-session/engine.ts";
+import type { RuleClaimsPort } from "../core/rules/index.ts";
+
+/** The claims door's operations, as the rule writers read them from their caller. */
+export async function ruleClaimsOperations(): Promise<RuleClaimsPort> {
+  const claims = await (
+    await import("../core/claims/index.ts")
+  )
+    .openClaims()
+    .groups("claimGraph", "deadEnds", "entityIndex", "guards", "ledger", "schemaPack");
+  return {
+    loadSchemaPack: claims.loadSchemaPack,
+    listDeadEnds: claims.listDeadEnds,
+    buildEntityIndex: claims.buildEntityIndex,
+    guardEntityMerge: claims.guardEntityMerge,
+    mergeFrontmatterTiered: claims.mergeFrontmatterTiered,
+    FrontmatterTierConflictError: claims.FrontmatterTierConflictError,
+    buildClaimGraph: claims.buildClaimGraph,
+    whatContests: claims.whatContests,
+    whatReplaced: claims.whatReplaced,
+    readClaimEvents: claims.readClaimEvents,
+    appendClaimEvent: claims.appendClaimEvent,
+    ClaimWindowRefusal: claims.ClaimWindowRefusal,
+    correctionEndState: claims.correctionEndState,
+    isValidityPoint: claims.isValidityPoint,
+  };
+}
+
+/**
+ * The members of the named policy operation groups a notes tool hands
+ * over, loaded at the demand point.
+ */
+export async function policyGroups<K extends PolicyGroupName>(
+  ...names: K[]
+): Promise<PolicyGroupsOf<K>> {
+  const { openPolicy } = await import("../core/brain/policy/index.ts");
+  return openPolicy({ vault: null, configPath: "unused" }).groups(...names);
+}
+
+/** The schema pack read and the write binding check the submit of a write session reads. */
+export async function sessionSubmitOperations(): Promise<SessionSubmitPolicy> {
+  const { checkWriteBinding } = await policyGroups("binding");
+  const claims = await (await import("../core/claims/index.ts")).openClaims().groups("schemaPack");
+  return { checkWriteBinding, loadSchemaPack: claims.loadSchemaPack };
+}
+
+/** The view folder guard, the owner gate and the review disposition of a note write. */
+async function noteGateOperations() {
+  const rules = await (await import("../core/rules/index.ts")).openRules().groups("gates");
+  return {
+    viewFolderRefusalWith: rules.viewFolderRefusalWith,
+    refuseCrossOwnerWrite: rules.refuseCrossOwnerWrite,
+    decideWriteDisposition: rules.decideWriteDisposition,
+    refuseDocumentDeny: rules.refuseDocumentDeny,
+  };
+}
+
+/** The vault scope, write binding and gate operations a note write reads. */
+export async function noteWriteOperations() {
+  return { ...(await policyGroups("scope", "binding")), ...(await noteGateOperations()) };
+}
+
+/** The vault map readers a walk over the note roots reads. */
+export async function vaultMapOperations(): Promise<
+  Pick<NoteRootsPolicy, "loadVaultMap" | "resolveTokens">
+> {
+  const rules = await (await import("../core/rules/index.ts")).openRules().groups("vaultMap");
+  return { loadVaultMap: rules.loadVaultMap, resolveTokens: rules.resolveTokens };
+}
+
+/** The vault scope and the preference page writers a wikilink retarget reads. */
+export async function retargetOperations(): Promise<WikilinkRetargetPolicy> {
+  const scope = await policyGroups("scope");
+  const rules = await (
+    await import("../core/rules/index.ts")
+  )
+    .openRules()
+    .groups("preferencePages");
+  return {
+    resolveVaultScopeAt: scope.resolveVaultScopeAt,
+    matchScope: scope.matchScope,
+    mayDescend: scope.mayDescend,
+    pathCovers: scope.pathCovers,
+    rewriteStorePreference: rules.rewriteStorePreference,
+    storePreferencePages: rules.storePreferencePages,
+  };
+}
+
+/** What a note or folder move reads: its targets and the retarget of the links to them. */
+export async function noteLifecycleOperations(): Promise<
+  NoteTargetPolicy & WikilinkRetargetPolicy
+> {
+  const policy = await policyGroups("scope", "binding");
+  const rules = await (
+    await import("../core/rules/index.ts")
+  )
+    .openRules()
+    .groups("gates", "preferencePages");
+  return {
+    resolveVaultScopeAt: policy.resolveVaultScopeAt,
+    inspectPathAt: policy.inspectPathAt,
+    matchScope: policy.matchScope,
+    mayDescend: policy.mayDescend,
+    pathCovers: policy.pathCovers,
+    checkWriteBinding: policy.checkWriteBinding,
+    viewFolderRefusalWith: rules.viewFolderRefusalWith,
+    rewriteStorePreference: rules.rewriteStorePreference,
+    storePreferencePages: rules.storePreferencePages,
+  };
+}
+
+/** The record views of the rules module the doctor pass reads. */
+export async function doctorReadOperations(): Promise<BasenameReadPolicy & RetiredReadPolicy> {
+  const rules = await (
+    await import("../core/rules/index.ts")
+  )
+    .openRules()
+    .groups("pages", "pageRecords", "preferences");
+  return {
+    storeRecordPages: rules.storeRecordPages,
+    UNSTAGED_STATES: rules.UNSTAGED_STATES,
+    storeRetiredRecords: rules.storeRetiredRecords,
+    parseRetired: rules.parseRetired,
+  };
+}
+
+/** The page view of the store records a basename index reads. */
+export async function basenameReadOperations(): Promise<BasenameReadPolicy> {
+  const rules = await (await import("../core/rules/index.ts")).openRules().groups("pages");
+  return { storeRecordPages: rules.storeRecordPages, UNSTAGED_STATES: rules.UNSTAGED_STATES };
+}
+
+/** What a write batch reads beside a note write: the evidence writer and its judges. */
+export async function noteBatchOperations(): Promise<
+  Pick<
+    NoteBatchPolicy,
+    "appendApplyEvidence" | "applyEvidencePrivacy" | "isApplyEvidenceTargetPresent"
+  >
+> {
+  const rules = await (await import("../core/rules/index.ts")).openRules().groups("evidence");
+  return {
+    appendApplyEvidence: rules.appendApplyEvidence,
+    applyEvidencePrivacy: rules.applyEvidencePrivacy,
+    isApplyEvidenceTargetPresent: rules.isApplyEvidenceTargetPresent,
+  };
+}

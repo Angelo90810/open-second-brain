@@ -1,6 +1,6 @@
 # Open Second Brain packed file manifest
-# Maximum packed size: 8913738 bytes
-# Maximum unpacked size: 30354172 bytes
+# Maximum packed size: 8948714 bytes
+# Maximum unpacked size: 30517106 bytes
 # Optional paths (`? <path>`): packed when built, never required.
 ? native/forward/bin/linux-x64/o2b-forward
 ? native/forward/bin/linux-arm64/o2b-forward
@@ -828,7 +828,6 @@ src/core/brain/policy/signals/table-states.ts
 src/core/brain/policy/trust.ts
 src/core/brain/policy/untrusted-source.ts
 src/core/brain/policy/validate.ts
-src/core/brain/policy/vault-map-document.ts
 src/core/brain/policy/vault-scope/defaults.ts
 src/core/brain/policy/vault-scope/index-admission.ts
 src/core/brain/policy/vault-scope/index.ts
@@ -837,7 +836,6 @@ src/core/brain/policy/write-binding/prefix.ts
 src/core/brain/policy/write-gate.ts
 src/core/brain/policy/write-refusal-exit.ts
 src/core/brain/portability/bundle.ts
-src/core/brain/portability/codec.ts
 src/core/brain/portability/export.ts
 src/core/brain/portability/graph.ts
 src/core/brain/portability/knowledge-pack.ts
@@ -852,7 +850,6 @@ src/core/brain/portability/profiles.ts
 src/core/brain/portability/recall-sources.ts
 src/core/brain/portability/role-tokens.ts
 src/core/brain/portability/sources.ts
-src/core/brain/portability/vault-map-document.ts
 src/core/brain/present-time.ts
 src/core/brain/privacy-marker-restamp.ts
 src/core/brain/profile-doc.ts
@@ -976,7 +973,6 @@ src/core/claims/entities/person-variants.ts
 src/core/claims/entities/registry.ts
 src/core/claims/entities/semantic-dedup.ts
 src/core/claims/entities/status-scope.ts
-src/core/claims/entities/topic-key.ts
 src/core/claims/entities/types.ts
 src/core/claims/entities/upsert-reach.ts
 src/core/claims/fact-extract.ts
@@ -984,7 +980,7 @@ src/core/claims/index.ts
 src/core/claims/label-suggest.ts
 src/core/claims/labels.ts
 src/core/claims/module.json
-src/core/claims/owner-scoped-facts.ts
+src/core/claims/open.ts
 src/core/claims/schema-admin.ts
 src/core/claims/schema-integrity.ts
 src/core/claims/schema-mutate-store.ts
@@ -1001,20 +997,15 @@ src/core/claims/truth/claim-provenance.ts
 src/core/claims/truth/collision.ts
 src/core/claims/truth/conflicts.ts
 src/core/claims/truth/contamination.ts
-src/core/claims/truth/correction-coupling.ts
 src/core/claims/truth/correction-policy.ts
 src/core/claims/truth/events-window.ts
 src/core/claims/truth/fold.ts
-src/core/claims/truth/frontmatter-validity.ts
 src/core/claims/truth/grounding.ts
 src/core/claims/truth/ingest.ts
-src/core/claims/truth/memory-lifecycle-state.ts
 src/core/claims/truth/merge-guard.ts
-src/core/claims/truth/provenance-level.ts
 src/core/claims/truth/stated-claims.ts
 src/core/claims/truth/store.ts
 src/core/claims/truth/succession.ts
-src/core/claims/truth/trust-order.ts
 src/core/claims/truth/types.ts
 src/core/claims/truth/validity.ts
 src/core/commitments/agenda.ts
@@ -1495,6 +1486,7 @@ src/core/rules/active-budget.ts
 src/core/rules/active.ts
 src/core/rules/apply-evidence.ts
 src/core/rules/capture-boundary.ts
+src/core/rules/claims-port.ts
 src/core/rules/commitment.ts
 src/core/rules/compiled-digest-path.ts
 src/core/rules/confidence.ts
@@ -1522,8 +1514,6 @@ src/core/rules/lifecycle/curator.ts
 src/core/rules/lifecycle/edit-history.ts
 src/core/rules/lifecycle/host.ts
 src/core/rules/lifecycle/memory-target.ts
-src/core/rules/lifecycle/page-axes.ts
-src/core/rules/lifecycle/session-codec.ts
 src/core/rules/lifecycle/signal-records.ts
 src/core/rules/lifecycle/temporal-replace.ts
 src/core/rules/lifecycle/tombstone-read.ts
@@ -1535,6 +1525,7 @@ src/core/rules/merge-candidates.ts
 src/core/rules/merge.ts
 src/core/rules/module.json
 src/core/rules/most-applied.ts
+src/core/rules/open.ts
 src/core/rules/pref-audit.ts
 src/core/rules/preference-body.ts
 src/core/rules/preference-page-meta.ts
@@ -1574,12 +1565,10 @@ src/core/rules/trust/instruction-file-ceiling.ts
 src/core/rules/trust/maintenance-action.ts
 src/core/rules/trust/operator-summary.ts
 src/core/rules/trust/owner-write-gate.ts
-src/core/rules/trust/pack-stamp-read.ts
 src/core/rules/trust/rank-verdict.ts
 src/core/rules/trust/retrieval-gate.ts
 src/core/rules/trust/retrieval-receipts.ts
 src/core/rules/trust/role.ts
-src/core/rules/trust/rules-block-id.ts
 src/core/rules/trust/self-approval-guardrail.ts
 src/core/rules/trust/untrusted-provenance.ts
 src/core/rules/write-disposition.ts
@@ -2433,6 +2422,7 @@ src/mcp/resources-record-readers.ts
 src/mcp/resources-shared.ts
 src/mcp/resources-topic-readers.ts
 src/mcp/resources.ts
+src/mcp/rule-claims-operations.ts
 src/mcp/schema-tools.ts
 src/mcp/search-tools.ts
 src/mcp/server.ts

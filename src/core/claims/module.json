@@ -80,10 +80,6 @@
       "until": "core/store-engine claims this file and the import uses its door"
     },
     {
-      "imports": "core/brain/pending.ts",
-      "until": "a module claims this file and the import uses its door"
-    },
-    {
       "imports": "core/brain/response-checks.ts",
       "until": "a module claims this file and the import uses its door"
     },
@@ -110,10 +106,6 @@
     {
       "imports": "core/fs-atomic.ts",
       "until": "core/fs claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/graph/agent-scope.ts",
-      "until": "core/graph claims this file and the import uses its door"
     },
     {
       "imports": "core/graph/frontmatter-relations.ts",

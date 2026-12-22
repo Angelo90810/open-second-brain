@@ -25,18 +25,17 @@ import {
   openRulePolicy,
   parse,
   resolveBrainVault,
+  retargetOperations,
 } from "../helpers.ts";
 import { resolveAgentName } from "../../../core/config.ts";
 import { appendDecisionChangeReceipt } from "../../../core/commitments/decisions/receipts.ts";
 import { retargetWikilinks } from "../../../core/upkeep/page-dedup.ts";
 
-// The host operations of the lifecycle writes (`TombstoneHost` and the
-// correction's retarget pass): the configuration's agent resolver, the
-// decision-change receipt append and the wikilink retarget pass.
+// The host operations of the lifecycle writes (`TombstoneHost`): the
+// configuration's agent resolver and the decision-change receipt append.
 const LIFECYCLE_HOST = Object.freeze({
   resolveAgentName: (configPath?: string) => resolveAgentName(configPath),
   appendDecisionChangeReceipt,
-  retargetWikilinks,
 });
 
 const USAGE_ERROR_EXIT = 2;
@@ -62,7 +61,11 @@ function renderCuratorRows(
 }
 
 export async function cmdBrainLifecycle(argv: string[]): Promise<number> {
-  const rules = await import("../../../core/rules/index.ts");
+  const rules = await (
+    await import("../../../core/rules/index.ts")
+  )
+    .openRules()
+    .groups("lifecycle");
   const { flags, positional } = parse(argv, {
     vault: { type: "string" },
     config: { type: "string" },
@@ -203,10 +206,18 @@ export async function cmdBrainLifecycle(argv: string[]): Promise<number> {
         const flatlyWrong = flags["flatly-wrong"] === true;
         // Dry run is the DEFAULT; --apply runs the sweep for real.
         const dryRun = flags["apply"] !== true;
+        // The scope and the page writers the mention retarget reads.
+        const retarget = await retargetOperations();
         const res = rules.correct({
           policy,
           vault,
-          host: { ...LIFECYCLE_HOST, claimGraphStorePages, resolveDeviceId },
+          host: {
+            ...LIFECYCLE_HOST,
+            claimGraphStorePages,
+            resolveDeviceId,
+            retargetWikilinks: (root, configPath, retargets, options) =>
+              retargetWikilinks(root, configPath, retargets, { ...options, policy: retarget }),
+          },
           target,
           ...(value !== undefined ? { value } : {}),
           ...(successor !== undefined ? { successor } : {}),

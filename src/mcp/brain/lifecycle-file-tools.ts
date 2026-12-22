@@ -203,6 +203,10 @@ async function toolBrainNoteLifecycle(
   const { expect, strict } = readCountGuardArgs(args);
 
   try {
+    // What the note and folder targets and the link retarget read, loaded
+    // here, where the tool runs.
+    const { noteLifecycleOperations } = await import("../rule-claims-operations.ts");
+    const policy = await noteLifecycleOperations();
     // The surface owns the dispatch: one vocabulary, two machines. A
     // folder action sent to the file module would be refused
     // `wrong_action` - the action exists and the caller named it
@@ -223,6 +227,7 @@ async function toolBrainNoteLifecycle(
       const res = await folderLifecycle(ctx.vault, {
         configPath: ctx.configPath ?? defaultConfigPath(),
         refresh: NOTE_REFRESH_OPERATIONS,
+        policy,
         refreshSpawn: hostFreshenSpawn,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
@@ -246,6 +251,7 @@ async function toolBrainNoteLifecycle(
       {
         configPath: ctx.configPath ?? defaultConfigPath(),
         refresh: NOTE_REFRESH_OPERATIONS,
+        policy,
         refreshSpawn: hostFreshenSpawn,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
@@ -482,7 +488,11 @@ async function toolBrainScaffoldStub(
   const readable = readableAtContextReachOrUndefined(ctx);
   try {
     const res = scaffoldStub(ctx.vault, {
-      policy: await openRulePolicy(),
+      policy: {
+        ...(await openRulePolicy()),
+        ...(await (await import("../rule-claims-operations.ts")).noteWriteOperations()),
+        ...(await (await import("../rule-claims-operations.ts")).vaultMapOperations()),
+      },
       ...(readable !== undefined ? { readable } : {}),
       platformDirsEnv: processDirsEnv(),
       warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),

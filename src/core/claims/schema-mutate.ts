@@ -22,7 +22,17 @@ import { assertVaultIdentityForWrite } from "../brain/vault-identity.ts";
 import type { ReviewLane } from "../brain/policy/index.ts";
 import type { SharedSettingsWrite } from "./schema-pack-store.ts";
 import type { WriteSubject } from "../audit/receipts/types.ts";
-import type { PlatformDirsEnv } from "../paths/index.ts";
+import {
+  FRONTMATTER_TIERS,
+  SCHEMA_VOCAB_CATEGORIES,
+  resolveSchemaVocabulary,
+  validateSchemaDeclarations,
+  validateSchemaToken,
+  type BrainSchemaDeclarations,
+  type FrontmatterTier,
+  type PlatformDirsEnv,
+  type SchemaVocabularyCategory,
+} from "../paths/index.ts";
 import {
   computeSchemaPackDigest,
   SCHEMA_MUTATION_AUDIT_ACTION,
@@ -38,18 +48,8 @@ import {
   pairEndpoints,
   schemaPackTokens,
   validateEndpointPair,
-  FRONTMATTER_TIERS,
-  type FrontmatterTier,
   type SchemaPack,
 } from "./schema-pack.ts";
-import {
-  SCHEMA_VOCAB_CATEGORIES,
-  resolveSchemaVocabulary,
-  validateSchemaDeclarations,
-  validateSchemaToken,
-  type BrainSchemaDeclarations,
-  type SchemaVocabularyCategory,
-} from "./schema-vocab.ts";
 
 export type SchemaMutation =
   | {

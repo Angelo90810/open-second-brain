@@ -42,9 +42,9 @@
  * is not a preview.
  */
 
-import type { RulePolicyPort } from "../../brain/policy/index.ts";
+import type { RuleCallerPort, RulesSignalsGroup } from "../../rules/index.ts";
 import { readFileSync } from "node:fs";
-import type { PlatformDirsEnv } from "../../paths/index.ts";
+import { requirePolicyOperations, type PlatformDirsEnv } from "../../paths/index.ts";
 import { relative, sep } from "node:path";
 
 import { emitIngestDedupReport, type IngestDedupSourceCount } from "../../audit/dedup-telemetry.ts";
@@ -53,21 +53,31 @@ import { loadDedupIndex } from "../../audit/dedup-telemetry.ts";
 import { discoverMarkersDetailed, isFeedbackMarker } from "./inline.ts";
 import { rewriteMarkers, type RewriteOp } from "./inline-rewrite.ts";
 import {
+  FACT_MARKER_POLICY_MEMBERS,
   previewCaptureMarker,
   routeCaptureMarker,
   ROUTED_MARKER_KINDS,
   type SkillProposalQueue,
 } from "./marker-routing.ts";
-import { buildNoteWalkRules, resolveNoteRoots, walkMarkdownFiles } from "./note-walk.ts";
-import { writeSignal } from "../../rules/signal.ts";
+import {
+  NOTE_WALK_POLICY_MEMBERS,
+  buildNoteWalkRules,
+  resolveNoteRoots,
+  walkMarkdownFiles,
+  type MarkerScanPolicy,
+  type NoteWalkPolicy,
+} from "./note-walk.ts";
 import { isoDate, isoSecond } from "../time.ts";
 import { BRAIN_SIGNAL_SOURCE_TYPE } from "../types.ts";
 
 const MAX_FILE_SIZE_BYTES = 1_048_576; // 1 MiB
 
 export interface ScanInlineOptions {
-  /** The policy operations the module reads from its caller. */
-  readonly policy: RulePolicyPort;
+  /**
+   * The operations the scan reads from its caller: the note walk, the
+   * signal writer, the routes of a fact marker and what those writers read.
+   */
+  readonly policy: RuleCallerPort & NoteWalkPolicy & MarkerScanPolicy;
   /** The machine config path host or entry code resolved. */
   readonly configPath: string;
   /** Platform directories of the host, forwarded to the signal writer. */
@@ -91,6 +101,29 @@ export interface ScanInlineOptions {
    */
   readonly skillProposals: SkillProposalQueue;
 }
+
+/** What the signal writer reads of the policy value handed on to it. */
+type SignalWriterPolicy = Parameters<RulesSignalsGroup["writeSignal"]>[2]["policy"];
+
+const SIGNAL_WRITER_POLICY_MEMBERS = Object.freeze(
+  Object.keys({
+    loadPermissionsDocumentFor: true,
+    resolveWriteApprovalLane: true,
+    appendDecisionLedger: true,
+  } satisfies Record<keyof SignalWriterPolicy, true>) as Array<keyof SignalWriterPolicy>,
+);
+
+/**
+ * The operations the scan reads and the ones its writers read. A refusal of
+ * a writer is one collected error of the scan, so a missing operation of a
+ * writer is asked for here, before any marker is read.
+ */
+const SCAN_INLINE_POLICY_MEMBERS = Object.freeze([
+  ...NOTE_WALK_POLICY_MEMBERS,
+  "writeSignal",
+  ...SIGNAL_WRITER_POLICY_MEMBERS,
+  ...FACT_MARKER_POLICY_MEMBERS,
+] as const satisfies ReadonlyArray<keyof ScanInlineOptions["policy"]>);
 
 export interface ScanInlineErrorEntry {
   readonly path: string;
@@ -150,7 +183,6 @@ async function unconfirmedWindowDays(vault: string, configPath: string): Promise
 export async function scanInline(
   vault: string,
   opts: ScanInlineOptions,
-  configPath: string,
 ): Promise<ScanInlineResult> {
   // Refused before any marker is read: inside the per-marker isolation a
   // missing queue would read as one refused skill marker after the
@@ -163,6 +195,7 @@ export async function scanInline(
       "scanInline requires the skill proposal queue (skillProposals) from the entry",
     );
   }
+  requirePolicyOperations(opts.policy, SCAN_INLINE_POLICY_MEMBERS, "scanInline");
   const now = opts.now ?? new Date();
   const errors: ScanInlineErrorEntry[] = [];
   const filesWithMarkers: ScanInlineFileSummary[] = [];
@@ -216,12 +249,12 @@ export async function scanInline(
   // Effective rule set (v0.10.9): shared `vault.ignore_paths`, the hard
   // `Brain/` root skip, and any `--exclude` prefixes - all assembled by
   // the shared walker helper.
-  const rules = buildNoteWalkRules(vault, opts.configPath, opts.exclude);
+  const rules = buildNoteWalkRules(vault, opts.configPath, opts.policy, opts.exclude);
   // The unconfirmed window of a derived fact does not depend on the file:
   // read once for the scan, not once per walked file.
-  const windowDays = await unconfirmedWindowDays(vault, configPath);
+  const windowDays = await unconfirmedWindowDays(vault, opts.configPath);
 
-  for (const file of walkMarkdownFiles(vault, roots, rules, {
+  for (const file of walkMarkdownFiles(vault, roots, rules, opts.policy, {
     maxFileSizeBytes: MAX_FILE_SIZE_BYTES,
     onOversize: (oversize, size) => {
       errors.push({
@@ -294,7 +327,7 @@ export async function scanInline(
         ? [...marker.source, `[[${vaultRelSource}]]`]
         : [`[[${vaultRelSource}]]`];
       try {
-        const res = writeSignal(
+        const res = opts.policy.writeSignal(
           vault,
           {
             topic: marker.topic,
@@ -347,7 +380,7 @@ export async function scanInline(
       try {
         const routed = opts.dryRun
           ? previewCaptureMarker(vault, marker, routeCtx)
-          : routeCaptureMarker(vault, marker, routeCtx, configPath);
+          : routeCaptureMarker(vault, marker, routeCtx, opts.configPath);
         if (routed.outcome === "suppressed") {
           // The destination stored nothing, so the marker is the only copy
           // of what the author declared: consuming it would destroy that

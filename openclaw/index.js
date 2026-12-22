@@ -504,9 +504,22 @@ function isRemotelyReadable(pageTags, reach) {
     return true;
   return !pageTags.includes(REMOTE_DENY_VISIBILITY_TOKEN);
 }
-var REMOTE_DENY_VISIBILITY_TOKEN = "private";
+var REMOTE_DENY_VISIBILITY_TOKEN = "private", PAGE_LIFECYCLE, PAGE_TIER;
 var init_visibility = __esm(() => {
   init_transport_reach();
+  PAGE_LIFECYCLE = Object.freeze({
+    draft: "draft",
+    stable: "stable",
+    verified: "verified",
+    deprecated: "deprecated",
+    archived: "archived",
+    disputed: "disputed"
+  });
+  PAGE_TIER = Object.freeze({
+    core: "core",
+    supporting: "supporting",
+    peripheral: "peripheral"
+  });
 });
 
 // src/core/paths/privacy-markers.ts
@@ -950,6 +963,12 @@ function userBinDir(source) {
 function noVaultRootFrom(source) {
   return join2(stateRootDir(source), "no-vault");
 }
+function requireOwnerProtection(protectToOwner) {
+  if (typeof protectToOwner !== "function" || typeof protectToOwner.warn !== "function") {
+    throw new Error("owner protection is required: supply the current-user restriction from host or entry code");
+  }
+  return protectToOwner;
+}
 var APP_DIR_NAME = "open-second-brain", XDG_VARIABLE, POSIX_DEFAULT;
 var init_platform_dirs = __esm(() => {
   XDG_VARIABLE = Object.freeze({
@@ -1252,6 +1271,21 @@ var NEAREST_NAME_MAX_DISTANCE_RATIO;
 var init_nearest_name = __esm(() => {
   NEAREST_NAME_MAX_DISTANCE_RATIO = 1 / 3;
 });
+
+// src/core/text/normalize.ts
+var DOUBLE_WIDTH_QUOTE_VARIANTS, MODIFIER_LETTER_APOSTROPHE, QUOTE_VARIANT_RE;
+var init_normalize = __esm(() => {
+  DOUBLE_WIDTH_QUOTE_VARIANTS = new Set([
+    "«",
+    "»",
+    "“",
+    "”",
+    "‟"
+  ]);
+  MODIFIER_LETTER_APOSTROPHE = String.fromCodePoint(700);
+  QUOTE_VARIANT_RE = new RegExp(`[\\p{Pi}\\p{Pf}${MODIFIER_LETTER_APOSTROPHE}]`, "gu");
+});
+
 // src/core/text/iso-time.ts
 var init_iso_time = () => {};
 
@@ -1265,7 +1299,16 @@ var init_slug = __esm(() => {
 });
 
 // src/core/text/plain-text.ts
-var init_plain_text = () => {};
+var WIKI_LINK_FORMATS, CODEC_ESC = "", CODEC_ESC_LITERAL, MARKER_RE;
+var init_plain_text = __esm(() => {
+  WIKI_LINK_FORMATS = Object.freeze([
+    "preserve",
+    "full",
+    "short"
+  ]);
+  CODEC_ESC_LITERAL = `${CODEC_ESC}x`;
+  MARKER_RE = new RegExp(`${CODEC_ESC}([sn])(\\d+)${CODEC_ESC}`, "g");
+});
 
 // src/core/text/session-stamp.ts
 var init_session_stamp = () => {};
@@ -1353,8 +1396,14 @@ var init_neutralize_untrusted = __esm(() => {
 });
 
 // src/core/text/untrusted-source.ts
+var PROVENANCE_LEVELS;
 var init_untrusted_source = __esm(() => {
   init_neutralize_untrusted();
+  PROVENANCE_LEVELS = Object.freeze([
+    "stated",
+    "deduced",
+    "inferred"
+  ]);
 });
 // src/core/text/similarity.ts
 var TOKEN_STOPWORDS;
@@ -1366,6 +1415,7 @@ var init_text = __esm(() => {
   init_citation_markers();
   init_fenced_lines();
   init_nearest_name();
+  init_normalize();
   init_iso_time();
   init_scoped_key();
   init_slug();
@@ -1382,9 +1432,21 @@ var init_text = __esm(() => {
 });
 
 // src/core/paths/host-memory-facts.ts
+var DEFAULT_BEGIN_MARKER = "# >>> open-second-brain managed >>>", DEFAULT_END_MARKER = "# <<< open-second-brain managed <<<", RULES_BLOCK_ID, RULES_BLOCK_MARKERS;
 var init_host_memory_facts = __esm(() => {
   init_text();
   init_frontmatter_block();
+  RULES_BLOCK_ID = Object.freeze({
+    usage: "usage",
+    lessons: "lessons"
+  });
+  RULES_BLOCK_MARKERS = Object.freeze({
+    usage: Object.freeze({ begin: DEFAULT_BEGIN_MARKER, end: DEFAULT_END_MARKER }),
+    lessons: Object.freeze({
+      begin: "<!-- >>> open-second-brain lessons >>> -->",
+      end: "<!-- >>> open-second-brain lessons <<< -->"
+    })
+  });
 });
 
 // src/core/paths/host-config.ts
@@ -1498,7 +1560,7 @@ var init_log_event_kinds = __esm(() => {
 });
 
 // src/core/paths/schema-vocab.ts
-var SCHEMA_VOCAB_CATEGORIES, DEFAULT_SCHEMA_VOCAB;
+var SCHEMA_VOCAB_CATEGORIES, DEFAULT_SCHEMA_VOCAB, FRONTMATTER_TIERS, DEFAULT_TIER_MAP;
 var init_schema_vocab = __esm(() => {
   init_log_event_kinds();
   init_text();
@@ -1513,6 +1575,70 @@ var init_schema_vocab = __esm(() => {
     signal_types: Object.freeze(["feedback"]),
     page_types: Object.freeze(["note"]),
     log_event_kinds: Object.freeze(Object.values(BRAIN_LOG_EVENT_KIND))
+  });
+  FRONTMATTER_TIERS = Object.freeze(["identity", "system", "business", "user"]);
+  DEFAULT_TIER_MAP = Object.freeze({
+    "brain-preference": Object.freeze({
+      kind: "identity",
+      id: "identity",
+      created_at: "system",
+      unconfirmed_until: "system",
+      topic: "business",
+      principle: "business",
+      scope: "business",
+      tags: "business",
+      aliases: "business",
+      supersedes: "business",
+      status: "system",
+      confirmed_at: "system",
+      evidenced_by: "system",
+      applied_count: "system",
+      violated_count: "system",
+      last_evidence_at: "system",
+      confidence: "system",
+      confidence_value: "system"
+    }),
+    "brain-retired": Object.freeze({
+      kind: "identity",
+      id: "identity",
+      created_at: "system",
+      retired_at: "system"
+    }),
+    "brain-cluster": Object.freeze({
+      kind: "identity",
+      cluster: "identity",
+      generated_at: "system",
+      size: "system",
+      density: "system",
+      members: "system"
+    }),
+    "brain-signal": Object.freeze({
+      kind: "identity",
+      id: "identity",
+      created_at: "system",
+      agent: "system",
+      topic: "business",
+      signal: "business",
+      scope: "business"
+    }),
+    "brain-entity": Object.freeze({
+      kind: "identity",
+      entity_id: "identity",
+      category: "identity",
+      created_at: "system",
+      updated_at: "system",
+      status: "system",
+      source_agent: "system",
+      name: "business",
+      aliases: "business",
+      confidence: "business"
+    }),
+    "brain-dead-end": Object.freeze({
+      kind: "identity",
+      id: "identity",
+      created_at: "system",
+      agent: "system"
+    })
   });
 });
 
@@ -1625,7 +1751,18 @@ var init_vault_map_document = __esm(() => {
 });
 
 // src/core/paths/policy-errors.ts
-var init_policy_errors = () => {};
+var WRITE_REFUSAL_CODES, WRITE_REFUSAL_CODE_LIST;
+var init_policy_errors = __esm(() => {
+  init_text();
+  WRITE_REFUSAL_CODES = Object.freeze({
+    documentDeny: "write-refused",
+    forceConfirmedRequiresAllow: "force-confirmed-requires-allow"
+  });
+  WRITE_REFUSAL_CODE_LIST = Object.freeze([
+    WRITE_REFUSAL_CODES.documentDeny,
+    WRITE_REFUSAL_CODES.forceConfirmedRequiresAllow
+  ]);
+});
 
 // src/core/paths/permission-resolve.ts
 var init_permission_resolve = () => {};
@@ -1660,6 +1797,7 @@ var init_paths = __esm(() => {
   init_destination_refusal();
   init_health_defaults();
   init_schema_vocab();
+  init_schema_vocab();
   init_stance();
   init_log_event_kinds();
   init_signal_sign();
@@ -1667,6 +1805,7 @@ var init_paths = __esm(() => {
   init_vault_map_document();
   init_policy_errors();
   init_permission_resolve();
+  init_visibility();
 });
 
 // src/core/runtime/platform-dirs.ts
@@ -1732,12 +1871,9 @@ var init_secret_ref = __esm(() => {
 });
 
 // src/core/brain/secrets/owner-protection.ts
-function requireOwnerProtection(protectToOwner) {
-  if (typeof protectToOwner !== "function") {
-    throw new Error("owner protection is required: supply the current-user restriction from host or entry code");
-  }
-  return protectToOwner;
-}
+var init_owner_protection = __esm(() => {
+  init_paths();
+});
 
 // node_modules/graceful-fs/polyfills.js
 var require_polyfills = __commonJS(function(exports, module) {
@@ -3763,7 +3899,6 @@ var init_pointer = __esm(() => {
   init_fs_atomic();
   init_fs_utils();
   init_paths();
-  init_paths();
 });
 // src/core/brain/policy/errors.ts
 var init_errors = __esm(() => {
@@ -3827,67 +3962,6 @@ var init_path_constants = __esm(() => {
     BRAIN_REPORTS_REL,
     BRAIN_DISTILLATIONS_REL
   ]);
-});
-
-// src/core/brain/wikilink.ts
-import { basename as basename2 } from "node:path";
-function normaliseWikilinkTarget(value) {
-  let s = value.trim();
-  const wm = ANCHORED_WIKILINK_RE.exec(s);
-  if (wm)
-    s = wm[1].trim();
-  return stripBasenameDecoration(s);
-}
-function stripWikilinkDecoration(body) {
-  let s = body.trim();
-  const pipe = s.indexOf("|");
-  if (pipe >= 0)
-    s = s.slice(0, pipe).trim();
-  const hash = s.indexOf("#");
-  if (hash >= 0)
-    s = s.slice(0, hash).trim();
-  return s;
-}
-function stripBasenameDecoration(body) {
-  let s = stripWikilinkDecoration(body);
-  s = basename2(s);
-  if (s.endsWith(".md"))
-    s = s.slice(0, -".md".length);
-  return s;
-}
-function stripBrainIdPrefix(id) {
-  return id.trim().replace(BRAIN_ID_PREFIX_RE, "").trim();
-}
-function parseWikilink(value) {
-  const m = EXACT_WIKILINK_RE.exec(value.trim());
-  if (!m)
-    return null;
-  return normaliseWikilinkTarget(m[1]);
-}
-function extractId(linkOrId) {
-  const stripped = linkOrId.replace(LINK_REASON_RE, "").trim();
-  const target = parseWikilink(stripped) ?? stripped;
-  return ID_PREFIX_RE.test(target) ? target : undefined;
-}
-var ANCHORED_WIKILINK_RE, EXACT_WIKILINK_RE, BRAIN_ID_PREFIX_RE, LINK_REASON_RE, ID_PREFIX_RE;
-var init_wikilink = __esm(() => {
-  ANCHORED_WIKILINK_RE = /^\[\[([^\]]+)\]\]/;
-  EXACT_WIKILINK_RE = /^\[\[([^\]]+)\]\]$/;
-  BRAIN_ID_PREFIX_RE = /^(?:pref-|ret-)/;
-  LINK_REASON_RE = /\(([^)]+)\)\s*$/;
-  ID_PREFIX_RE = /^(pref|ret)-[A-Za-z0-9-]+$/;
-});
-
-// src/core/brain/link-graph/format-wikilink.ts
-var WIKI_LINK_FORMATS, SUFFIX_INDEX_MEMO;
-var init_format_wikilink = __esm(() => {
-  init_wikilink();
-  WIKI_LINK_FORMATS = Object.freeze([
-    "preserve",
-    "full",
-    "short"
-  ]);
-  SUFFIX_INDEX_MEMO = new WeakMap;
 });
 
 // src/core/store/constants.ts
@@ -4242,6 +4316,7 @@ var init_config = __esm(() => {
   init_platform_dirs2();
   init_secret_ref();
   init_paths();
+  init_owner_protection();
   init_paths();
   init_paths();
   init_paths();
@@ -4249,7 +4324,7 @@ var init_config = __esm(() => {
   init_pointer();
   init_errors();
   init_path_constants();
-  init_format_wikilink();
+  init_text();
   init_constants();
   init_fs_lock();
   init_paths();
@@ -5109,7 +5184,7 @@ var init_ledger_shards = __esm(() => {
 // src/core/path-safety.ts
 import { lstatSync as lstatSync3, realpathSync as realpathSync2, statSync as statSync7 } from "node:fs";
 import {
-  basename as basename3,
+  basename as basename2,
   dirname as dirname6,
   join as join8,
   posix as pathPosix,
@@ -5152,7 +5227,7 @@ function realpathOrUnexaminable(path, vault) {
     if (!isUnexaminableLook(err))
       throw err;
     if (!decidesLayout(path, vault) && !lstatSync3(path).isSymbolicLink()) {
-      return join8(realpathOrUnexaminable(dirname6(path), vault), basename3(path));
+      return join8(realpathOrUnexaminable(dirname6(path), vault), basename2(path));
     }
     throw unexaminablePath(vault, path, err);
   }
@@ -5397,7 +5472,7 @@ import {
   unlinkSync as unlinkSync3,
   writeSync as writeSync2
 } from "node:fs";
-import { basename as basename4, dirname as dirname7, join as join9 } from "node:path";
+import { basename as basename3, dirname as dirname7, join as join9 } from "node:path";
 function sleepSyncMs(ms) {
   try {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -5431,7 +5506,7 @@ function publishText(target, text) {
 function publishTextMode(target, text, mode) {
   const dir = dirname7(target);
   mkdirSync6(dir, { recursive: true });
-  const temp = join9(dir, `.${basename4(target)}.0.${Date.now()}.${randomBytes3(6).toString("hex")}.tmp`);
+  const temp = join9(dir, `.${basename3(target)}.0.${Date.now()}.${randomBytes3(6).toString("hex")}.tmp`);
   let fd = null;
   let renamed = false;
   try {
@@ -5573,7 +5648,7 @@ import {
   readlinkSync,
   realpathSync as realpathSync3
 } from "node:fs";
-import { basename as basename5, dirname as dirname8, isAbsolute as isAbsolute2, join as join11, parse, relative as relative2, resolve as resolve7, sep as sep2 } from "node:path";
+import { basename as basename4, dirname as dirname8, isAbsolute as isAbsolute2, join as join11, parse, relative as relative2, resolve as resolve7, sep as sep2 } from "node:path";
 function errnoCode(err) {
   return err?.code;
 }
@@ -5587,7 +5662,7 @@ function lstatOrNull(path) {
   }
 }
 function hasVaultStoreName(path) {
-  const name = basename5(path);
+  const name = basename4(path);
   return process.platform === "win32" || process.platform === "darwin" ? name.toLowerCase() === STORE_VAULT_DIR : name === STORE_VAULT_DIR;
 }
 function withoutTrailingSeparators(path) {
@@ -6049,7 +6124,7 @@ import {
   unlinkSync as unlinkSync4,
   writeSync as writeSync3
 } from "node:fs";
-import { basename as basename6, dirname as dirname10, join as join14 } from "node:path";
+import { basename as basename5, dirname as dirname10, join as join14 } from "node:path";
 function errnoCode3(err) {
   return err?.code;
 }
@@ -6081,10 +6156,10 @@ function tempPathFor(target, tempDir, processId) {
     try {
       mkdirSync8(tempDir, { recursive: true });
       if (sameFilesystem(tempDir, blobDir))
-        return join14(tempDir, `${basename6(target)}.${unique}`);
+        return join14(tempDir, `${basename5(target)}.${unique}`);
     } catch {}
   }
-  return join14(blobDir, `${BLOB_TEMP_PREFIX}${basename6(target)}.${unique}`);
+  return join14(blobDir, `${BLOB_TEMP_PREFIX}${basename5(target)}.${unique}`);
 }
 function verifies(path, sha, size, attempts, sleepMs) {
   for (let attempt = 0;attempt < attempts; attempt += 1) {
@@ -6233,7 +6308,7 @@ var init_hlc = __esm(() => {
 
 // src/core/store-engine/clock.ts
 import { closeSync as closeSync8, fsyncSync as fsyncSync4, openSync as openSync8, readFileSync as readFileSync7, unlinkSync as unlinkSync5, writeFileSync } from "node:fs";
-import { basename as basename7, dirname as dirname11, join as join15 } from "node:path";
+import { basename as basename6, dirname as dirname11, join as join15 } from "node:path";
 function clockFilePath(deviceStateDir, device) {
   return join15(deviceStateDir, STORE_CLOCK_DIR, `${device}.json`);
 }
@@ -6254,7 +6329,7 @@ function readSavedClock(deviceStateDir, device) {
   }
 }
 function replaceClock(path, text, processId) {
-  const tmp = join15(dirname11(path), `.${basename7(path)}.${processId}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`);
+  const tmp = join15(dirname11(path), `.${basename6(path)}.${processId}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`);
   try {
     const fd = openSync8(tmp, "wx", 384);
     try {
@@ -7494,11 +7569,11 @@ var init_blob_read = __esm(() => {
 // src/core/store-engine/prefix-trust.ts
 import { createHash as createHash4 } from "node:crypto";
 import { fstatSync as fstatSync8 } from "node:fs";
-import { basename as basename8, dirname as dirname15, relative as relative4, resolve as resolve10 } from "node:path";
+import { basename as basename7, dirname as dirname15, relative as relative4, resolve as resolve10 } from "node:path";
 function prefixTrustFor(request) {
   const { state, mode, keeps, fd, path, partitionRoot } = request;
   const readAtMs = Date.now();
-  const partition = basename8(partitionRoot);
+  const partition = basename7(partitionRoot);
   if (!isPartition(partition))
     return null;
   let memory;
@@ -7888,7 +7963,7 @@ var init_torn_line = __esm(() => {
 
 // src/core/store-engine/scan.ts
 import { closeSync as closeSync11, fstatSync as fstatSync9, readSync as readSync5 } from "node:fs";
-import { basename as basename9, dirname as dirname16, relative as relative5 } from "node:path";
+import { basename as basename8, dirname as dirname16, relative as relative5 } from "node:path";
 function isPaths(value) {
   return Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
 }
@@ -7911,9 +7986,9 @@ function resolveBody(record, partitionRoot) {
   return "pending";
 }
 function shardDeviceOf(path) {
-  if (!isShardFileName(basename9(path)))
+  if (!isShardFileName(basename8(path)))
     return null;
-  const device = basename9(dirname16(path));
+  const device = basename8(dirname16(path));
   return isValidDeviceId2(device) ? device : null;
 }
 function readLine(text, lineOffset, length, isLast, shardDevice, partitionRoot, trusted) {
@@ -8728,7 +8803,7 @@ import {
   realpathSync as realpathSync4,
   unlinkSync as unlinkSync6
 } from "node:fs";
-import { basename as basename10, dirname as dirname18, isAbsolute as isAbsolute4, join as join22, relative as relative6, resolve as resolve13, sep as sep4 } from "node:path";
+import { basename as basename9, dirname as dirname18, isAbsolute as isAbsolute4, join as join22, relative as relative6, resolve as resolve13, sep as sep4 } from "node:path";
 function errnoCode4(err) {
   return err?.code;
 }
@@ -8742,7 +8817,7 @@ function lstatOrNull3(path) {
   }
 }
 function hasVaultStoreName2(path) {
-  const name = basename10(path);
+  const name = basename9(path);
   return process.platform === "win32" || process.platform === "darwin" ? name.toLowerCase() === STORE_VAULT_DIR : name === STORE_VAULT_DIR;
 }
 function aliasHops2(root) {
@@ -9477,7 +9552,7 @@ var init_sync_lockfile = __esm(() => {
 
 // src/core/store/local-lock.ts
 import { mkdirSync as mkdirSync14, readdirSync as readdirSync3, readFileSync as readFileSync17, statSync as statSync12, unlinkSync as unlinkSync8, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename as basename11, dirname as dirname20, join as join26, resolve as resolve15 } from "node:path";
+import { basename as basename10, dirname as dirname20, join as join26, resolve as resolve15 } from "node:path";
 function storeLockWaitMs() {
   const configured = resolveLockWaitBudgetMs();
   const wait = background === null ? configured : Math.max(configured, background.budgetMs ?? BACKGROUND_LOCK_WAIT_MS);
@@ -9491,7 +9566,7 @@ function lockDirPath(lockTarget) {
 }
 function processCommand() {
   const script = process.argv[1];
-  const name = script !== undefined && script !== "" ? basename11(script) : basename11(process.argv0);
+  const name = script !== undefined && script !== "" ? basename10(script) : basename10(process.argv0);
   const verb = process.argv.slice(2, 4).filter((a) => !a.startsWith("-"));
   return [name, ...verb].join(" ").slice(0, 120);
 }
@@ -9544,8 +9619,8 @@ function sweepAbandonedTemps(lockTarget, writeTemps, bound) {
     return;
   sweptTemps.add(path);
   const dir = dirname20(path);
-  const prefix = `${basename11(path)}.`;
-  const file = basename11(resolve15(lockTarget));
+  const prefix = `${basename10(path)}.`;
+  const file = basename10(resolve15(lockTarget));
   let names;
   try {
     names = readdirSync3(dir);
@@ -9738,7 +9813,7 @@ var init_local_lock = __esm(() => {
 // src/core/store/seen-shards.ts
 import { mkdirSync as mkdirSync15, readFileSync as readFileSync18, statSync as statSync13 } from "node:fs";
 import { createHash as createHash7 } from "node:crypto";
-import { basename as basename12, dirname as dirname21, join as join27, resolve as resolve16 } from "node:path";
+import { basename as basename11, dirname as dirname21, join as join27, resolve as resolve16 } from "node:path";
 function withLocalLock2(lockTarget, fn, budgetMs) {
   const lock = (init_local_lock(), {});
   return withLocalLock(lockTarget, fn, budgetMs);
@@ -9852,7 +9927,7 @@ function seenLedgerFile(storeRoot, storeId) {
   return join27(deviceStateDirFor(storeId, processDirsEnv()), name);
 }
 function ledgerPath(partitionRoot) {
-  const partition = basename12(partitionRoot);
+  const partition = basename11(partitionRoot);
   if (!isPartition2(partition))
     return null;
   let storeId;
@@ -10659,7 +10734,7 @@ import {
   writeFileSync as writeFileSync3,
   writeSync as writeSync6
 } from "node:fs";
-import { basename as basename13, dirname as dirname23, join as join31, relative as relative7, sep as sep5 } from "node:path";
+import { basename as basename12, dirname as dirname23, join as join31, relative as relative7, sep as sep5 } from "node:path";
 function filesBelow(path) {
   let stat;
   try {
@@ -10668,7 +10743,7 @@ function filesBelow(path) {
     return [];
   }
   if (stat.isFile())
-    return TEMP_NAME_RE.test(basename13(path)) ? [] : [path];
+    return TEMP_NAME_RE.test(basename12(path)) ? [] : [path];
   if (!stat.isDirectory())
     return [];
   return readdirSync4(path).toSorted().flatMap((name) => filesBelow(join31(path, name)));
@@ -10708,7 +10783,7 @@ function copyNoClobber(file, target) {
   if (existsSync6(target))
     return false;
   mkdirOwnerOnly(dirname23(target));
-  const temp = join31(dirname23(target), `.${basename13(target)}${TEMP_INFIX}${randomBytes5(6).toString("hex")}`);
+  const temp = join31(dirname23(target), `.${basename12(target)}${TEMP_INFIX}${randomBytes5(6).toString("hex")}`);
   const { atime, mtime } = statSync14(file);
   try {
     copyFileSync(file, temp, constants6.COPYFILE_EXCL);
@@ -10782,7 +10857,7 @@ function adoptFolder(from, to) {
   if (!existsSync6(from))
     return true;
   let settled = true;
-  const aside = join31(dirname23(to), ADOPT_CONFLICTS_DIR, basename13(from));
+  const aside = join31(dirname23(to), ADOPT_CONFLICTS_DIR, basename12(from));
   for (const file of filesBelow(from)) {
     const rel = relative7(from, file);
     const target = join31(to, rel);
@@ -11234,7 +11309,7 @@ var QUERY_TIMEOUT_MS2 = 15000;
 // src/core/migration-gate.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { mkdirSync as mkdirSync18, readFileSync as readFileSync23, realpathSync as realpathSync5, statSync as statSync16, unlinkSync as unlinkSync10 } from "node:fs";
-import { basename as basename14, dirname as dirname25, isAbsolute as isAbsolute7, join as join34, relative as relative10, resolve as resolve19, sep as sep7 } from "node:path";
+import { basename as basename13, dirname as dirname25, isAbsolute as isAbsolute7, join as join34, relative as relative10, resolve as resolve19, sep as sep7 } from "node:path";
 function gateRunKind(gate) {
   if (gate.run_id.startsWith("migrate-"))
     return GATE_RUN_KIND.migration;
@@ -12023,14 +12098,53 @@ var init_fold_preferences = __esm(() => {
   ]);
 });
 
-// src/core/graph/privacy-markers.ts
-var init_privacy_markers2 = __esm(() => {
-  init_paths();
-});
-
-// src/core/graph/visibility.ts
-var init_visibility2 = __esm(() => {
-  init_paths();
+// src/core/brain/wikilink.ts
+import { basename as basename14 } from "node:path";
+function normaliseWikilinkTarget(value) {
+  let s = value.trim();
+  const wm = ANCHORED_WIKILINK_RE.exec(s);
+  if (wm)
+    s = wm[1].trim();
+  return stripBasenameDecoration(s);
+}
+function stripWikilinkDecoration(body) {
+  let s = body.trim();
+  const pipe = s.indexOf("|");
+  if (pipe >= 0)
+    s = s.slice(0, pipe).trim();
+  const hash = s.indexOf("#");
+  if (hash >= 0)
+    s = s.slice(0, hash).trim();
+  return s;
+}
+function stripBasenameDecoration(body) {
+  let s = stripWikilinkDecoration(body);
+  s = basename14(s);
+  if (s.endsWith(".md"))
+    s = s.slice(0, -".md".length);
+  return s;
+}
+function stripBrainIdPrefix(id) {
+  return id.trim().replace(BRAIN_ID_PREFIX_RE, "").trim();
+}
+function parseWikilink(value) {
+  const m = EXACT_WIKILINK_RE.exec(value.trim());
+  if (!m)
+    return null;
+  return normaliseWikilinkTarget(m[1]);
+}
+function extractId(linkOrId) {
+  const stripped = linkOrId.replace(LINK_REASON_RE, "").trim();
+  const target = parseWikilink(stripped) ?? stripped;
+  return ID_PREFIX_RE.test(target) ? target : undefined;
+}
+var ANCHORED_WIKILINK_RE, EXACT_WIKILINK_RE, BRAIN_ID_PREFIX_RE, LINK_REASON_RE, ID_PREFIX_RE;
+var init_wikilink = __esm(() => {
+  ANCHORED_WIKILINK_RE = /^\[\[([^\]]+)\]\]/;
+  EXACT_WIKILINK_RE = /^\[\[([^\]]+)\]\]$/;
+  BRAIN_ID_PREFIX_RE = /^(?:pref-|ret-)/;
+  LINK_REASON_RE = /\(([^)]+)\)\s*$/;
+  ID_PREFIX_RE = /^(pref|ret)-[A-Za-z0-9-]+$/;
 });
 
 // src/core/vault.ts
@@ -12292,8 +12406,8 @@ function isPrivatePageFile(path) {
   return isPrivateFrontmatter(frontmatter);
 }
 var init_private_page = __esm(() => {
-  init_privacy_markers2();
-  init_visibility2();
+  init_paths();
+  init_paths();
   init_integrity();
   init_vault();
 });
@@ -14237,11 +14351,6 @@ var init_artifact_ref_resolve = __esm(() => {
   BRAIN_PREFIX = `${BRAIN_ROOT_REL}/`;
 });
 
-// src/core/brain/note-path.ts
-var init_note_path2 = __esm(() => {
-  init_note_path();
-});
-
 // src/core/store/private-region.ts
 function textCarriesPrivateRegion(text) {
   return text.includes(PRIVATE_REGION_PLACEHOLDER) || privateRegionTexts(text).length > 0;
@@ -14398,7 +14507,7 @@ function refsNamePrivatePage(vault, refs, guessed, fromStore, scope, configPath)
 var PAGE_EXTENSION = ".md", PREFERENCE_DIRS, batch = null, judgingOff = false;
 var init_reference_privacy = __esm(() => {
   init_artifact_ref_resolve();
-  init_note_path2();
+  init_paths();
   init_path_constants();
   init_paths2();
   init_wikilink();
@@ -15774,6 +15883,7 @@ var KEYFILE_ENVELOPE_SCHEMA_VERSION = 1, KDF_ALGO = "scrypt", WRAP_KEY_BYTES = 3
 var init_envelope3 = __esm(() => {
   init_fs_atomic();
   init_value_cipher();
+  init_owner_protection();
   SCRYPT_N = 2 ** 15;
   SCRYPT_MAXMEM = 128 * 1024 * 1024;
   SCRYPT_N_MAX = 2 ** 18;
@@ -15892,6 +16002,7 @@ var KEY_BYTES = 32, SYNC_EXCLUSION_CONTENT = `*
 `;
 var init_crypto = __esm(() => {
   init_envelope3();
+  init_owner_protection();
   init_value_cipher();
 });
 
@@ -15927,7 +16038,9 @@ function copyOwnerOnly(source, target, root, protectToOwner) {
     chmodSync5(target, FILE_MODE);
 }
 var DIR_MODE = 448, FILE_MODE = 384;
-var init_owner_copy = () => {};
+var init_owner_copy = __esm(() => {
+  init_owner_protection();
+});
 
 // src/core/brain/secrets/store.ts
 var exports_store = {};
@@ -16285,6 +16398,7 @@ var init_store = __esm(() => {
   init_vault_identity();
   init_crypto();
   init_envelope3();
+  init_owner_protection();
   init_owner_copy();
   init_machine_state();
   init_path_constants();
@@ -16478,6 +16592,7 @@ function redactConfigMapping(data, policy = {}) {
 }
 
 // src/core/brain/secrets/secret-resolver.ts
+init_owner_protection();
 init_secret_ref();
 init_secret_ref();
 import { existsSync as existsSync14 } from "node:fs";
@@ -16636,10 +16751,9 @@ function installOrigin() {
   return { kind: classifyOrigin(root), root, version: manifest.version };
 }
 
-// src/core/install/semver.ts
-init_text();
-
 // src/core/install/installed-version.ts
+init_text();
+init_text();
 var PACKAGE_NAME = "open-second-brain";
 var RECORD_NAME = "installed_plugins.json";
 var RECORD_MAX_BYTES = 1024 * 1024;

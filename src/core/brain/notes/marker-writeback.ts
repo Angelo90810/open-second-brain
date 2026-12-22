@@ -38,32 +38,23 @@
  * skips, so a second run over the same files applies nothing.
  */
 
-import type { PlatformDirsEnv } from "../../paths/index.ts";
+import {
+  requirePolicyOperations,
+  resolveNotePath,
+  type PlatformDirsEnv,
+} from "../../paths/index.ts";
 import { readFileSync } from "node:fs";
 
 import { sanitiseTextField } from "../../redactor.ts";
 import { parseFrontmatter } from "../../vault.ts";
-import {
-  assignNoteAttribute,
-  AttributeVocabularyError,
-  readAttributes,
-  validateAttributeAssignment,
-} from "../../claims/attributes.ts";
 import { appendLogEvent } from "../log.ts";
 import { discoverMarkers, type ParsedMarker } from "./inline.ts";
 import { rewriteMarkers, type RewriteOp } from "./inline-rewrite.ts";
-import { resolveNotePath } from "../note-path.ts";
-import {
-  governCallerNamedWritePath,
-  GovernedPathWriteRefusedError,
-} from "../policy/write-binding/index.ts";
-import {
-  assertStandingRulesNotTargeted,
-  StandingRulesWriteRefusedError,
-} from "../../rules/standing-rules.ts";
+import { NOTE_WALK_POLICY_MEMBERS } from "./note-walk.ts";
+import type { NoteAttributePolicy, NoteWalkPolicy, NotesBindingPort } from "./note-walk.ts";
+import type { RuleCallerPort } from "../../rules/index.ts";
+import { assertStandingRulesNotTargeted, StandingRulesWriteRefusedError } from "../paths.ts";
 import { NoteTitleResolutionError, resolveNoteTarget } from "./note-title-resolver.ts";
-import { loadGuardrailsConfigSafe } from "../policy/config-exports.ts";
-import { loadSchemaPack } from "../../claims/schema-pack.ts";
 import { BRAIN_LOG_EVENT_KIND } from "../types.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
 
@@ -79,14 +70,19 @@ const MARKER_WRITEBACK_SURFACE = "marker write-back";
  * per-marker verdict so a refused target is one `refused` row rather
  * than an exception that aborts every marker after it.
  */
-function governanceRefusal(vault: string, relPath: string, configPath: string): string | null {
+function governanceRefusal(
+  vault: string,
+  relPath: string,
+  configPath: string,
+  policy: Pick<NotesBindingPort, "governCallerNamedWritePath" | "GovernedPathWriteRefusedError">,
+): string | null {
   try {
     assertStandingRulesNotTargeted(vault, relPath, MARKER_WRITEBACK_SURFACE);
-    governCallerNamedWritePath(vault, relPath, MARKER_WRITEBACK_SURFACE, configPath);
+    policy.governCallerNamedWritePath(vault, relPath, MARKER_WRITEBACK_SURFACE, configPath);
     return null;
   } catch (err) {
     if (
-      err instanceof GovernedPathWriteRefusedError ||
+      err instanceof policy.GovernedPathWriteRefusedError ||
       err instanceof StandingRulesWriteRefusedError
     ) {
       return err.message;
@@ -196,8 +192,15 @@ export interface MarkerWritebackReport {
 }
 
 export interface MarkerWritebackOptions {
-  /** The policy operations the module reads from its caller. */
-  readonly policy: import("../policy/index.ts").RulePolicyPort;
+  /**
+   * The policy operations the module reads from its caller: the guardrails
+   * read, the caller-named write check, the attribute operations with the
+   * schema pack, and the note title walk.
+   */
+  readonly policy: Pick<RuleCallerPort, "loadGuardrailsConfigSafe" | "loadSchemaPack"> &
+    Pick<NotesBindingPort, "governCallerNamedWritePath" | "GovernedPathWriteRefusedError"> &
+    NoteAttributePolicy &
+    NoteWalkPolicy;
   /** The machine config path host or entry code resolved. */
   readonly configPath: string;
   /** Platform directories of the host, for the note title resolution. */
@@ -226,6 +229,19 @@ export class MarkerWritebackGuardrailError extends Error {
   }
 }
 
+/** The operations a marker write-back reads from its policy value. */
+const MARKER_WRITEBACK_POLICY_MEMBERS = Object.freeze([
+  ...NOTE_WALK_POLICY_MEMBERS,
+  "loadGuardrailsConfigSafe",
+  "loadSchemaPack",
+  "governCallerNamedWritePath",
+  "GovernedPathWriteRefusedError",
+  "assignNoteAttribute",
+  "AttributeVocabularyError",
+  "readAttributes",
+  "validateAttributeAssignment",
+] as const satisfies ReadonlyArray<keyof MarkerWritebackOptions["policy"]>);
+
 interface AppliedMarker {
   readonly originText: string;
   readonly signalId: string;
@@ -242,19 +258,23 @@ export async function applyMarkerWritebacks(
   vault: string,
   opts: MarkerWritebackOptions,
 ): Promise<MarkerWritebackReport> {
+  requirePolicyOperations(opts?.policy, MARKER_WRITEBACK_POLICY_MEMBERS, "applyMarkerWritebacks");
   // Vault-identity write guard (context-integrity-gates, Unit J). Apply
   // mode writes attributes, an audit event, and consumes markers through
   // `rewriteMarkers`, which takes an absolute path and no vault of its
   // own; this is the entry point that has one.
   if (opts.apply) assertVaultIdentityForWrite(vault);
-  const guardrailEnabled = loadGuardrailsConfigSafe(vault, opts.configPath).marker_writeback;
+  const guardrailEnabled = opts.policy.loadGuardrailsConfigSafe(
+    vault,
+    opts.configPath,
+  ).marker_writeback;
   if (opts.apply && !guardrailEnabled) {
     throw new MarkerWritebackGuardrailError(
       `marker write-back apply mode is off; enable guardrails.${MARKER_WRITEBACK_GUARDRAIL} in _brain.yaml`,
     );
   }
 
-  const pack = loadSchemaPack(vault);
+  const pack = opts.policy.loadSchemaPack(vault);
   const nowIso = (opts.now ?? new Date()).toISOString();
   const entries: MarkerWritebackEntry[] = [];
 
@@ -307,7 +327,7 @@ export async function applyMarkerWritebacks(
       // Before any read of the target: a refused target is reported, not
       // thrown, so one marker naming Brain machinery or a path outside the
       // declared write binding cannot abort the markers after it.
-      const refusal = governanceRefusal(vault, resolvedPath, opts.configPath);
+      const refusal = governanceRefusal(vault, resolvedPath, opts.configPath, opts.policy);
       if (refusal !== null) {
         entries.push(
           makeEntry({
@@ -356,11 +376,16 @@ export async function applyMarkerWritebacks(
       let normalizedField: string;
       let normalizedValue: string;
       try {
-        const assignment = validateAttributeAssignment(pack, rawType, rawField, rawValue);
+        const assignment = opts.policy.validateAttributeAssignment(
+          pack,
+          rawType,
+          rawField,
+          rawValue,
+        );
         normalizedField = assignment.field;
         normalizedValue = assignment.value;
       } catch (err) {
-        if (err instanceof AttributeVocabularyError) {
+        if (err instanceof opts.policy.AttributeVocabularyError) {
           entries.push(
             makeEntry({
               status: "invalid-field",
@@ -381,7 +406,7 @@ export async function applyMarkerWritebacks(
         throw err;
       }
 
-      const priorValue = readAttributes(metadata)[normalizedField] ?? null;
+      const priorValue = opts.policy.readAttributes(metadata)[normalizedField] ?? null;
 
       // ---- 3. Report mode stops here - nothing is written. -------------
       if (!opts.apply) {
@@ -411,7 +436,7 @@ export async function applyMarkerWritebacks(
       // check and this write, and a refusal here is still a verdict about
       // THIS marker, not a reason to abandon the rest of the run.
       try {
-        assignNoteAttribute(
+        opts.policy.assignNoteAttribute(
           vault,
           resolvedPath,
           {
@@ -419,13 +444,13 @@ export async function applyMarkerWritebacks(
             value: normalizedValue,
             pack,
             // The same caller-named write check the attribute write ran before.
-            governWritePath: governCallerNamedWritePath,
+            governWritePath: opts.policy.governCallerNamedWritePath,
           },
           opts.configPath,
         );
       } catch (err) {
         if (
-          !(err instanceof GovernedPathWriteRefusedError) &&
+          !(err instanceof opts.policy.GovernedPathWriteRefusedError) &&
           !(err instanceof StandingRulesWriteRefusedError)
         ) {
           throw err;

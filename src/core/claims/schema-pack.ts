@@ -1,5 +1,18 @@
 import { existsSync, readFileSync } from "node:fs";
 
+import {
+  FRONTMATTER_TIERS,
+  SCHEMA_VOCAB_CATEGORIES,
+  resolveSchemaVocabulary,
+  validateSchemaDeclarations,
+  validateSchemaToken,
+  type BrainSchemaDeclarations,
+  type BrainSchemaVocabulary,
+  type FrontmatterTier,
+  type SchemaVocabularyCategory,
+} from "../paths/index.ts";
+import { splitCompoundSchemaKey } from "../text/index.ts";
+
 import { isStoreOnly } from "../store/store-only.ts";
 import { escapeRegex } from "../strings.ts";
 import { brainConfigPath } from "../brain/paths.ts";
@@ -8,16 +21,6 @@ import {
   STORE_SCHEMA_PACK_SOURCE,
   type StoreSchemaRecords,
 } from "./schema-pack-store.ts";
-import {
-  SCHEMA_VOCAB_CATEGORIES,
-  resolveSchemaVocabulary,
-  splitCompoundSchemaKey,
-  validateSchemaDeclarations,
-  validateSchemaToken,
-  type BrainSchemaDeclarations,
-  type BrainSchemaVocabulary,
-  type SchemaVocabularyCategory,
-} from "./schema-vocab.ts";
 
 export interface SchemaPack {
   readonly declarations: BrainSchemaDeclarations;
@@ -43,9 +46,8 @@ export interface SchemaPack {
  * `system` - framework-written bookkeeping (hand-edit = drift);
  * `business` - agent-written domain fields; `user` - freely editable.
  */
-export const FRONTMATTER_TIERS = Object.freeze(["identity", "system", "business", "user"] as const);
-
-export type FrontmatterTier = (typeof FRONTMATTER_TIERS)[number];
+export { FRONTMATTER_TIERS };
+export type { FrontmatterTier };
 
 /**
  * The config text parsed in place of an absent `Brain/_brain.yaml`.

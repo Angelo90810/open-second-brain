@@ -1,0 +1,148 @@
+# Evidence
+
+The first part of this page is the policy context of notes (tasks 2.1 to 2.5 and 2.9 to 2.16), the second the rules and claims operations of notes (tasks 1.2, 2.6, 2.17 to 2.25 and 2.27 to 2.29), each measured against its own base.
+
+# The policy context of notes
+
+Measured with Bun 1.5.0 on the head of this part (the page axes, tier map facts and rules block markers lowered into `core/paths`, the note mirror below rules, and tasks 2.1 to 2.5 and 2.9 to 2.13), against its base: the committed `HEAD`, which holds the light rules door, the first pull request of the link graph and the rule writers that take the claims operations from their caller, measured the same way in a repository of its own. Static load sets: `bun run boundaries:measure -- --save` of both trees, compared per load point. Traced loads: the `src/` files a fresh process loads, against fresh copies of the rules output fixture (`tests/helpers/rules-output-fixture.ts`), commands, tools and hooks through `tests/helpers/route-load-trace.ts`, by one script on both trees.
+
+## Static load sets
+
+`bun run boundaries:measure -- --compare` prints `load points 384 added 0 removed 2 findings 0`. The two removed points are the deleted files `src/core/rules/lifecycle/page-axes.ts` and `src/core/rules/trust/rules-block-id.ts`, which the opener of the rules door named. Of the 384 points both trees hold, 0 grew and 230 shrank (largest: `src/core/brain/notes/note-walk.ts` by 53 files).
+
+## Traced loads (files)
+
+| Route or hook | Base | Head |
+| --- | --- | --- |
+| CLI `brain note` | 506 | 463 |
+| MCP `brain_note` | 1669 | 1665 |
+| MCP `brain_create_note`, `brain_write_batch`, `brain_scaffold_stub`, `brain_writes` | 1694, 1671, 1671, 1671 | 1691, 1667, 1667, 1667 |
+| MCP `brain_note_lifecycle` | 1671 | 1668 |
+| MCP `brain_write_session` submit, approve | 1671, 1669 | 1668, 1666 |
+| CLI `feedback`, `lifecycle`, `standing-rules`, `lessons` | 540, 542, 414, 550 | 539, 541, 414, 535 |
+| CLI `apply-evidence`, `retention`, `audit`, `rules`, `signal` | 409, 437, 409, 375, 439 | 370, 400, 370, 339, 402 |
+| CLI `reject`, `merge`, `expire`, `extract-signals` | 543, 532, 523, 551 | 540, 530, 521, 550 |
+| MCP `brain_feedback`, `brain_apply_evidence`, `brain_lifecycle` | 1672, 1672, 1677 | 1669, 1668, 1673 |
+| MCP `brain_retention`, `brain_audit`, `brain_rules` | 1671 each | 1667 each |
+| MCP `brain_expire`, `brain_extract_signals` | 1694, 1713 | 1691, 1710 |
+| CLI `moc-audit`, `bridges accept`, `bridges list`, `inbox-drain` | 457, 705, 643, 632 | 455, 704, 641, 628 |
+| MCP `brain_bridges` accept, list; `brain_moc_audit` | 1691, 1669; 1669 | 1688, 1665; 1665 |
+| CLI `claims`, `facts decompose`, `label` | 479, 479, 491 | 443, 443, 455 |
+| CLI `tension list`, `schema report` | 504, 705 | 466, 704 |
+| CLI `secret list`, `settings show` | 379, 367 | 341, 329 |
+| CLI `scaffold-stub` (usage refusal), `open-loops` (usage refusal) | 442, 362 | 400, 324 |
+| CLI `session list`, `panel status` | 430, 430 | 420, 420 |
+| CLI `today`, `scan-citations`, `apply-markers`, `pending list` | 535, 500, 514, 431 | equal |
+| CLI `scan-inline`, `repair-lane`, `page-dedup`, `writes` | 539, 571, 405, 408 | 538, 570, 404, 407 |
+| CLI `doctor`, `digest`, `links`, `upgrade`, `hygiene`, `dream` | 1114, 654, 632, 736, 765, 926 | 1112, 653, 630, 734, 763, 925 |
+| CLI `note-lifecycle move`, applied (route test) | 711 | 707 |
+| CLI `session submit`, `session approve`, `panel submit` (route test) | 430, 430, 430 | 434, 434, 434 (accepted load, design Decision 10 item 7) |
+| Hooks `active-inject`, `session-capture`, `subagent-inject` (after a tool, at a sub-agent start) | 988, 669, 687, 733 | 987, 667, 685, 732 |
+| Hooks `gap-promote`, `nav-inject`, `neighbour-updates`, `recall-inject` | 557, 542, 574, 562 | 555, 540, 572, 560 |
+| Hooks `pulse-reply`, `pulse-session-end`, `stop-log-guardrail`, `view-render` | 550, 541, 526, 503 | 549, 540, 525, 502 |
+| The other twelve hooks | 74 to 271 | equal |
+
+No route and no hook loads more files than on the base except the three session and panel branches. The files gained are the policy door's eager closure (the door, `open.ts`, `safeguard.ts`, `protect-targets.ts`) at those three, and `src/mcp/rule-claims-operations.ts`, from which the tools obtain the groups, at `brain_note_lifecycle` and at the submit and approve branches of `brain_write_session`, whose totals fall. `tests/cli/notes-routes.test.ts` pins the three branches and the applied move at their head figures and at most 4 files above their base.
+
+The pins of the rules and link graph routes (`tests/cli/rules-door.test.ts`, `tests/mcp/rules-door.test.ts`, `tests/cli/link-graph-routes.test.ts`, `tests/mcp/link-graph-routes.test.ts`) and of every hook (`tests/hooks/hook-load-pins.test.ts`) are set to the head figures. Each of the 58 pins equals its figure: with every pin lowered by one, all 58 route and hook load tests fail.
+
+## Time
+
+The complete `brain panel submit` of one persona step, each run against a fresh copy of the rules output fixture, median of fifteen after one warm-up, measured twice on each tree: base 99.0 and 98.4 milliseconds, head 101.5 and 99.8.
+
+## Policy values and the configuration of a session commit
+
+The envelopes that read policy operations from their caller refuse a missing value, and one without a member they read, with a `TypeError` naming the member before any read or write (design Decision 10 item 10). `tests/core/brain/notes/policy-operations-required.test.ts` holds one case per envelope and member, each comparing every file of the temporary root before and after, and the case that a fault the policy value raises in the path check stays that fault. `tests/mcp/brain-write-session-config.test.ts` starts the tool with a configuration whose store declares a write binding while the default configuration resolves none, and shows that approve and submit both refuse the target outside it. Controls in a disposable copy of the tree: with the approve branch reading the default configuration again, the approve case fails; with the guard of `createNote`, the guard of `approveSession` and the rethrow of the path check removed, the 10 cases of those three fail. With the default schema version of the configuration raised by one, the template revision hash guard fails, with four further cases of its file.
+
+These checks and the input objects of the session functions add no file to any load point: they lie in files those functions already load.
+
+## The reach census
+
+The census search resolves a call `policy.<member>(` of a member of the policy handle's operation groups or of `RulePolicyPort` to the function the member names by type, as it already did for the claims operations. Against the same tree with that rule switched off, 26 rows change: the decision ledger append keeps its 21 handlers (0 without the rule), and 25 rows gain handlers or `caller:` reads on chains through policy operations taken from a caller, such as `carryOverBrainSetting` and `resolveWriteApprovalLane` (the settings commit, the config write, the store writes and the state moves). Rows with no handler ancestor: 256 with the rule, 257 without; the table is byte for byte the committed one. The fixture case "a policy operation called on the policy a caller passes is the edge of the import it replaces" fails with the rule switched off and passes with it. The rule stands beside the two the search already held, each with its own fixture cases: with the port calls read line by line, only the case of a claims operation split across a line break fails; with the reading of the rules handle removed, the cases of the opener forms and the header count fail.
+
+## Records
+
+`bun run boundaries:update -- --base HEAD` (entries removed only), `bun run scripts/pack-manifest.ts --write` (the two files lowered into `core/paths` leave the list), `bun run catalog:build` and `bun run sync-plugin-mirrors` (no change). The derived `allow` lists of `scripts/catalogue/measure.py fill` equal those of `docs/module-catalogue.json`, and both catalogue forms agree. A build of the OpenClaw bundle with Bun 1.4.4, the version the continuous integration pins, gives the bytes of `openclaw/index.js`, which holds the lowered facts.
+
+# The rules and claims operations of notes
+
+Measured with Bun 1.5.0 by the same scripts, against the tree that holds the policy context of notes. The fixture of the traced commands also holds a note with a feedback marker, two duplicate preferences and a configured note folder, so that the commands reach their operations.
+
+## Inner imports
+
+`boundaries/baseline/core/brain/notes.jsonl` held 40 D1 entries whose file lies in the module and holds one: `write-session/engine.ts` to `src/core/claims/schema-pack.ts` (design Decision 12 item 9). In a trial of this part that took the schema pack from the claims door, `brain session submit`, `brain session approve` and `brain panel submit` loaded 502 files against 434.
+
+## Loads of this part
+
+`bun run boundaries:measure -- --compare` prints `load points 384 added 0 removed 0 findings 0`. Of the 384 points, 0 grew and 290 shrank (largest: `src/cli/brain/verbs/page-dedup.ts` and `lifecycle.ts` by 42 files, `actions.ts` by 41; the claims door by 30).
+
+| Route or hook | Base | Head |
+| --- | --- | --- |
+| CLI `brain note`; MCP `brain_note` | 463; 1665 | 460; 1660 |
+| MCP `brain_create_note`, `brain_append_note`, `brain_write_batch` | 1691 each | 1688 each |
+| MCP `brain_note_lifecycle`, `brain_scaffold_stub`, `brain_write_session`, `brain_writes` | 1668, 1667, 1667, 1667 | 1665, 1662, 1662, 1662 |
+| CLI `note-lifecycle move` and `move-folder`, applied | 707, 707 | 699, 699 |
+| CLI `session submit`, `session approve`, `panel submit` | 434 each | 427 each |
+| CLI `scan-inline`, `apply-markers` | 538, 514 | 538, 486 |
+| CLI `pending list`, `pending list --lane notes`, `pending apply` of a `sig-` id | 431, 431, 431 | 428, 403, 433 (accepted load, design Decision 12 item 8) |
+| CLI `pending apply` of a page, `pending reject` of a page, `pending apply --dry-run` | 431, 431, 431 | 408, 408, 403 |
+| CLI `scaffold-stub write`, `writes` | 525, 407 | 504, 403 |
+| CLI `page-dedup`, `page-dedup --apply` | 404, 404 | 333, 404 |
+| CLI `repair-lane`, `inbox-drain`, `hygiene scan`, `lifecycle correct` | 570, 628, 763, 541 | 562, 611, 752, 529 |
+| CLI `doctor`, `doctor --repair`, `health`, `trigger scan` | 1112, 1112, 1083, 1090 | equal |
+| CLI `status`, `summary`, `vitals` | 1160, 1130, 1042 | 1158, 1128, 1039 |
+| CLI `today`, `scan-citations`, `tension scan`, `tension list` | 535, 500, 518, 466 | 517, 474, 493, 436 |
+| CLI `lint`, `actions`, `validate`, `orphan-repair`, `digest`, `dead-letters` | 361, 416, 406, 376, 653, 508 | 356, 371, 395, 359, 641, 508 |
+| CLI `search` with no result; MCP `brain_search` | 901; 1684 | 900; 1682 |
+| CLI `claims list`, `label list`, `import-session` | 443, 455, 473 | 421, 426, 458 |
+| MCP `brain_doctor`, `brain_tension`, `brain_brief`, `brain_claims` | 1691, 1691, 1691, 1690 | 1688, 1689, 1689, 1685 |
+| MCP `brain_trigger` `list`, `history`, `dismiss`, `scan` | 1689 each | 1660, 1660, 1660, 1686 |
+| MCP `brain_hygiene` `archive_get`, `scan`, `refresh`, `apply` | 1689 each | 1660, 1660, 1684, 1686 |
+| MCP `brain_scaffold_stub` `list`, `write`; `brain_ingest_source`; `brain_file_context` | 1665, 1689; 1689; 1682 | 1660, 1687; 1684; 1680 |
+| Hooks `active-inject`, `session-capture`, `subagent-inject` (after a tool, at a sub-agent start) | 987, 667, 685, 732 | 980, 663, 681, 719 |
+| Hooks `gap-promote`, `nav-inject`, `neighbour-updates`, `recall-inject` | 555, 540, 572, 560 | 552, 538, 571, 559 |
+| Hooks `pulse-reply`, `pulse-session-end`, `stop-log-guardrail`, `view-render` | 549, 540, 525, 502 | 544, 536, 522, 498 |
+| The other twelve hooks | 74 to 271 | 74 to 268, none above its base |
+
+`brain pending apply` of a `sig-` id is the one traced route that grew. The operations of `brain_trigger` and `brain_hygiene`, a stub write, a source ingest and a file context are traced with arguments they accept, each to a completed answer, except `dismiss`, which names an absent trigger. Each route also answers with the same standard output and exit code on both trees, apart from the times, record ids and index paths two runs differ by. The pins of the notes, rules and link graph routes and of every hook are set to the head figures.
+
+## On the portability seams
+
+The seams part of `portability-module` lowers the session codec and the knowledge pack stamp read into `core/text` and deletes five files. Measured again on the tree that holds both, against the tree with that part and without this one; the pins are set to these figures, and the tables above stay as the figures of the earlier base.
+
+| Route or hook | Base | Head |
+| --- | --- | --- |
+| CLI rules commands, in the order of `specs/rules-light-door/spec.md` | 536, 369, 398, 537, 527, 369, 538, 518, 339, 414, 548, 400, 532 | 531, 364, 394, 532, 515, 364, 522, 513, 336, 410, 543, 397, 515 |
+| MCP rules tools, in the same order | 1664, 1663, 1686, 1662, 1662, 1705, 1668, 1662 | 1659, 1658, 1681, 1657, 1657, 1700, 1663, 1657 |
+| CLI `brain note`; MCP `brain_note` | 461, 1660 | 458, 1655 |
+| CLI `note-lifecycle move`, `session submit`, `scan-inline`, `apply-markers`, `page-dedup --apply` | 704, 434, 535, 512, 402 | 696, 427, 535, 485, 402 |
+| CLI `pending list`, `pending list --lane notes`, `pending apply` of a page, of a `sig-` id, as a preview | 430, 430, 430, 430, 430 | 427, 403, 408, 432, 403 |
+| CLI `bridges accept`, `moc-audit`, `inbox-drain` | 701, 451, 624 | 686, 448, 607 |
+| MCP `brain_trigger` `list` and `scan`, `brain_hygiene` `scan` and `apply` | 1684, 1684, 1684, 1684 | 1655, 1681, 1655, 1681 |
+| MCP `brain_scaffold_stub` `write`, `brain_ingest_source`, `brain_file_context` | 1684, 1684, 1677 | 1682, 1679, 1675 |
+| Hooks `active-inject`, `session-capture`, `subagent-inject` (after a tool, at a sub-agent start) | 982, 663, 680, 727 | 975, 659, 676, 714 |
+
+`brain pending apply` of a `sig-` id stays the one traced route that grows, by 2 files. The opener names 77 files and its 20 groups hold 305 members: the 322 the rule lifecycle door exported or gained, without the ten and the two names lowered by the notes changes and without the five codec names.
+
+## Times of this part
+
+Complete operation, interleaved runs of both trees against fresh copies of the fixture, median of 20 after 2 warm-up runs, two batches, in milliseconds.
+
+| Command | Base | Head |
+| --- | --- | --- |
+| `brain note` | 84.8, 85.0 | 85.6, 85.3 |
+| `brain today` | 93.5, 94.6 | 93.6, 94.0 |
+| `brain apply-markers` | 85.0, 84.9 | 84.3, 84.6 |
+| `brain scan-inline` | 99.6, 99.3 | 102.4, 102.9 |
+| `brain pending list` | 76.0, 75.7 | 78.2, 78.1 |
+| `brain pending apply --dry-run` | 73.3, 73.7 | 77.2, 77.5 |
+
+The last three belong to the module and are not hot. `scan-inline` and `pending list` load the rules groups at the demand point, 2.2 to 3.6 milliseconds. The preview of `pending apply` loads no group and fewer files than the base (403 against 430); the cause of its 4 milliseconds was not isolated.
+
+## Refusals of this part
+
+`tests/core/brain/notes/rules-operations-required.test.ts` holds a case per entry and member for 27 entries, and the widened `policy-operations-required.test.ts` the new members of the note writers; each compares every file under the temporary root before and after.
+
+## The reach census of this part
+
+The census search resolves the members the notes ports pick from a rules group or the claims door. Against the search of the base tree every row keeps its handlers and none loses one; the composers join the lists, and 256 rows have no handler ancestor on both. With the new rule switched off, 17 rows change and the fixture case fails; with the reading of members passed on as values removed, the same case fails.

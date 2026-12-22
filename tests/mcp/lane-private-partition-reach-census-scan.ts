@@ -39,7 +39,37 @@
  * a function of that name in the file (or its imports) when there is one,
  * and a function passed as a value (an argument, a property value, an
  * assigned value) whose name is a statically known function is an edge to
- * it, as if called there. The census reads more decisions than there are
+ * it, as if called there. A rule writer calls the claims operations its
+ * caller supplies on the `policy` it receives (`opts.policy.listDeadEnds(...)`,
+ * the members of `RuleClaimsPort` in `src/core/rules/claims-port.ts`): such a
+ * call resolves to the member of that name the claims opener forwards, the
+ * same edge as the static import it replaces. The policy operations a
+ * caller supplies on the same `policy` resolve the same way: a member of
+ * an operation group of `src/core/brain/policy/open.ts` declared
+ * `<member>: typeof import("<file>").<name>`, or a member of
+ * `RulePolicyPort` declared `<member>: <Group>["<groupMember>"]`, stands
+ * for the function `<name>` of `<file>`, so `policy.checkWriteBinding(...)`
+ * is the edge of the import of the write binding it replaces. The rules
+ * and claims operations a notes writer reads from the same `policy` are
+ * named by the ports of `src/core/brain/notes/note-walk.ts`: a member of
+ * `Pick<Rules<Name>Group, "<member>">` is the member the rules opener
+ * forwards, and one of `Pick<Claims<Name>Group, "<member>">` the member the
+ * claims opener forwards. Such a member passed on as a
+ * value (`host: { writePreference: policy.writePreference }`) counts as a
+ * call, like every other function passed as a value. A handle of the
+ * rules door or the claims door taken in one
+ * of the followed forms of `tests/helpers/opener-forms.ts` (a group
+ * bound to a name, destructured, reached through the door or a handle, or
+ * a member called inline) is a namespace of the opener beside the door,
+ * whose member `name: mod.member` of a module it loads by a literal
+ * dynamic import forwards that name, so `rules.<name>` resolves to the
+ * function its file defines. Any other use of the opener, a handle read
+ * as a whole value, a member the opener does not define (read on a
+ * bound group, destructured or called inline) and a
+ * line of an opener's member block that is no member line fail the
+ * census with the file and the line, because a use the census cannot
+ * follow would drop the edges above it in silence. The census reads more
+ * decisions than there are
  * (a read after the write, or one deciding another entry, is listed too);
  * every listed read is judged by hand in the table's class and note.
  *
@@ -49,7 +79,10 @@
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+
+import { openerForms, openerRefusalMessage, type DoorOpener } from "../helpers/opener-forms.ts";
+import { lexSource, type LexedSource } from "../helpers/source-lexer.ts";
 
 /** Where the search runs: the repository and its `src/` folder. */
 export interface CensusRoots {
@@ -59,6 +92,9 @@ export interface CensusRoots {
 
 const REPO = resolve(import.meta.dir, "..", "..");
 const ROOTS: CensusRoots = { repo: REPO, src: join(REPO, "src") };
+
+/** A file's path relative to the repository, with forward slashes on every platform. */
+const repoRelative = (file: string): string => relative(REPO, file).split(sep).join("/");
 
 /** The durable write primitives the census searches for. */
 export const WRITE_PRIMITIVES = [
@@ -139,6 +175,9 @@ function source(path: string): string {
   return t;
 }
 
+/** Whether a module specifier is relative to its importer. */
+const RELATIVE_SPEC = /^\.{1,2}\//;
+
 /** The source file a relative module specifier of `from` names, or null. */
 function moduleFile(from: string, spec: string): string | null {
   const target = resolve(dirname(from), spec);
@@ -149,6 +188,11 @@ function moduleFile(from: string, spec: string): string | null {
     // A type-only or generated import that is not a source file.
     return null;
   }
+}
+
+/** The source file a relative specifier of `from` names; a package specifier resolves to null. */
+function relativeModuleFile(from: string, spec: string): string | null {
+  return RELATIVE_SPEC.test(spec) ? moduleFile(from, spec) : null;
 }
 
 /**
@@ -233,6 +277,18 @@ const codeOf = (line: string): string =>
   line.replace(/\/\/.*$/, "").replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""');
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A capture of a match on the code view, read from the same offsets of the comment-free view. */
+function literalGroup(views: LexedSource, match: RegExpMatchArray, group: number): string {
+  const span = match.indices?.[group];
+  if (span === undefined) throw new Error(`a lexical match has no capture group ${group}`);
+  return views.withoutComments.slice(span[0], span[1]);
+}
+
+/** The 0-based line that `index` sits on in `text`. */
+function lineAtIndex(text: string, index: number): number {
+  return text.slice(0, index).split("\n").length - 1;
+}
 
 /**
  * The spellings of `names` in one file: each name itself, and the other
@@ -373,16 +429,38 @@ function spellingsIn(file: string, names: ReadonlyArray<string>): Spellings {
   return { names, alias };
 }
 
+/** A call of a member on `policy`, whitespace and line breaks allowed around the dot. */
+const PORT_CALL = /(?<![A-Za-z0-9_$])policy\s*\.\s*([A-Za-z0-9_$]+)\s*\(/g;
+
+/** A member of `policy` used as a value, in every value position a name is read in and before the `:` of a ternary, wrapped or not. */
+const PORT_VALUE = new RegExp(
+  `${VALUE_HEAD}(?:[A-Za-z0-9_$]+\\s*\\.\\s*)*policy\\s*\\.\\s*([A-Za-z0-9_$]+)(?:${VALUE_TAIL}|\\s*(?=:))`,
+  "gm",
+);
+
+/** The members destructured from `policy`, typed or not: `const { a, b: c }: T = opts.policy;`. */
+const PORT_DESTRUCTURE =
+  /\{([^{}]*)\}\s*(?::[^=;]+)?=\s*(?:[A-Za-z0-9_$]+\s*\.\s*)*policy\s*(?=[;,)]|$)/gm;
+
 /** The names a function's code lines call: plain names and `ns.name` pairs. */
-function calledNames(lines: ReadonlyArray<string>, fn: Fn): { plain: Set<string>; ns: string[] } {
+function calledNames(
+  lines: ReadonlyArray<string>,
+  fn: Fn,
+): { plain: Set<string>; ns: string[]; port: Set<string> } {
   const plain = new Set<string>();
   const ns: string[] = [];
+  const port = new Set<string>();
+  const codes: string[] = [];
+  // The lines inside the function's own body, where a value is read.
+  const body: string[] = [];
   // The declaration line too (a one-line function calls there); the name
   // it declares is not a call of itself.
   for (let i = fn.start; i < fn.end; i++) {
     const line = lines[i]!;
     if (isComment(line)) continue;
     const code = codeOf(line);
+    codes.push(code);
+    if (i < fn.bodyEnd) body.push(code);
     for (const m of code.matchAll(/(?<![A-Za-z0-9_$])([A-Za-z0-9_$]+)\s*(?:<[^>]*>)?\(/g)) {
       if (i === fn.start && m[1] === fn.name) continue;
       plain.add(m[1]!);
@@ -397,7 +475,190 @@ function calledNames(lines: ReadonlyArray<string>, fn: Fn): { plain: Set<string>
       else ns.push(`${m[1]!}.${m[2]}`);
     }
   }
-  return { plain, ns };
+  // A member of the caller's port called on the `policy` the function
+  // receives, read over the joined code so a call the formatter splits
+  // before its `.member(` still counts.
+  for (const m of codes.join("\n").matchAll(PORT_CALL)) port.add(m[1]!);
+  const values = body.join("\n");
+  for (const m of values.matchAll(PORT_VALUE)) port.add(m[1]!);
+  for (const m of values.matchAll(PORT_DESTRUCTURE)) {
+    for (const member of m[1]!.split(",")) {
+      const name = /^\s*([A-Za-z0-9_$]+)/.exec(member)?.[1];
+      if (name !== undefined) port.add(name);
+    }
+  }
+  return { plain, ns, port };
+}
+
+/** A block or line comment of an interface body. */
+const COMMENT = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+
+/**
+ * The members the interface `name` declares in `text`, comments removed.
+ * A file that holds the port in another form is refused, so no change of
+ * the declaration empties the port unseen.
+ */
+function portMembers(text: string, name: string): string[] {
+  const body = new RegExp(`^export interface ${name} \\{\\n([\\s\\S]*?)^\\}`, "m").exec(text)?.[1];
+  if (body === undefined) {
+    throw new Error(`no "export interface ${name} {" the census can follow`);
+  }
+  return body
+    .replace(COMMENT, "")
+    .split(";")
+    .map((member) => member.trim())
+    .filter((member) => member !== "");
+}
+
+/**
+ * The claims operations a rule writer reads from its caller: the members
+ * of `RuleClaimsPort` (`readonly <name>: Claims<Name>Group["<name>"];`),
+ * none when the tree holds no such port. A member written in any other
+ * form is refused, so no declaration drops an edge unseen.
+ */
+function claimsPortOf(src: string): ReadonlySet<string> {
+  let text: string;
+  try {
+    text = readFileSync(join(src, "core", "rules", "claims-port.ts"), "utf8");
+  } catch {
+    return new Set();
+  }
+  const members = new Set<string>();
+  for (const declared of portMembers(text, "RuleClaimsPort")) {
+    const m = /^readonly\s+([A-Za-z0-9_$]+)\s*:\s*Claims[A-Za-z]+Group\[\s*"\1"\s*,?\s*\]$/.exec(
+      declared,
+    );
+    if (m === null) {
+      throw new Error(`the claims port member "${declared}" names no member the census can follow`);
+    }
+    members.add(m[1]!);
+  }
+  return members;
+}
+
+/** A policy operation a caller supplies: the policy file and the function it stands for. */
+interface PolicyMember {
+  readonly file: string;
+  readonly name: string;
+}
+
+/**
+ * The policy operations a caller supplies on `policy`, by member name: the
+ * members of the operation groups of the policy handle that name their
+ * function by type (`<member>: typeof import("./<file>").<name>;`), and the
+ * members of `RulePolicyPort` that name a group member
+ * (`readonly <member>: <Group>["<groupMember>"];`). A group member that
+ * wraps its function names it by its return type
+ * (`<member>: (...) => ReturnType<typeof import("./<file>").<name>>;`). A
+ * port member that resolves to no function is refused, so no declaration
+ * form drops an edge unseen. Empty when the tree holds no policy handle.
+ */
+function policyPortOf(src: string): ReadonlyMap<string, PolicyMember> {
+  const dir = join(src, "core", "brain", "policy");
+  let declarations: string;
+  try {
+    declarations = readFileSync(join(dir, "open.ts"), "utf8");
+  } catch {
+    return new Map();
+  }
+  const out = new Map<string, PolicyMember>();
+  const typed =
+    /^\s+(?:readonly\s+)?([A-Za-z0-9_$]+)\s*:\s*typeof\s+import\(\s*"(\.{1,2}\/[^"]+)"\s*\)\.([A-Za-z0-9_$]+)\s*;/gm;
+  for (const m of declarations.matchAll(typed)) {
+    out.set(m[1]!, { file: resolve(dir, m[2]!), name: m[3]! });
+  }
+  const wrapped =
+    /^\s+(?:readonly\s+)?([A-Za-z0-9_$]+)\s*:\s*\([^()]*\)\s*=>\s*ReturnType<\s*typeof\s+import\(\s*"(\.{1,2}\/[^"]+)"\s*\)\.([A-Za-z0-9_$]+)\s*>\s*;/gm;
+  for (const m of declarations.matchAll(wrapped)) {
+    out.set(m[1]!, { file: resolve(dir, m[2]!), name: m[3]! });
+  }
+  const aliased = /^readonly\s+([A-Za-z0-9_$]+)\s*:\s*Policy[A-Za-z]*Group\["([A-Za-z0-9_$]+)"\]$/;
+  for (const declared of portMembers(declarations, "RulePolicyPort")) {
+    const m = aliased.exec(declared);
+    const target = m === null ? undefined : out.get(m[2]!);
+    if (m === null || target === undefined) {
+      throw new Error(
+        `the policy port member "${declared}" names no function the census can follow`,
+      );
+    }
+    if (!out.has(m[1]!)) out.set(m[1]!, target);
+  }
+  return out;
+}
+
+/** The rules and claims operations a notes writer reads from its caller, by the door that serves them. */
+interface NotesPort {
+  readonly rules: ReadonlySet<string>;
+  readonly claims: ReadonlySet<string>;
+}
+
+/** A `Pick` of a rules group or a claims group in the notes ports, with its raw member list. */
+const NOTES_PORT_PICK = /Pick<\s*(Rules|Claims)[A-Za-z]+Group\s*,\s*([^>]*)>/g;
+
+/** One quoted member name of a notes port `Pick` list. */
+const NOTES_PORT_MEMBER = /"([A-Za-z0-9_$]+)"/g;
+
+/** The whitespace and optional union before, between or after the members of a notes port list. */
+const NOTES_PORT_MEMBER_SEPARATOR = /^[ \t\r\n]*(?:\|[ \t\r\n]*)?$/;
+
+/** The optional trailing comma and whitespace after the members of a notes port list. */
+const NOTES_PORT_MEMBER_TAIL = /^[ \t\r\n]*(?:\|[ \t\r\n]*)?,?[ \t\r\n]*$/;
+
+/** A rules group or a claims group, or the module of either door, named in the notes ports. */
+const NOTES_PORT_SOURCE =
+  /(?:Rules|Claims)[A-Za-z]+Group|import\(\s*"[^"]*\/(?:rules|claims)\/index\.ts"/;
+
+/**
+ * The member names of a notes port `Pick` list, or null when the list holds
+ * anything but quoted names separated by optional unions, whitespace and a
+ * trailing comma.
+ */
+function notesPortMembers(list: string): string[] | null {
+  const names: string[] = [];
+  let cursor = 0;
+  for (const m of list.matchAll(NOTES_PORT_MEMBER)) {
+    const gap = list.slice(cursor, m.index);
+    if (!NOTES_PORT_MEMBER_SEPARATOR.test(gap)) return null;
+    names.push(m[1]!);
+    cursor = m.index + m[0].length;
+  }
+  if (names.length === 0) return null;
+  return NOTES_PORT_MEMBER_TAIL.test(list.slice(cursor)) ? names : null;
+}
+
+/**
+ * The members the port types of `note-walk.ts` pick from a rules group or
+ * a claims group. A group is named there by a `Pick` with literal member
+ * names only; any other form is refused, so none drops an edge unseen.
+ */
+function notesPortOf(src: string): NotesPort {
+  const rules = new Set<string>();
+  const claims = new Set<string>();
+  let declarations: string;
+  try {
+    declarations = readFileSync(
+      join(src, "core", "brain", "notes", "note-walk.ts"),
+      "utf8",
+    ).replace(COMMENT, "");
+  } catch {
+    return { rules, claims };
+  }
+  const rest = declarations
+    .replace(/^import type \{[^}]*\} from "[^"]+";$/gm, "")
+    .replace(NOTES_PORT_PICK, (whole, _source: string, list: string) =>
+      notesPortMembers(list) === null ? whole : "",
+    );
+  for (const m of declarations.matchAll(NOTES_PORT_PICK)) {
+    const members = notesPortMembers(m[2]!);
+    if (members === null) continue;
+    const into = m[1] === "Claims" ? claims : rules;
+    for (const member of members) into.add(member);
+  }
+  const unread = NOTES_PORT_SOURCE.exec(rest);
+  if (unread !== null) {
+    throw new Error(`the notes ports name ${unread[0]} in a form the census does not follow`);
+  }
+  return { rules, claims };
 }
 
 /** A name, or a `ns.name` pair, passed as a value. */
@@ -410,12 +671,227 @@ const VALUE_NAME = new RegExp(
  * The names a module binds by a literal dynamic import it destructures:
  * `const { a, b: c } = await import("./x.ts")`, bound like a named import.
  */
-const DESTRUCTURED_IMPORT =
-  /\{\s*([^{}]*\S)\s*\}\s*=\s*await\s+import\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g;
+const DESTRUCTURED_IMPORT = /\{\s*([^{}]*\S)\s*\}\s*=\s*await\s+import\(\s*["']([^"']+)["']\s*\)/dg;
 
 /** A literal dynamic import bound to a name: `const door = await import("./x.ts")`. */
 const DYNAMIC_NAMESPACE =
-  /const\s+([A-Za-z0-9_$]+)\s*=\s*await\s+import\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g;
+  /const\s+([A-Za-z0-9_$]+)\s*=\s*await\s+import\(\s*["']([^"']+)["']\s*\)/dg;
+
+/** The modules an opener loads together: `const [a, b] = await Promise.all([import("./a.ts"), import("./b.ts")])`. */
+const PROMISE_ALL_IMPORTS = /const\s*\[([^\]]*)\]\s*=\s*await\s+Promise\.all\(\[([^[\]]*)\]\)/dg;
+/** One literal dynamic import inside a Promise.all list. */
+const PROMISE_ALL_IMPORT = /import\(\s*["']([^"']+)["']\s*\)/g;
+/** The whitespace before the first import of a Promise.all list. */
+const IMPORT_LIST_LEAD = /^[ \t\r\n]*$/;
+/** The comma and whitespace after an import of a Promise.all list. */
+const IMPORT_LIST_GAP = /^[ \t\r\n]*(?:,[ \t\r\n]*)?$/;
+
+/**
+ * The specifiers of a Promise.all list whose items are all literal dynamic
+ * imports separated by commas, or null when the list holds anything else.
+ */
+function promiseAllImportSpecifiers(list: string): string[] | null {
+  const matches = [...list.matchAll(PROMISE_ALL_IMPORT)];
+  if (matches.length === 0) return null;
+  let cursor = 0;
+  for (const m of matches) {
+    const gap = list.slice(cursor, m.index);
+    if (!(cursor === 0 ? IMPORT_LIST_LEAD : IMPORT_LIST_GAP).test(gap)) return null;
+    cursor = m.index + m[0].length;
+  }
+  return IMPORT_LIST_GAP.test(list.slice(cursor)) ? matches.map((m) => m[1]!) : null;
+}
+
+/** A member of a loaded module on one line: `writeSignal: signal.writeSignal,`. */
+const MEMBER_LINE =
+  /^\s*([A-Za-z_$][A-Za-z0-9_$]*):\s*([A-Za-z_$][A-Za-z0-9_$]*)\.([A-Za-z_$][A-Za-z0-9_$]*),?\s*$/;
+/** A member the formatter wrapped: its name alone on the line, the module's name on the next. */
+const MEMBER_HEAD = /^\s*([A-Za-z_$][A-Za-z0-9_$]*):\s*$/;
+const MEMBER_TAIL = /^\s*([A-Za-z_$][A-Za-z0-9_$]*)\.([A-Za-z_$][A-Za-z0-9_$]*),?\s*$/;
+/** The member block an opener returns: from `return {` to its closing brace. */
+const MEMBER_BLOCK_OPEN = /^\s*return\s*\{\s*$/;
+const MEMBER_BLOCK_CLOSE = /^\s*\};?\s*$/;
+/** The handle itself, an object literal of group methods. */
+const HANDLE_LITERAL =
+  /^\s*(?:return\s*\{|(?:const\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?::[^=]+)?=\s*)\{)\s*$/;
+
+/** The defect of an opener with no member block nested in a handle object literal the census can read. */
+const NO_MEMBER_BLOCK = "no member block nested in a handle object literal the census can read";
+
+/** The handle object literal of an opener: its 0-based line, indentation and count at that indentation. */
+interface HandleLiteral {
+  readonly line: number;
+  readonly depth: number;
+  readonly count: number;
+}
+
+/** The shallowest handle object literal among `lines`, or null when there is none. */
+function handleLiteralOf(lines: ReadonlyArray<string>): HandleLiteral | null {
+  let line = -1;
+  let depth = Number.POSITIVE_INFINITY;
+  let count = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i]!;
+    if (!HANDLE_LITERAL.test(text)) continue;
+    const indent = text.length - text.trimStart().length;
+    if (indent < depth) {
+      depth = indent;
+      line = i;
+      count = 1;
+    } else if (indent === depth) count += 1;
+  }
+  return line < 0 ? null : { line, depth, count };
+}
+
+/** The 0-based line range of one group method inside the handle literal, both ends inclusive. */
+interface LineRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Whether `line` lies in `range`, both ends inclusive. */
+const inRange = (range: LineRange, line: number): boolean =>
+  line >= range.start && line <= range.end;
+
+/** The brace balance of one line of the code view. */
+const braceDelta = (line: string): number =>
+  (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0);
+
+/** The line ranges of the group methods directly inside the handle literal. */
+function openerMethodRanges(code: string, handle: HandleLiteral): LineRange[] {
+  const lines = code.split("\n");
+  let depth = braceDelta(lines[handle.line] ?? "");
+  const ranges: LineRange[] = [];
+  let start: number | null = null;
+  for (let i = handle.line + 1; i < lines.length; i++) {
+    const before = depth;
+    depth += braceDelta(lines[i]!);
+    if (start === null) {
+      if (before === 1 && depth > 1) start = i;
+    } else if (depth === 1) {
+      ranges.push({ start, end: i });
+      start = null;
+    }
+  }
+  if (start !== null) ranges.push({ start, end: lines.length - 1 });
+  return ranges;
+}
+
+/** A member of a loaded module that a file returns, by the line it is written on. */
+interface OpenerMember {
+  readonly name: string;
+  readonly module: string;
+  readonly member: string;
+  readonly line: number;
+}
+
+/** The members a file returns from the modules it loads: `name: mod.member,`, on one line or wrapped on two. */
+function openerMembers(code: string): OpenerMember[] {
+  const out: OpenerMember[] = [];
+  const lines = code.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = MEMBER_LINE.exec(lines[i]!);
+    if (line !== null) {
+      out.push({ name: line[1]!, module: line[2]!, member: line[3]!, line: i });
+      continue;
+    }
+    const head = MEMBER_HEAD.exec(lines[i]!);
+    const tail = head === null ? null : MEMBER_TAIL.exec(lines[i + 1] ?? "");
+    if (head === null || tail === null) continue;
+    out.push({ name: head[1]!, module: tail[1]!, member: tail[2]!, line: i });
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * The lines of an opener's member blocks that are no member line, each a
+ * member the census would not resolve. A member block is a `return {`
+ * nested deeper than the handle's own object literal, which holds the
+ * group methods: every line between that `return {` and the closing brace
+ * is a member on one line or wrapped on two, or the census fails on it.
+ */
+function openerMemberDefects(
+  code: string,
+): Array<{ readonly line: number; readonly form: string }> {
+  const lines = code.split("\n");
+  const defects: Array<{ line: number; form: string }> = [];
+  const handle = handleLiteralOf(lines);
+  if (handle === null) return [{ line: 0, form: NO_MEMBER_BLOCK }];
+  let checked = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!MEMBER_BLOCK_OPEN.test(lines[i]!)) continue;
+    if (lines[i]!.length - lines[i]!.trimStart().length <= handle.depth) continue;
+    checked += 1;
+    let j = i + 1;
+    for (; j < lines.length && !MEMBER_BLOCK_CLOSE.test(lines[j]!); j++) {
+      if (MEMBER_LINE.test(lines[j]!)) continue;
+      if (MEMBER_HEAD.test(lines[j]!) && MEMBER_TAIL.test(lines[j + 1] ?? "")) {
+        j += 1;
+        continue;
+      }
+      defects.push({ line: j, form: `a member written as \`${lines[j]!.trim()}\`` });
+    }
+    i = j;
+  }
+  // A handle literal the census cannot tell from its member blocks leaves blocks unchecked: the opener is refused.
+  if (checked === 0 || handle.count !== 1) defects.push({ line: 0, form: NO_MEMBER_BLOCK });
+  return defects;
+}
+
+/** A module bound by a local name in one opener method, and the line that bound it. */
+interface BoundModule {
+  readonly file: string;
+  readonly line: number;
+}
+
+/** One opener group method's local bindings. */
+interface OpenerMethodScope {
+  readonly range: LineRange;
+  readonly bindings: Map<string, BoundModule>;
+}
+
+/**
+ * The local module bindings of each opener group method, each method in
+ * its own scope so two methods may reuse a local name. A local bound to two
+ * modules in one method is refused with both lines.
+ */
+function openerMethodScopes(views: LexedSource, file: string, label: string): OpenerMethodScope[] {
+  const handle = handleLiteralOf(views.code.split("\n"));
+  if (handle === null) return [];
+  const scopes = openerMethodRanges(views.code, handle).map((range) => ({
+    range,
+    bindings: new Map<string, BoundModule>(),
+  }));
+  const bind = (line: number, local: string, target: string): void => {
+    const scope = scopes.find(({ range }) => inRange(range, line));
+    if (scope === undefined) return;
+    const previous = scope.bindings.get(local);
+    if (previous !== undefined && previous.file !== target) {
+      throw new Error(
+        `${repoRelative(file)}:${line + 1}: the ${label} opener binds ${local} to two modules in one method (lines ${previous.line + 1} and ${line + 1})`,
+      );
+    }
+    scope.bindings.set(local, { file: target, line });
+  };
+  for (const m of views.code.matchAll(PROMISE_ALL_IMPORTS)) {
+    const specs = promiseAllImportSpecifiers(literalGroup(views, m, 2));
+    if (specs === null) continue;
+    const locals = m[1]!.split(",").map((x) => x.trim());
+    // Every import keeps its position, so a package import binds its local to nothing.
+    const line = lineAtIndex(views.code, m.index!);
+    locals.forEach((local, i) => {
+      const spec = specs[i];
+      const target = spec === undefined ? null : relativeModuleFile(file, spec);
+      if (target !== null) bind(line, local, target);
+    });
+  }
+  for (const m of views.code.matchAll(DYNAMIC_NAMESPACE)) {
+    const target = relativeModuleFile(file, literalGroup(views, m, 2));
+    if (target !== null) bind(lineAtIndex(views.code, m.index!), m[1]!, target);
+  }
+  return scopes;
+}
 
 /** A destructuring of a bound module: `const { a, b: c } = door;`. */
 const destructureOf = (ns: string): RegExp =>
@@ -447,6 +923,12 @@ interface ModuleLinks {
   readonly reexports: Map<string, { file: string; name: string }>;
   /** Modules re-exported whole (`export * from`). */
   readonly stars: string[];
+  /** A member of an opener called inline in this file, with its door and its 0-based line. */
+  readonly inline: ReadonlyArray<{
+    readonly door: LightDoor;
+    readonly member: string;
+    readonly line: number;
+  }>;
 }
 
 /** Bind the names of one import or re-export list of `target` into `into`. */
@@ -467,47 +949,123 @@ const bind = (
   }
 };
 
-function linksOf(file: string): ModuleLinks {
+/** A door whose handle the census follows, with the opener file beside it. */
+interface LightDoor {
+  readonly label: string;
+  readonly opener: string;
+  /** The door's file. */
+  readonly door: string;
+  /** The file that declares the opener and forwards the members. */
+  readonly open: string;
+}
+
+/** The light doors under `src/core`, by the name of their opener. */
+function lightDoorsOf(src: string): { readonly rules: LightDoor; readonly claims: LightDoor } {
+  const doorOf = (label: string, opener: string): LightDoor => ({
+    label,
+    opener,
+    door: join(src, "core", label, "index.ts"),
+    open: join(src, "core", label, "open.ts"),
+  });
+  return { rules: doorOf("rules", "openRules"), claims: doorOf("claims", "openClaims") };
+}
+
+/**
+ * The names `file` binds, `doors` being the light doors; a use of an
+ * opener the census cannot follow throws.
+ */
+function linksOf(file: string, doors: ReadonlyArray<LightDoor>): ModuleLinks {
   const src = source(file);
+  const own = doors.find((d) => d.open === file);
   const imports = new Map<string, { file: string; name: string }>();
   const namespaces = new Map<string, string>();
   const reexports = new Map<string, { file: string; name: string }>();
   const stars: string[] = [];
-  for (const m of src.matchAll(
-    /import\s+(type\s+)?\{([^}]*)\}\s*from\s*["'](\.{1,2}\/[^"']+)["']/g,
+  const views = lexSource(src);
+  // A door and its opener declare the name; every other file takes the handle in a followed form or fails.
+  const followed = doors.filter((d) => file !== d.door && file !== d.open);
+  const forms = openerForms(
+    src,
+    followed.map(({ label, opener, door }): DoorOpener => ({
+      label,
+      opener,
+      isDoor: (spec) => moduleFile(file, spec) === door,
+    })),
+  );
+  const refusals = forms.flatMap((f) => f.refusals);
+  if (refusals.length > 0) {
+    throw new Error(
+      refusals.map((refusal) => openerRefusalMessage(repoRelative(file), refusal)).join("\n"),
+    );
+  }
+  if (own !== undefined) {
+    const defects = openerMemberDefects(views.withoutComments);
+    if (defects.length > 0) {
+      throw new Error(
+        defects
+          .map((defect) =>
+            openerRefusalMessage(repoRelative(file), { label: own.label, ...defect }),
+          )
+          .join("\n"),
+      );
+    }
+  }
+  for (const m of views.code.matchAll(
+    /import\s+(type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/dg,
   )) {
-    const target = m[1] === undefined ? moduleFile(file, m[3]!) : null;
+    const target = m[1] === undefined ? relativeModuleFile(file, literalGroup(views, m, 3)) : null;
     if (target !== null) bind(imports, m[2]!, target, false);
   }
-  for (const m of src.matchAll(DESTRUCTURED_IMPORT)) {
-    const target = moduleFile(file, m[2]!);
+  for (const m of views.code.matchAll(DESTRUCTURED_IMPORT)) {
+    const target = relativeModuleFile(file, literalGroup(views, m, 2));
     if (target === null) continue;
     bindDestructuring(imports, m[1]!, target);
   }
-  for (const m of src.matchAll(
-    /import\s+\*\s+as\s+([A-Za-z0-9_$]+)\s+from\s*["'](\.{1,2}\/[^"']+)["']/g,
+  for (const m of views.code.matchAll(
+    /import\s+\*\s+as\s+([A-Za-z0-9_$]+)\s+from\s*["']([^"']+)["']/dg,
   )) {
-    const target = moduleFile(file, m[2]!);
+    const target = relativeModuleFile(file, literalGroup(views, m, 2));
     if (target !== null) namespaces.set(m[1]!, target);
   }
-  for (const m of src.matchAll(DYNAMIC_NAMESPACE)) {
-    const target = moduleFile(file, m[2]!);
+  for (const m of views.code.matchAll(DYNAMIC_NAMESPACE)) {
+    const target = relativeModuleFile(file, literalGroup(views, m, 2));
     if (target !== null) namespaces.set(m[1]!, target);
   }
+  // The groups of a handle, bound to a name or destructured: the opener forwards each member of its files.
+  followed.forEach(({ open }, i) => {
+    for (const local of forms[i]!.memberNamespaces) namespaces.set(local, open);
+    for (const [local, member] of forms[i]!.memberAliases)
+      imports.set(local, { file: open, name: member });
+  });
   for (const [ns, target] of namespaces) {
-    for (const m of src.matchAll(destructureOf(ns))) bindDestructuring(imports, m[1]!, target);
+    for (const m of views.code.matchAll(destructureOf(ns)))
+      bindDestructuring(imports, m[1]!, target);
   }
-  for (const m of src.matchAll(
-    /export\s+(type\s+)?\{([^}]*)\}\s*from\s*["'](\.{1,2}\/[^"']+)["']/g,
+  // A member `name: mod.member` resolves against the imports of its own opener method.
+  if (own !== undefined) {
+    const methodScopes = openerMethodScopes(views, file, own.label);
+    for (const member of openerMembers(views.code)) {
+      const scope = methodScopes.find(({ range }) => inRange(range, member.line));
+      const target = scope?.bindings.get(member.module);
+      if (target !== undefined) {
+        reexports.set(member.name, { file: target.file, name: member.member });
+      }
+    }
+  }
+  for (const m of views.code.matchAll(
+    /export\s+(type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']/dg,
   )) {
-    const target = m[1] === undefined ? moduleFile(file, m[3]!) : null;
+    const target = m[1] === undefined ? relativeModuleFile(file, literalGroup(views, m, 3)) : null;
     if (target !== null) bind(reexports, m[2]!, target, true);
   }
-  for (const m of src.matchAll(/export\s+\*\s+from\s*["'](\.{1,2}\/[^"']+)["']/g)) {
-    const target = moduleFile(file, m[1]!);
+  for (const m of views.code.matchAll(/export\s+\*\s+from\s*["']([^"']+)["']/dg)) {
+    const target = relativeModuleFile(file, literalGroup(views, m, 1));
     if (target !== null) stars.push(target);
   }
-  return { imports, namespaces, reexports, stars };
+  const inline = followed.flatMap((door, i) =>
+    forms[i]!.inlineMembers.map((call) => ({ door, ...call })),
+  );
+  return { imports, namespaces, reexports, stars, inline };
 }
 
 /** One function of the graph. */
@@ -522,21 +1080,31 @@ interface Node {
 }
 
 /** The call graph of `modules`: nodes by id (`<file>#<name>@<start>`) and by file and name. */
-function callGraph(modules: ReadonlyArray<string>): {
+function callGraph(
+  modules: ReadonlyArray<string>,
+  claimsPort: ReadonlySet<string>,
+  policyPort: ReadonlyMap<string, PolicyMember>,
+  notesPort: NotesPort,
+  { rules, claims }: { readonly rules: LightDoor; readonly claims: LightDoor },
+): {
   nodes: Map<string, Node>;
   byFile: Map<string, Map<string, Node[]>>;
 } {
   const nodes = new Map<string, Node>();
   const byFile = new Map<string, Map<string, Node[]>>();
   const links = new Map<string, ModuleLinks>();
+  const doors = [rules, claims];
   const linkOf = (file: string): ModuleLinks => {
     let l = links.get(file);
     if (l === undefined) {
-      l = linksOf(file);
+      l = linksOf(file, doors);
       links.set(file, l);
     }
     return l;
   };
+  /** The light door whose opener file is `file`. */
+  const openedBy = (file: string | undefined): LightDoor | undefined =>
+    doors.find((d) => d.open === file);
   const ensureFile = (file: string): Map<string, Node[]> => {
     let named = byFile.get(file);
     if (named !== undefined) return named;
@@ -572,8 +1140,29 @@ function callGraph(modules: ReadonlyArray<string>): {
     if (re !== undefined) return exported(re.file, re.name, seen);
     return l.stars.flatMap((star) => exported(star, name, seen));
   };
+  /** A member of an opener read at `line` of `file` that the opener does not forward fails the census. */
+  const forwarded = (door: LightDoor, file: string, line: number, member: string): void => {
+    if (linkOf(door.open).reexports.has(member)) return;
+    const form = `the member ${member} is not one of its members`;
+    throw new Error(openerRefusalMessage(repoRelative(file), { label: door.label, line, form }));
+  };
   for (const file of modules) ensureFile(file);
+  // The member blocks of each opener are read once, so a line the census cannot resolve fails it.
+  for (const { open } of doors) if (modules.includes(open)) linkOf(open);
+  // Every member a port names is one its door forwards, whether a function reads it or not.
+  for (const [port, names, from] of [
+    ["notes", notesPort.rules, rules],
+    ["notes", notesPort.claims, claims],
+    ["claims", claimsPort, claims],
+  ] as const) {
+    for (const name of names) {
+      if (linkOf(from.open).reexports.has(name)) continue;
+      throw new Error(`the ${port} port member "${name}" names nothing its door forwards`);
+    }
+  }
   for (const file of modules) {
+    // An opener names its members to forward them and calls none: a caller resolves through it to the file.
+    if (openedBy(file) !== undefined) continue;
     const lines = source(file).split("\n");
     const l = linkOf(file);
     for (const node of ensureFile(file).values()) {
@@ -583,6 +1172,9 @@ function callGraph(modules: ReadonlyArray<string>): {
           if (LANE_WRITERS.has(name)) continue;
           const local = ensureFile(file).get(name);
           const imp = l.imports.get(name);
+          const opened = openedBy(imp?.file);
+          if (local === undefined && opened !== undefined)
+            forwarded(opened, file, n.fn.start, imp!.name);
           const targets =
             local ?? (imp === undefined ? [] : exported(imp.file, imp.name, new Set()));
           for (const t of targets) if (t.id !== n.id) n.callees.add(t.id);
@@ -591,7 +1183,33 @@ function callGraph(modules: ReadonlyArray<string>): {
           const [ns, name] = pair.split(".") as [string, string];
           const target = l.namespaces.get(ns);
           if (target === undefined || LANE_WRITERS.has(name)) continue;
+          const opened = openedBy(target);
+          if (opened !== undefined) forwarded(opened, file, n.fn.start, name);
           for (const t of exported(target, name, new Set())) n.callees.add(t.id);
+        }
+        // A member of an opener called inline on a loaded group, inside this function.
+        for (const call of l.inline) {
+          if (call.line < n.fn.start || call.line >= n.fn.end) continue;
+          forwarded(call.door, file, call.line, call.member);
+          for (const t of exported(call.door.open, call.member, new Set())) n.callees.add(t.id);
+        }
+        // An operation called on the `policy` the caller supplies: a claims operation or a policy operation.
+        for (const name of called.port) {
+          if (claimsPort.has(name)) {
+            forwarded(claims, file, n.fn.start, name);
+            for (const t of exported(claims.open, name, new Set())) n.callees.add(t.id);
+            continue;
+          }
+          const member = policyPort.get(name);
+          if (member !== undefined) {
+            for (const t of exported(member.file, member.name, new Set())) n.callees.add(t.id);
+          } else if (notesPort.rules.has(name)) {
+            forwarded(rules, file, n.fn.start, name);
+            for (const t of exported(rules.open, name, new Set())) n.callees.add(t.id);
+          } else if (notesPort.claims.has(name)) {
+            forwarded(claims, file, n.fn.start, name);
+            for (const t of exported(claims.open, name, new Set())) n.callees.add(t.id);
+          }
         }
       }
     }
@@ -626,7 +1244,13 @@ export function scanCensus(roots: CensusRoots = ROOTS): CensusSite[] {
   const modules = reachableModules(roots).filter(
     (f) => f.startsWith(join(SRC, "core")) || f.startsWith(join(SRC, "mcp")),
   );
-  const { nodes, byFile } = callGraph(modules);
+  const { nodes, byFile } = callGraph(
+    modules,
+    claimsPortOf(SRC),
+    policyPortOf(SRC),
+    notesPortOf(SRC),
+    lightDoorsOf(SRC),
+  );
   // The readers of the caller's fold, to a fixed point over the graph.
   const readers = new Set<string>();
   for (const node of nodes.values()) {
@@ -665,7 +1289,7 @@ export function scanCensus(roots: CensusRoots = ROOTS): CensusSite[] {
   const sites = new Map<string, CensusSite>();
   for (const file of modules) {
     const lines = source(file).split("\n");
-    const rel = relative(roots.repo, file).split("\\").join("/");
+    const rel = relative(roots.repo, file).split(sep).join("/");
     const writeSpellings = spellingsIn(file, WRITE_PRIMITIVES);
     for (const list of byFile.get(file)!.values()) {
       for (const node of list) {

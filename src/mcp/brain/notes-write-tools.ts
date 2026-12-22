@@ -1,4 +1,5 @@
 import { contextVault, openRulePolicy } from "../tool-contract.ts";
+import { WriteRefusedError } from "../../core/paths/index.ts";
 import { defaultConfigPath } from "../../core/config.ts";
 /**
  * The note write tools (`brain_create_note`, `brain_update_note`,
@@ -29,7 +30,6 @@ import { nextCommandField } from "../../core/brain/next-step.ts";
 import {
   PENDING_STAGED_DIAGNOSTIC_CODE,
   PendingStageConflictError,
-  WriteRefusedError,
 } from "../../core/brain/notes/pending/pending-lanes.ts";
 import {
   lintWrittenPages,
@@ -113,7 +113,13 @@ export async function toolBrainCreateNote(
 
   try {
     const res = createNote(ctx.vault, {
-      policy: await openRulePolicy(),
+      policy: {
+        ...(await openRulePolicy()),
+        ...(await (await import("../rule-claims-operations.ts")).noteWriteOperations()),
+      },
+      // The note-write record names the agent this server runs as, which
+      // is the one THIS config declares - not the one a machine-default
+      // discovery would find (who-wrote-what, Task A).
       configPath: ctx.configPath ?? defaultConfigPath(),
       platformDirsEnv: processDirsEnv(),
       warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
@@ -124,10 +130,6 @@ export async function toolBrainCreateNote(
       ...(strict !== undefined ? { strict } : {}),
       ...(template !== undefined ? { template } : {}),
       ...(templateVariables !== undefined ? { templateVariables } : {}),
-      // The note-write record names the agent this server runs as, which
-      // is the one THIS config declares - not the one a machine-default
-      // discovery would find (who-wrote-what, Task A).
-      ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
       // The transport-minted identity wins as the permission subject and
       // the owner gate's resolved identity (write-side-trust, Task 7): a
       // token's create answers for the token's agent.
@@ -424,7 +426,11 @@ export async function runSingleWrite<K extends SingleNoteOperation["kind"]>(
     // append answers for the token's agent, in the owner gate and the
     // deny-only document consult alike.
     batch = applyWriteBatch(ctx.vault, [op], {
-      policy: await openRulePolicy(),
+      policy: {
+        ...(await openRulePolicy()),
+        ...(await (await import("../rule-claims-operations.ts")).noteWriteOperations()),
+        ...(await (await import("../rule-claims-operations.ts")).noteBatchOperations()),
+      },
       platformDirsEnv: processDirsEnv(),
       warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
       readable: readableAtContextReach(ctx),
@@ -486,10 +492,12 @@ export async function noteWriteResult<T extends Record<string, unknown>>(
   const widening = await timeStage(ROUTE_STAGE.nearDuplicateLookup, () =>
     widenNearDuplicates(ctx, pages, readable),
   );
+  const policy = await (await import("../rule-claims-operations.ts")).basenameReadOperations();
   const opts: LintWrittenPagesOptions =
     widening === undefined
-      ? { readable }
+      ? { policy, readable }
       : {
+          policy,
           readable,
           extraCandidates: widening.candidates,
           widening: widening.status,
