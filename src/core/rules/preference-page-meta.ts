@@ -33,6 +33,13 @@ export function storeEntryMeta(
     if (DERIVED_FIELD_SET.has(name)) meta[`_${name}`] = value === null ? "null" : value;
     else if (value !== null) meta[name] = value;
   }
+  // Fork fix (2026-12-22, tumulo sombreado): a retired entry whose retire
+  // fields were folded to `null` (a later human create echoed them back as
+  // `null`, see `preferenceFields` in `dual-write-records.ts`) must still
+  // render a parseable tombstone — `retired_at` and its companions are
+  // required. The fold's history holds the human retire that carried them;
+  // recover the newest value each field ever had there.
+  if (retired) healRetireFieldsFromHistory(meta, entry);
   // Below local reach without the private partition's evidence (task 3.18).
   const counters = countersAtReach(entry);
   meta["_applied_count"] = counters.applied_count;
@@ -41,4 +48,34 @@ export function storeEntryMeta(
   meta["id"] = `${retired ? "ret" : "pref"}-${slug}`;
   const [typed] = parseFrontmatterText(formatFrontmatter(meta as FrontmatterMap, ""));
   return { meta: typed, retired };
+}
+
+/** Retire fields a retired tombstone requires, and the history records carry. */
+const RETIRED_REQUIRED_FIELDS = [
+  "retired_at",
+  "retired_by",
+  "retired_reason",
+  "user_rejected_reason",
+] as const;
+
+function healRetireFieldsFromHistory(
+  meta: Record<string, unknown>,
+  entry: StorePreference,
+): void {
+  for (const field of RETIRED_REQUIRED_FIELDS) {
+    if (meta[field] !== undefined && meta[field] !== null) continue;
+    const recovered = newestHistoryValue(entry, field);
+    if (recovered !== null) meta[field] = recovered;
+  }
+}
+
+function newestHistoryValue(entry: StorePreference, field: string): unknown {
+  const history = [...entry.state.history].reverse();
+  for (const record of history) {
+    const body = record.body as Record<string, unknown> | undefined;
+    const fields = body?.["fields"] as Record<string, unknown> | undefined;
+    const value = fields?.[field];
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return null;
 }

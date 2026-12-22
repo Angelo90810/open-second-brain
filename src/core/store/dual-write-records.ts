@@ -151,13 +151,30 @@ export function logEventRecord(
  * The fields a preference record carries: every frontmatter key that is a
  * valid field name, minus the counters (derived from evidence in the fold,
  * never written back). A `null` value is kept: it says the field is unset.
+ *
+ * Fork fix (2026-12-22, tumulo sombreado): a `null` on a retire-only field
+ * (`retired_at`, `retired_by`, `retired_reason`, `user_rejected_reason`) is
+ * not a statement — it is stale tombstone residue a re-creation after a
+ * reject echoes back. Offered later with the same human authority, it beats
+ * the real tombstone value in the fold (`retired_at` folded to `null`) and
+ * the rebuilt retired page parses as missing the field. Retirement fields
+ * carry meaning only on a retired record, so an explicit `null` on them is
+ * dropped here.
  */
+const RETIRE_ONLY_FIELDS = new Set([
+  "retired_at",
+  "retired_by",
+  "retired_reason",
+  "user_rejected_reason",
+]);
+
 export function preferenceFields(
   frontmatter: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(plain(frontmatter) as Record<string, unknown>)) {
     if (!PREFERENCE_FIELD_RE.test(name) || COUNTERS.has(name)) continue;
+    if (value === null && RETIRE_ONLY_FIELDS.has(name)) continue;
     out[name] = value;
   }
   return out;
