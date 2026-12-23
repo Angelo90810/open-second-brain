@@ -20,6 +20,7 @@
  * command. A type-only import costs nothing and stays static.
  */
 
+import { MissingOperationError, BrainConfigError } from "../core/paths/index.ts";
 import {
   type HttpTransport,
   isToolScope,
@@ -37,7 +38,7 @@ import {
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import type { EnsureBrainStoreResult } from "../core/upkeep/init-store.ts";
+import type { EnsureBrainStoreResult } from "../core/install/init-store.ts";
 import type { HarnessId } from "../core/rules/scoped-rules.ts";
 
 import {
@@ -51,7 +52,6 @@ import {
   setConfigValue,
   validateTimezoneName,
 } from "../core/config.ts";
-import { BrainConfigError } from "../core/brain/policy/errors.ts";
 import { EGRESS_OUTCOME, redactForEgress } from "../core/egress/guard.ts";
 // The named-secret resolver fills `config.ts`'s port
 // (`installNamedSecretResolver`), which `resolveInstallationSecret` and
@@ -77,23 +77,19 @@ import type { McpSignalDrainHandle } from "./mcp-drain.ts";
 import { installMcpFaultGuard } from "./mcp-fault-guard.ts";
 import { callerCwd } from "../core/runtime/connection-context.ts";
 import {
+  assertDestinationOutsideView,
   NoVaultConfiguredError,
   normalizeFlagString,
   requireVault,
   resolveOptionalVault,
   resolveSemanticConfigState,
   sortedReplacer,
+  searchConfigOperations,
 } from "./helpers.ts";
 import { VaultUnexaminableError } from "../core/vault-unexaminable.ts";
 import type { AdvisoryStream } from "./advisory-rail.ts";
 import { renderHelp, renderUsage } from "./help-render.ts";
 import { ownsInternalJson, wantsJsonFlag } from "./json-helpers.ts";
-import {
-  installCli,
-  renderInstallResult,
-  renderUninstallResult,
-  uninstallCli,
-} from "./install-cli.ts";
 import { windowsPathHint } from "./windows-path-hint.ts";
 import { cmdVersion } from "./version.ts";
 import { planUninstall, renderPlan } from "./uninstall.ts";
@@ -110,6 +106,8 @@ import {
   assertDestinationOutsideGatedVault,
   MigrationInProgressError,
 } from "../core/migration-gate.ts";
+import { ViewPageWriteError } from "../core/fs-atomic.ts";
+import { VaultFrozenError } from "../core/store/freeze-gate.ts";
 
 // Wire the named-secret resolver port (see the import above).
 installNamedSecretResolver({ resolveNamedSecret });
@@ -145,12 +143,25 @@ async function cmdStatus(argv: string[]): Promise<number> {
   // v0.10.10 — semantic-search hint. Same truthy / key-present logic as
   // `writeSearchInitBlock`; lifted into `resolveSemanticConfigState`
   // so both call sites share a single source of truth.
-  const semantic = resolveSemanticConfigState(result.data, process.env);
+  const { EMBEDDING_KEY_CONFIG, EMBEDDING_KEY_ENV } = await (
+    await import("../core/search/index.ts")
+  )
+    .openSearch()
+    .providers();
+  const semantic = resolveSemanticConfigState(result.data, process.env, {
+    EMBEDDING_KEY_CONFIG,
+    EMBEDDING_KEY_ENV,
+  });
   // The brain store block `second_brain_status` carries too (design D12).
   // It is extra information: a fault reading it (a locked index or store
   // file) degrades to its error, never a crash of the config report.
   let store: Record<string, unknown>;
   try {
+    const { resolveSearchConfig, readStoreIndexSummary } = await (
+      await import("../core/search/index.ts")
+    )
+      .openSearch()
+      .groups("config", "storeFiles");
     store = buildStoreStatusBlock(
       {
         vault: statusVault(
@@ -159,10 +170,18 @@ async function cmdStatus(argv: string[]): Promise<number> {
         ),
         configPath: (flags["config"] as string | undefined) ?? null,
       },
-      { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
+      {
+        protectToOwner: restrictToOwner,
+        platformDirsEnv: processDirsEnv(),
+        searchOperations: await searchConfigOperations(
+          (flags["config"] as string | undefined) ?? defaultConfigPath(),
+        ),
+      },
       (flags["config"] as string | undefined) ?? defaultConfigPath(),
+      { resolveSearchConfig, readStoreIndexSummary },
     );
   } catch (exc) {
+    if (exc instanceof MissingOperationError) throw exc;
     store = { error: exc instanceof Error ? exc.message : String(exc) };
   }
   if (flags["json"]) {
@@ -227,7 +246,7 @@ async function ensureStoreAndReport(
   configPath: string,
   vault: string | null,
 ): Promise<EnsureBrainStoreResult | null> {
-  const { ensureBrainStore } = await import("../core/upkeep/init-store.ts");
+  const { ensureBrainStore } = await import("../core/install/init-store.ts");
   let store: EnsureBrainStoreResult;
   try {
     // A store created here is a new brain unless the vault holds a legacy
@@ -299,7 +318,7 @@ async function initWithoutVault(
     const onboarding = await import("./onboarding.ts");
     process.stdout.write(
       onboarding.renderOnboardingChecklist(
-        onboarding.buildOnboardingChecklist(null, { configPath }),
+        await onboarding.buildOnboardingChecklist(null, { configPath }),
       ),
     );
   } catch {
@@ -443,7 +462,7 @@ export async function cmdInit(
   // the init that already persisted config.
   try {
     const onboarding = await import("./onboarding.ts");
-    const checklist = onboarding.buildOnboardingChecklist(resolvedVault, { configPath });
+    const checklist = await onboarding.buildOnboardingChecklist(resolvedVault, { configPath });
     process.stdout.write(onboarding.renderOnboardingChecklist(checklist));
   } catch {
     // onboarding is advisory; never break init
@@ -461,7 +480,7 @@ async function cmdOnboarding(argv: string[]): Promise<number> {
   const config = (flags["config"] as string | undefined) ?? defaultConfigPath();
   // With no vault the checklist walks the store (design D14).
   const vault = resolveOptionalVault(flags["vault"] as string | undefined, config);
-  const checklist = buildOnboardingChecklist(vault, { configPath: config });
+  const checklist = await buildOnboardingChecklist(vault, { configPath: config });
   if (flags["json"]) {
     process.stdout.write(JSON.stringify(checklist, sortedReplacer, 2) + "\n");
     return 0;
@@ -500,14 +519,22 @@ async function writeSearchInitBlock(
   // checklist reporting that same step as done. One command, two
   // contradictory answers. The predicate is shared with the checklist so
   // they cannot disagree again.
-  if (!searchIndexExists(vault, configPath)) emitNextStep("search-index-missing", stream);
+  if (!(await searchIndexExists(vault, configPath))) emitNextStep("search-index-missing", stream);
 
   const data = discoverConfig(configPath).data;
   // v0.10.10 — share the truthy / key-present logic with `o2b status`
   // through `resolveSemanticConfigState`. We only emit the detailed
   // template when the operator explicitly turned semantic search on
   // but did not configure the key.
-  const semantic = resolveSemanticConfigState(data, process.env);
+  const { EMBEDDING_KEY_CONFIG, EMBEDDING_KEY_ENV } = await (
+    await import("../core/search/index.ts")
+  )
+    .openSearch()
+    .providers();
+  const semantic = resolveSemanticConfigState(data, process.env, {
+    EMBEDDING_KEY_CONFIG,
+    EMBEDDING_KEY_ENV,
+  });
   // Skip the embedding-key prompt when search is explicitly disabled
   // (no point onboarding semantic when the whole layer is off), the
   // semantic flag is off, or the key is already present.
@@ -669,6 +696,8 @@ async function cmdDoctor(argv: string[]): Promise<number> {
         vault,
         config,
         cwd: process.cwd(),
+        // The probes resolve `config`, so its needs decide what is composed.
+        searchOperations: await searchConfigOperations(config),
       });
     } catch (exc) {
       process.stderr.write(`error: doctor readiness failed: ${(exc as Error).message ?? exc}\n`);
@@ -813,6 +842,7 @@ async function cmdDoctorSelftest(json: boolean): Promise<number> {
     report = await runDoctorSelftest({
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
+      searchOperations: await searchConfigOperations(defaultConfigPath()),
     });
   } catch (exc) {
     // Stage faults are caught inside the harness; a throw here means the
@@ -901,6 +931,12 @@ async function cmdExportConfig(argv: string[]): Promise<number> {
   const output = String(flags["output"]);
   // A destination the caller names is no way past a migration gate.
   assertDestinationOutsideGatedVault(output);
+  await assertDestinationOutsideView(
+    output,
+    "file",
+    [],
+    normalizeFlagString(flags["config"]) ?? undefined,
+  );
   try {
     mkdirSync(resolve(output, ".."), { recursive: true });
     writeFileSync(output, JSON.stringify(verdict.payload, sortedReplacer, 2) + "\n", "utf8");
@@ -1437,12 +1473,14 @@ async function cmdMcp(argv: string[]): Promise<number> {
       vaultRefresh = Promise.all([
         import("../core/maintenance/ensure-current.ts"),
         import("./store-migration-host.ts"),
+        searchConfigOperations(config),
       ])
-        .then(([maintenance, host]) =>
+        .then(([maintenance, host, searchOperations]) =>
           maintenance.ensureVaultCurrent(vault, {
             storeMigrationHost: host.storeMigrationHost(),
             platformDirsEnv: processDirsEnv(),
             protectToOwner: restrictToOwner,
+            searchOperations,
             background: true,
             configPath: config,
           }),
@@ -1672,6 +1710,7 @@ export async function runMcpProbe(args: {
 
 async function cmdInstallCli(argv: string[]): Promise<number> {
   const { flags } = parseFlags(argv, { bindir: { type: "string" } });
+  const { installCli, renderInstallResult } = await import("./install-cli.ts");
   const result = await installCli({ bindir: flags["bindir"] as string | undefined });
   process.stdout.write(renderInstallResult(result));
   const pathHint = windowsPathHint(result.bindir);
@@ -1737,6 +1776,7 @@ async function cmdUninstall(argv: string[]): Promise<number> {
   for (const line of watch?.lines ?? []) process.stdout.write(`${line}\n`);
   let returnCode = watch?.serviceStillRuns === true ? 1 : 0;
   if (flags["remove-cli"]) {
+    const { renderUninstallResult, uninstallCli } = await import("./install-cli.ts");
     const result = uninstallCli();
     process.stdout.write("\n" + renderUninstallResult(result));
     if (result.errors.length > 0) returnCode = 1;
@@ -1966,6 +2006,13 @@ export async function dispatchCommand(command: string, rest: string[]): Promise<
     if (exc instanceof MigrationInProgressError) {
       return reportMigrationRefusal(exc, command, rest);
     }
+    if (exc instanceof VaultFrozenError) return reportFrozenRefusal(exc, rest);
+    if (exc instanceof ViewPageWriteError) {
+      // A write whose target turned out to be a page of the human view: the
+      // page stands as it was, and the message names it.
+      process.stderr.write(`error: ${exc.message}\n`);
+      return 1;
+    }
     if (exc instanceof ConfigReadError) {
       return reportConfigReadError(exc, command, rest);
     }
@@ -2020,6 +2067,33 @@ function reportMigrationRefusal(
           code: "migration_in_progress",
           error: exc.message,
           retry: exc.retry,
+          next_command: exc.next_command,
+        },
+        sortedReplacer,
+        2,
+      ) + "\n",
+    );
+  }
+  return 1;
+}
+
+/**
+ * A write a freeze refused and its verb did not report: exit 1 and one
+ * error line, as a refusal of the migration gate, and for a --json caller
+ * the same object with what the freeze marker says.
+ */
+function reportFrozenRefusal(exc: VaultFrozenError, rest: string[]): number {
+  process.stderr.write(`error: ${exc.message}\n`);
+  if (wantsJsonFlag(rest)) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ok: false,
+          code: "vault_frozen",
+          error: exc.message,
+          frozen_at: exc.frozen_at,
+          by: exc.by,
+          reason: exc.reason,
           next_command: exc.next_command,
         },
         sortedReplacer,

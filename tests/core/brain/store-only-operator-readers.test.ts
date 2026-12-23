@@ -6,7 +6,7 @@
  * legacy pages. A guard below fails when a reader answers "nothing" on a
  * switched machine that has data, the inventory's top reader risk.
  */
-import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
@@ -23,14 +23,11 @@ import { moveToRetired, writePreference } from "../../../src/core/rules/preferen
 import { STORE_CLOCK_AHEAD_CODE } from "../../../src/core/brain/doctor/store-check.ts";
 import { computeSemanticHealth } from "../../../src/core/brain/doctor/semantic-health-check.ts";
 import { resolveArtifactRef } from "../../../src/core/brain/artifact-ref-resolve.ts";
-import { buildBacklinkIndex } from "../../../src/core/brain/link-graph/backlinks.ts";
+import { openLinkGraph } from "../../../src/core/brain/link-graph/index.ts";
 import { buildForgetPlan } from "../../../src/core/upkeep/governance/forget-plan.ts";
 import { collectDriftedSlugs } from "../../../src/core/brain/doctor/health/remediation.ts";
 import { runHygieneScan } from "../../../src/core/upkeep/hygiene/scan.ts";
 import { buildAliasIndex } from "../../../src/core/brain/link-graph/alias-index.ts";
-import { buildConceptCluster } from "../../../src/core/brain/link-graph/concept-cluster.ts";
-import { auditMoc } from "../../../src/core/brain/link-graph/moc-audit.ts";
-import { findUnlinkedMentions } from "../../../src/core/brain/link-graph/unlinked-mentions.ts";
 import { buildOperatorSnapshot } from "../../../src/core/brain/temporal/operator-snapshot.ts";
 import { loadBrainConfig, resolveTemporal } from "../../../src/core/brain/policy/config-exports.ts";
 import { buildRetentionReview } from "../../../src/core/rules/retention.ts";
@@ -59,7 +56,7 @@ import {
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
 import { storePagesIn } from "../../../src/core/rules/memory-pages.ts";
 import { REPORT_READS } from "../../helpers/report-reads.ts";
 import { signalPageRaw } from "../../../src/core/rules/memory-pages.ts";
@@ -75,6 +72,11 @@ import {
   linkGraphSettings,
   loadBrainConfig as policyLoadBrainConfig,
 } from "../../helpers/policy-capabilities.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
+import { hygieneScanPort, snapshotHygieneScan, vitalsPort } from "../../helpers/upkeep-ports.ts";
+
+const { buildBacklinkIndex, buildConceptCluster, auditMoc, findUnlinkedMentions } =
+  await openLinkGraph().groups("backlinks", "conceptCluster", "mocAudit", "unlinked");
 
 // The memory page reads and parsers the schema command supplies (`SchemaReportReads`).
 const SCHEMA_REPORT_READS = {
@@ -149,6 +151,7 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
       const result = runDoctor(
         vault,
         {
+          searchOperations,
           policy: testRulePolicy,
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
@@ -199,6 +202,7 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
     "vitals computeVaultVitals",
     (vault) =>
       computeVaultVitals(vault, {
+        operations: vitalsPort,
         semanticHealth: (target) => computeSemanticHealth(target, defaultConfigPath()),
       }),
   ],
@@ -211,6 +215,7 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
     "hygiene runHygieneScan (dedup, usefulness)",
     (vault) =>
       runHygieneScan(vault, {
+        operations: hygieneScanPort,
         now: new Date("2027-06-01T00:00:00Z"),
         detectors: ["dedup", "usefulness"],
         configPath: defaultConfigPath(),
@@ -269,17 +274,23 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
   [
     "backlinks buildBacklinkIndex",
     (vault) => {
-      const index = buildBacklinkIndex(vault);
+      const index = buildBacklinkIndex(vault, undefined, { policy: testRulePolicy });
       return [...index.entries()]
         .map(([target, refs]) => [target, refs.map((r) => `${r.source}:${r.field}`).toSorted()])
         .toSorted();
     },
   ],
-  ["alias-index buildAliasIndex", (vault) => [...buildAliasIndex(vault).entries()].toSorted()],
+  [
+    "alias-index buildAliasIndex",
+    (vault) => [...buildAliasIndex(vault, testRulePolicy).entries()].toSorted(),
+  ],
   [
     "forget-plan buildForgetPlan",
     (vault) => {
-      const entries = buildForgetPlan(vault, { source: "rinciple" }).entries;
+      const entries = buildForgetPlan(vault, {
+        operations: testRulePolicy,
+        source: "rinciple",
+      }).entries;
       // The memory records compare entry for entry. The log is named per
       // shard file on one machine and per day on the other, and the
       // compiled digests are vault files only while unswitched.
@@ -313,6 +324,7 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
     (vault) => {
       try {
         const { generatedAt: _generated, ...report } = auditMoc(vault, FIXTURE_IDS.prefImported, {
+          policy: testRulePolicy,
           minOutboundLinks: 3,
           minLinkRatio: 0.05,
           configPath: defaultConfigPath(),
@@ -331,14 +343,14 @@ const READERS: ReadonlyArray<readonly [string, Reader]> = [
       const { generatedAt: _generated, ...cluster } = buildConceptCluster(
         vault,
         FIXTURE_IDS.prefNaming,
-        { nowMs: FIXTURE_NOW.getTime(), includeUnlinked: true },
+        { policy: testRulePolicy, nowMs: FIXTURE_NOW.getTime(), includeUnlinked: true },
       ) as unknown as Record<string, unknown>;
       return cluster;
     },
   ],
   [
     "link-graph findUnlinkedMentions",
-    (vault) => findUnlinkedMentions(vault, FIXTURE_IDS.prefNaming),
+    (vault) => findUnlinkedMentions(vault, FIXTURE_IDS.prefNaming, { policy: testRulePolicy }),
   ],
   [
     "decision-model buildPairVerdictSamples (preference outcomes)",
@@ -398,6 +410,8 @@ async function snapshotCounts(mode: MemoryMode, seed = true): Promise<unknown> {
     async (env) =>
       (
         await buildOperatorSnapshot(env.vault, {
+          hygieneScan: snapshotHygieneScan,
+          searchOperations,
           policy: testRulePolicy,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,

@@ -16,7 +16,7 @@ import { storeRecordPath } from "../../../src/core/search/brain-store/ingest.ts"
 import { searchAcrossVaults } from "../../../src/core/search/cross-vault.ts";
 import { resolveSearchConfig } from "../../../src/core/search/search-config.ts";
 import { indexVault } from "../../../src/core/search/indexer.ts";
-import { resolveIndexPath } from "../../../src/core/search/paths.ts";
+import { resolveIndexPath } from "../../../src/core/store/index-location.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
 import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
 import { makeConfig, writeMd } from "../../helpers/search-fixtures.ts";
@@ -29,6 +29,7 @@ import {
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { hostReindexStartInput } from "../../helpers/reindex-start-input.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
 
 const ENV_KEYS = [STORE_ROOT_ENV, STORE_CATCH_UP_INTERVAL_ENV, "XDG_STATE_HOME", "LOCALAPPDATA"];
 
@@ -71,6 +72,7 @@ test("a read-only origin reads its own index and the store answers once", async 
   fx.writeNote("notes/local.md", "# Local\n\nThe griffin nests in the local vault.\n");
   await indexVault(
     resolveSearchConfig({
+      searchOperations,
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
       vault: fx.vault,
@@ -87,6 +89,7 @@ test("a read-only origin reads its own index and the store answers once", async 
   addRecallSource(configPath, fx.vault, "team", external);
 
   const outcome = await searchAcrossVaults(configPath, fx.vault, {
+    searchOperations,
     backgroundBuild: hostReindexStartInput(),
     platformDirsEnv: processDirsEnv(),
     protectToOwner: restrictToOwner,
@@ -125,6 +128,7 @@ test("store records a read-only origin ranks first do not take its notes' slots"
     `# External\n\nA kittiwake was seen once. ${"Filler words about the coast. ".repeat(40)}`,
   );
   const externalConfig = resolveSearchConfig({
+    searchOperations,
     protectToOwner: restrictToOwner,
     platformDirsEnv: processDirsEnv(),
     vault: external,
@@ -138,6 +142,7 @@ test("store records a read-only origin ranks first do not take its notes' slots"
   fx.writeNote("notes/local.md", "# Local\n\nNothing about seabirds here.\n");
   await indexVault(
     resolveSearchConfig({
+      searchOperations,
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
       vault: fx.vault,
@@ -147,6 +152,7 @@ test("store records a read-only origin ranks first do not take its notes' slots"
   addRecallSource(configPath, fx.vault, "team", external);
 
   const outcome = await searchAcrossVaults(configPath, fx.vault, {
+    searchOperations,
     backgroundBuild: hostReindexStartInput(),
     platformDirsEnv: processDirsEnv(),
     protectToOwner: restrictToOwner,

@@ -17,20 +17,22 @@ import type { PlatformDirsEnv } from "../paths/index.ts";
 import { vaultRelativeOf } from "./no-vault.ts";
 import { posix } from "node:path";
 
-import { resolveNearDuplicateRetireSiblingsEnabled } from "../config.ts";
-import { SearchError } from "../search/search-error.ts";
-import type { ResolvedSearchConfig } from "../search/types.ts";
-import { dream, shouldGateRetireFromConfirmed } from "../dream/dream.ts";
-import type { PreferenceRecord } from "../dream/dream-plan.ts";
-import type { DreamOptions, DreamRunSummary } from "../dream/dream-types.ts";
-import type { BrainIntentReviewEntry } from "./intent-review.ts";
-import { NEAR_DUPLICATE_THRESHOLDS, READ_ALL_REFS, roundScore } from "./near-duplicate.ts";
+import { resolveNearDuplicateRetireSiblingsEnabled, machinePlace } from "../config.ts";
 import {
-  storedVectorSimilarities,
+  SearchError,
+  type ResolvedSearchConfig,
   type StoredVectorSimilarity,
   type StoredVectorStatus,
-} from "../search/near-duplicate-vectors.ts";
-import { failureCode } from "../upkeep/page-lint.ts";
+} from "../search/index.ts";
+import {
+  openDream,
+  type DreamOptions,
+  type DreamPassGroup,
+  type DreamRunSummary,
+  type PreferenceRecord,
+} from "../dream/index.ts";
+import type { BrainIntentReviewEntry } from "./intent-review.ts";
+import { NEAR_DUPLICATE_THRESHOLDS, READ_ALL_REFS, roundScore } from "./near-duplicate.ts";
 import { memoryFolderPages } from "../rules/memory-pages.ts";
 import { brainDirsOf } from "./paths.ts";
 import { loadBrainConfig } from "./policy/config-exports.ts";
@@ -198,8 +200,14 @@ export async function buildReviewCandidates(
 ): Promise<ReviewCandidatesReport> {
   const siblingsEnabled = opts.retireSiblingsEnabled ?? resolveNearDuplicateRetireSiblingsEnabled();
   let scannedPreferences: ReadonlyArray<PreferenceRecord> = [];
+  const { dream, loadDreamOperations, shouldGateRetireFromConfirmed } = await openDream().groups(
+    "pass",
+    "operations",
+  );
+  const operations = await loadDreamOperations();
   const summary = dream(vault, {
-    configPath: opts.configPath,
+    operations,
+    place: machinePlace(opts.configPath),
     policy: opts.policy,
     dryRun: true,
     platformDirsEnv: opts.platformDirsEnv,
@@ -226,7 +234,9 @@ export async function buildReviewCandidates(
   }
 
   const siblings = siblingsEnabled
-    ? await projectRetireSiblings(vault, summary, scannedPreferences, opts, configPath)
+    ? await projectRetireSiblings(vault, summary, scannedPreferences, opts, configPath, {
+        shouldGateRetireFromConfirmed,
+      })
     : { siblings: [] };
 
   return Object.freeze({
@@ -300,6 +310,7 @@ async function projectRetireSiblings(
   preferences: ReadonlyArray<PreferenceRecord>,
   opts: BuildReviewCandidatesOptions,
   configPath: string,
+  { shouldGateRetireFromConfirmed }: Pick<DreamPassGroup, "shouldGateRetireFromConfirmed">,
 ): Promise<RetireSiblingProjection> {
   const lexical = summary.retire_siblings ?? [];
   const triggered = summary.retired.filter((r) => RETIRE_SIBLING_TRIGGER_REASONS.has(r.reason));
@@ -335,6 +346,11 @@ async function projectRetireSiblings(
   const seen = new Set(lexical.map((x) => `${x.retiring_id}\u0000${x.sibling_id}`));
   const merged: RetireSibling[] = [...lexical];
   let results: ReadonlyArray<StoredVectorSimilarity>;
+  const { storedVectorSimilarities } = await (
+    await import("../search/index.ts")
+  )
+    .openSearch()
+    .providers();
   try {
     results = await storedVectorSimilarities(
       opts.searchConfig,
@@ -343,6 +359,8 @@ async function projectRetireSiblings(
     );
   } catch (e) {
     if (!(e instanceof SearchError)) throw e;
+    // Only this refusal names a failure, so no other scan loads the page lint.
+    const { failureCode } = await import("../upkeep/page-lint.ts");
     return { siblings: lexical, semantic: "index_unavailable", detail: failureCode(e) };
   }
   results.forEach((result, i) => {

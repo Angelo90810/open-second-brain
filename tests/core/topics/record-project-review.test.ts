@@ -18,7 +18,7 @@ import { createInjectionMeter, resolveInjectionLimits } from "../../../hooks/lib
 import { dreamAnswered } from "../../helpers/closed-answers.ts";
 import { withPrivateWithheld } from "../../../src/core/store/caller-reach.ts";
 import { buildStoreStatusBlock } from "../../../src/core/delivery/store-status.ts";
-import { readTopicPlanOutcome } from "../../../src/core/topics/plan-outcome.ts";
+import { readTopicPlanOutcome } from "../../helpers/topic-plan-outcome.ts";
 import { writeVaultPointer } from "../../../src/core/brain/portability/pointer.ts";
 import { TRANSPORT_REACH } from "../../../src/core/graph/transport-reach.ts";
 import { topicCandidates } from "../../../src/core/topics/candidates.ts";
@@ -31,6 +31,8 @@ import { callTool, serverIn, stampedProjects, switchedMachine } from "./fixtures
 import { capitalised, ideographs, wordsOutsideLatin } from "../../helpers/unicode-samples.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
+import { searchMembers } from "../../helpers/search-members.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -191,8 +193,9 @@ test("below local reach the topic counts of status leave the private records out
   const local = (
     buildStoreStatusBlock(
       { vault: a.vault, configPath: null },
-      { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
+      { searchOperations, protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
       defaultConfigPath(),
+      searchMembers,
     ) as { topics: Topics }
   ).topics;
   const remote = withPrivateWithheld(
@@ -200,8 +203,9 @@ test("below local reach the topic counts of status leave the private records out
     () =>
       buildStoreStatusBlock(
         { vault: a.vault, configPath: null },
-        { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
+        { searchOperations, protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
         defaultConfigPath(),
+        searchMembers,
       ) as { topics: Topics },
   ).topics;
   expect(local.unassigned - remote.unassigned).toBe(3);

@@ -4,7 +4,7 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * t_c8508241).
  *
  * Three informational finding classes over inline body tags, all riding
- * the ONE shared tag rule (`src/core/tags.ts`): malformed - body `#...`
+ * the ONE shared tag rule (`src/core/text/tags.ts`): malformed - body `#...`
  * tokens the looser Obsidian-compatible rule accepts but the index tag
  * rule rejects (reported as the diff: the index will never match them);
  * inconsistent - the same tag differing by case or hierarchy depth;
@@ -21,13 +21,14 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { runHygieneScan } from "../../../src/core/upkeep/hygiene/scan.ts";
-import { HYGIENE_DETECTOR_IDS } from "../../../src/core/upkeep/hygiene/types.ts";
+import { HYGIENE_DETECTOR_IDS } from "../../../src/core/paths/index.ts";
 import type { HygieneFinding } from "../../../src/core/upkeep/hygiene/types.ts";
 import { hygieneFindingId } from "../../../src/core/upkeep/hygiene/detectors/id.ts";
 import { detectTags } from "../../../src/core/upkeep/hygiene/detectors/tags.ts";
-import { TAG_RE, extractTagValues, stripCode } from "../../../src/core/tags.ts";
+import { TAG_RE, extractTagValues, stripCode } from "../../../src/core/text/index.ts";
 import { extractLinks } from "../../../src/core/search/links.ts";
 import { wordsOutsideLatin } from "../../helpers/unicode-samples.ts";
+import { hygieneScanPort } from "../../helpers/upkeep-ports.ts";
 
 let vault: string;
 
@@ -251,7 +252,11 @@ describe("tags scan integration", () => {
 
   test("the default sweep excludes tags (opt-in only)", () => {
     writeNote("Brain/notes/a.md", "#2024notes malformed");
-    const report = runHygieneScan(vault, { now: NOW, configPath: defaultConfigPath() });
+    const report = runHygieneScan(vault, {
+      operations: hygieneScanPort,
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(report.detectors_run).not.toContain("tags");
     expect(report.counts.tags).toBeUndefined();
     expect(report.findings.find((f) => f.detector === "tags")).toBeUndefined();
@@ -259,7 +264,11 @@ describe("tags scan integration", () => {
 
   test("the default sweep excludes the frontmatter sibling too (t_11ee559f)", () => {
     writeNote("Brain/notes/fm.md", "body", "tags: [bad tag]");
-    const report = runHygieneScan(vault, { now: NOW, configPath: defaultConfigPath() });
+    const report = runHygieneScan(vault, {
+      operations: hygieneScanPort,
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(report.detectors_run).not.toContain("frontmatter-tags");
     expect(report.counts["frontmatter-tags"]).toBeUndefined();
     expect(report.findings.find((f) => f.detector === "frontmatter-tags")).toBeUndefined();
@@ -268,6 +277,7 @@ describe("tags scan integration", () => {
   test("an explicit subset runs tags alone", () => {
     writeNote("Brain/notes/a.md", "#solo token");
     const report = runHygieneScan(vault, {
+      operations: hygieneScanPort,
       detectors: ["tags"],
       now: NOW,
       configPath: defaultConfigPath(),

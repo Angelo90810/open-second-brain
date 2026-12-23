@@ -53,6 +53,7 @@ import { dirname, join, relative } from "node:path";
 import { WIKILINK_TARGET_RE, isLiveWikilinkSpan, maskCodeRegions } from "./brain/wikilink.ts";
 import {
   FileAlreadyExistsError,
+  FileDriftError,
   atomicCreateFileSyncExclusive,
   atomicWriteFileSync,
   isFileAlreadyExists,
@@ -75,6 +76,8 @@ import {
   slugify,
   titleKeySlug,
   titleSlug,
+  jaccard,
+  tokenise,
 } from "./text/index.ts";
 
 import { FRONTMATTER_KEY_RE, KEY_VALUE_RE, matchFrontmatterBlock } from "./paths/index.ts";
@@ -514,6 +517,249 @@ export function writeFrontmatterAtomic(
       });
     }
     throw err;
+  }
+}
+
+/**
+ * A page left as it was, because the change could not be made without
+ * losing something the parser does not keep. The message names no path:
+ * the caller knows which page it asked about.
+ */
+export class FrontmatterEditError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "FrontmatterEditError";
+  }
+}
+
+/** Fields to set, by key; `undefined` or `null` removes the key. */
+export type FrontmatterChanges = Readonly<Record<string, FrontmatterValue | null | undefined>>;
+
+/** The first line of a page that opens a frontmatter block. */
+export const OPENING_FENCE_RE = /^---[^\S\n]*(?:\r?\n|$)/;
+/** A list item that is a plain scalar: no map entry, block text or nested list. */
+const COMPLEX_ITEM_RE = /^(?:[|>{&*!-]|\[(?!\[)|[^"'\s][^"']*:(?:\s|$))/;
+
+/**
+ * `raw` with the named fields changed and, when `body` is given, the text
+ * after the block replaced. Every other byte stays: comments, nested
+ * values, block text, quoting, line ends and a byte-order mark.
+ *
+ * {@link parseFrontmatter} reads a flat subset of YAML, so printing its map
+ * back drops whatever the subset has no place for. A page this program does
+ * not own is edited here instead. A page written by
+ * {@link formatFrontmatter} comes out byte for byte as that function would
+ * write the changed map.
+ *
+ * A `body` made from the page's own text keeps the indentation of its first
+ * line, which the parser trims off. With `newText` it is a text of the
+ * caller's, and that indentation stays only under an unchanged first line.
+ *
+ * @throws {FrontmatterEditError} when the changed field itself holds such
+ *   content, or the result would not read back as asked.
+ */
+export function editFrontmatterText(
+  raw: string,
+  changes: FrontmatterChanges,
+  body?: string,
+  newText = false,
+): string {
+  const mark = raw.charCodeAt(0) === BYTE_ORDER_MARK ? raw.slice(0, 1) : "";
+  const text = raw.slice(mark.length);
+  const [current, currentBody] = parseFrontmatterText(text);
+  const wanted: FrontmatterMap = { ...current };
+  const names: string[] = [];
+  for (const [key, value] of Object.entries(changes)) {
+    if (!isFrontmatterKey(key)) throw new FrontmatterKeyError(key);
+    if (value === undefined || value === null) {
+      if (!Object.hasOwn(current, key)) continue;
+      delete wanted[key];
+    } else {
+      // As it reads back, not as given: a number comes back as its text.
+      const readBack = parseFrontmatterText(formatFrontmatter({ [key]: value }, ""))[0][key]!;
+      if (Object.hasOwn(current, key) && sameFrontmatterValue(current[key]!, readBack)) continue;
+      wanted[key] = readBack;
+    }
+    names.push(key);
+  }
+  // The text reads back trimmed, so the space around it says nothing.
+  const newBody = body?.trim();
+  const changesBody = newBody !== undefined && newBody !== currentBody;
+  if (names.length === 0 && !changesBody) return raw;
+
+  const block = matchFrontmatterBlock(text);
+  if (block === null && OPENING_FENCE_RE.test(text)) {
+    throw new FrontmatterEditError("its frontmatter block has no closing line");
+  }
+  const eol = /\r\n/.test(text.slice(0, text.indexOf("\n") + 1)) ? "\r\n" : "\n";
+  let head = block === null ? "" : text.slice(0, block.length);
+  let rest = text.slice(head.length);
+  if (names.length > 0) {
+    const cr = eol === "\r\n" ? "\r" : "";
+    let lines: string[] = [];
+    let open = `---${eol}`;
+    let close = `---${eol}${text === "" ? "" : eol}`;
+    if (block !== null) {
+      const from = text.indexOf("\n") + 1;
+      open = text.slice(0, from);
+      lines = block.block === "" && text.startsWith("---", from) ? [] : block.block.split("\n");
+      close = text.slice(from + (lines.length === 0 ? 0 : block.block.length + 1), block.length);
+    }
+    for (const key of names) {
+      const value = changes[key];
+      const line =
+        value === undefined || value === null ? null : `${key}: ${formatYamlValue(value)}${cr}`;
+      lines = editFrontmatterLines(lines, key, line);
+    }
+    // An empty block reads back only with a blank line after it. Insert the
+    // separator before any indentation the block matcher kept as body space,
+    // so indented text stays code instead of becoming a paragraph.
+    if (lines.length === 0 && rest !== "" && !/\n[^\S\n]*\n/.test(close)) {
+      const lineEnd = close.indexOf("\n");
+      close =
+        lineEnd < 0
+          ? `${close}${eol}`
+          : `${close.slice(0, lineEnd + 1)}${eol}${close.slice(lineEnd + 1)}`;
+    }
+    head = open + lines.map((line) => `${line}\n`).join("") + close;
+  }
+  if (changesBody) {
+    const firstLine = (of: string): string => of.split("\n", 1)[0]!.trimEnd();
+    const indented = !newText || firstLine(newBody) === firstLine(currentBody);
+    const space = /^\s*/.exec(rest)![0];
+    const lead = indented ? space : space.replace(/[^\n]*$/, "");
+    const tail = rest.slice(rest.trimEnd().length);
+    if (newBody === "") {
+      head = head.trimEnd() + eol;
+      rest = "";
+    } else if (rest.trim() === "") {
+      head = head === "" ? "" : `${head.trimEnd()}${eol}${eol}`;
+      rest = `${newBody}${eol}`;
+    } else {
+      if (!indented) head = head.replace(/[^\S\n]+$/, "");
+      rest = lead + newBody + tail;
+    }
+  }
+  const edited = head + rest;
+  const [after, afterBody] = parseFrontmatterText(edited);
+  const keys = new Set([...Object.keys(wanted), ...Object.keys(after)]);
+  for (const key of keys) {
+    if (
+      !Object.hasOwn(wanted, key) ||
+      !Object.hasOwn(after, key) ||
+      !sameFrontmatterValue(wanted[key]!, after[key]!)
+    ) {
+      throw new FrontmatterEditError(`its field "${key}" would not read back as intended`);
+    }
+  }
+  if (afterBody !== (newBody ?? currentBody)) {
+    throw new FrontmatterEditError("its text would not read back as intended");
+  }
+  return mark + edited;
+}
+
+const COMMENT_RE = /(?:^|\s)#/;
+
+/** `value` without its quoted scalars. A quote inside a plain scalar (`Bob's`) opens none. */
+function withoutQuoted(value: string): string {
+  // Only in an inline list does a bracket or a comma come before a value.
+  return value.startsWith("[")
+    ? value.replace(/([[,])\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/g, "$1")
+    : value.replace(/^\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')/, "");
+}
+
+/** Set (`line`) or remove (`null`) the top-level field `key` in the lines of a block. */
+function editFrontmatterLines(lines: string[], key: string, line: string | null): string[] {
+  // The last one counts, as in the parser.
+  const at = lines.findLastIndex(
+    (text) => !/^\s/.test(text) && KEY_VALUE_RE.exec(text.trim())?.[1] === key,
+  );
+  if (at < 0) return line === null ? lines : [...lines, line];
+  let end = at + 1;
+  for (let i = end; i < lines.length; i++) {
+    const text = lines[i]!;
+    const trimmed = text.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    if (!/^\s/.test(text) && !DASH_ITEM_RE.test(trimmed)) break;
+    end = i + 1;
+  }
+  const value = KEY_VALUE_RE.exec(lines[at]!.trim())![2]!;
+  const held =
+    /^[|>{&*!]/.test(value) ||
+    // A comment after the value, or a map inside a list.
+    COMMENT_RE.test(withoutQuoted(value)) ||
+    (value.startsWith("[") && withoutQuoted(value).includes("{")) ||
+    lines.slice(at + 1, end).some((text) => {
+      const trimmed = text.trim();
+      if (trimmed === "") return false;
+      const item = value === "" ? DASH_ITEM_RE.exec(trimmed) : null;
+      return (
+        item === null ||
+        COMPLEX_ITEM_RE.test(item[1] ?? "") ||
+        COMMENT_RE.test(withoutQuoted(item[1] ?? ""))
+      );
+    });
+  if (held) {
+    throw new FrontmatterEditError(
+      `its field "${key}" holds a comment, a nested value or block text that the change would lose`,
+    );
+  }
+  return [...lines.slice(0, at), ...(line === null ? [] : [line]), ...lines.slice(end)];
+}
+
+function sameFrontmatterValue(a: FrontmatterValue, b: FrontmatterValue): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The exact text of the page at `path`, for a writer that will change it.
+ * {@link parseFrontmatter} reads an unreadable page as an empty one, which
+ * a writer must never print over the page.
+ *
+ * @throws {FrontmatterEditError} when it cannot be read or is not UTF-8.
+ */
+export function readPageForEdit(path: string): string {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(path);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "unknown error";
+    throw new FrontmatterEditError(`the page could not be read (${code})`, { cause: err });
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch (err) {
+    throw new FrontmatterEditError("the page is not valid UTF-8 text", { cause: err });
+  }
+}
+
+/**
+ * Change fields, and with `body` the text, of the page at `path` in place
+ * ({@link editFrontmatterText}). `body` gets the page's trimmed text as it
+ * is now. Returns whether the page changed.
+ *
+ * @throws {FrontmatterEditError} when the page is left as it was.
+ */
+export function editPageFrontmatter(
+  path: string,
+  changes: FrontmatterChanges,
+  body?: (current: string) => string,
+): boolean {
+  const raw = readPageForEdit(path);
+  return writeEditedPage(
+    path,
+    raw,
+    editFrontmatterText(raw, changes, body?.(parseFrontmatterText(raw)[1])),
+  );
+}
+
+/** Write `next` over a page that still holds `raw`; false when they are equal. */
+export function writeEditedPage(path: string, raw: string, next: string): boolean {
+  try {
+    return atomicWriteFileSync(path, next, { expectBefore: raw, skipIfUnchanged: true });
+  } catch (err) {
+    if (!(err instanceof FileDriftError)) throw err;
+    throw new FrontmatterEditError("the page changed while it was being edited", { cause: err });
   }
 }
 
@@ -1409,3 +1655,227 @@ export const EXCLUDED_DIRS = DEFAULT_SKIP_DIRS;
 export const EXCLUDED_FILES = DEFAULT_SKIP_FILES;
 
 export { isDir } from "./fs-utils.ts";
+
+/**
+ * The link-candidate manifest carried by note-producing envelopes
+ * (nothing-writes-silently, unit E).
+ *
+ * Three of the six needs-llm-step lanes ask the calling agent for a note
+ * that CITES the vault - the rollup ladder ("cite the items you fold
+ * in"), the diarization profile, the design note. All three hand over a
+ * prompt and no way to know which wikilink targets exist, so every link
+ * the agent writes is a guess, and a guess that misses lands a dangling
+ * link in a note nobody will re-read.
+ *
+ * This module is the answer they share: a bounded list of the basenames a
+ * `[[wikilink]]` can actually resolve to, built from
+ * {@link listVaultNotePaths} - the cheap readdir-only walker with
+ * Obsidian's own resolution semantics. NOTHING here opens the search
+ * index or contacts an embedding provider: which notes exist is an
+ * existence question, and existence is answerable from directory entries
+ * alone. `tests/core/brain/notes/link-candidates.test.ts` walks this
+ * module's whole import closure to keep that true. (The visibility
+ * predicate a lane hands in does read page frontmatter - see below - but
+ * it is the LANE's dependency, which is the point of asking for it.)
+ *
+ * ## The manifest is not the field it carries
+ *
+ * A bare array of names would be the misleading shape this wave removes:
+ * a forty-name list from a five-hundred-note vault reads exactly like a
+ * complete one. So the manifest reports the TOTAL it measured beside the
+ * subset it can carry, says whether it truncated, and names how the
+ * subset was chosen. {@link linkCandidateSchemaHint} turns those numbers
+ * into the one constraint line the envelope's `schema_hints` carries -
+ * the DATA stays in `link_candidates`, because `schema_hints` is the
+ * constraint channel and smuggling a payload into it makes both
+ * unreadable.
+ *
+ * ## A candidate list is a disclosure, so it is filtered
+ *
+ * The basenames of `Brain/preferences/`, `Brain/retired/`, the inbox and
+ * the entity registry are exactly the ids the ownership rule governs, so
+ * an unfiltered manifest hands one agent the id of another agent's
+ * private memory - the leak `a-label-is-not-a-boundary` closed on
+ * fourteen report surfaces. This module therefore ASKS rather than
+ * deciding: {@link LinkCandidateOptions.visible} is required and has no
+ * default, and each lane binds it to the vault's one ownership rule
+ * through `ownerScopeView`. Keeping the rule out of here is deliberate -
+ * that adapter reaches the search layer, and a manifest that imported it
+ * would no longer be the leaf the zero-embed proof rests on.
+ *
+ * A withheld basename is dropped BEFORE `total` is counted, following the
+ * IDENTICAL TO ABSENT convention every owner-filtered surface obeys: a
+ * total that included hidden pages would tell the caller how many
+ * memories it may not see, which is the existence leak by arithmetic.
+ *
+ * ## Why the ranking is token overlap and not similarity
+ *
+ * The vault's own deterministic matcher (`tokenise`/`jaccard`, the same
+ * pair `findSimilarDecisions` ranks with) is reused rather than
+ * re-invented, so a lane that ranks candidates reaches them the same way
+ * every other surface reaches related records - and no model is consulted
+ * to decide relevance. The one adjustment is that basenames are SLUGS:
+ * the shared tokeniser deliberately keeps hyphens (Brain principles are
+ * prose, and `fail-closed` is one word there), which would make
+ * `ada-lovelace` share no token with the query `Ada Lovelace`. Both sides
+ * are split on the slug separators here, and only here.
+ */
+
+/**
+ * How many candidates an envelope may carry.
+ *
+ * Bounded by the MCP tool-result preview budget rather than by taste:
+ * `brain_diarize` and its siblings return their envelope through a
+ * 2000-character budget, above which the whole result is parked in the
+ * artifact store and the caller gets a preview instead. Forty basenames
+ * is a kilobyte at most, so adding candidates never pushes a lane's own
+ * answer out of the response - and a vault larger than that is reported
+ * as truncated rather than trimmed in silence.
+ */
+export const LINK_CANDIDATE_LIMIT = 40;
+
+/** How the carried subset was chosen. */
+export type LinkCandidateSelection =
+  /** The vault fits inside the bound; the list is every name there is. */
+  | "all"
+  /** Over the bound with a query: the subset is the highest token overlap. */
+  | "relevance"
+  /** Over the bound with no query: the subset is the first N by name. */
+  | "alphabetical";
+
+/** Wikilink targets an envelope offers the calling agent, and their bound. */
+export interface LinkCandidateManifest {
+  /** Note basenames a `[[wikilink]]` resolves to, in selection order. */
+  readonly candidates: ReadonlyArray<string>;
+  /**
+   * DISTINCT visible basenames the walk found, before the bound - not a
+   * note count: two notes in different folders share one basename, and
+   * one a caller may not see is not in it at all.
+   */
+  readonly total: number;
+  /** True when {@link candidates} is a subset of what {@link total} counts. */
+  readonly truncated: boolean;
+  readonly selection: LinkCandidateSelection;
+}
+
+export interface LinkCandidateOptions {
+  /**
+   * May the caller see the note at this VAULT-RELATIVE PATH? Required,
+   * with no default: a manifest built without asking would offer another
+   * owner's private artifact as a citation target. Lanes bind it to
+   * `ownerScopeView(vault, scope).visible`, which is a no-op comparison
+   * on every vault that has not enabled owner-scope delivery.
+   *
+   * The path, not the basename: the ownership rule reads a page's own
+   * frontmatter, and a bare basename is only resolvable for the handful
+   * of `Brain/` trees whose files are id-addressable. An owner-tagged
+   * note under `notes/` would pass a basename check that found no
+   * artifact of that id and fail open, which is the leak by a longer
+   * route.
+   */
+  readonly visible: (relPath: string) => boolean;
+  /**
+   * What the note is about. Used ONLY to rank an over-bound vault; it
+   * never filters, so a query that matches nothing still yields the
+   * bound's worth of candidates.
+   */
+  readonly query?: string;
+  /** Override for {@link LINK_CANDIDATE_LIMIT}; must be a positive integer. */
+  readonly limit?: number;
+}
+
+/** A candidate manifest was asked for with a bound that cannot hold one. */
+export class LinkCandidateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LinkCandidateError";
+  }
+}
+
+/**
+ * Build one manifest for `vault`. Read-only and deterministic: the same
+ * vault and the same query give the same list, in the same order.
+ */
+export function buildLinkCandidateManifest(
+  vault: string,
+  opts: LinkCandidateOptions,
+): LinkCandidateManifest {
+  const limit = opts.limit ?? LINK_CANDIDATE_LIMIT;
+  if (!Number.isInteger(limit) || limit <= 0) {
+    throw new LinkCandidateError(
+      `link candidates: limit must be a positive integer, got ${String(limit)}`,
+    );
+  }
+
+  // Basename, from the path the visibility question was asked about. Two
+  // notes in different folders can share one - and a wikilink cannot tell
+  // them apart either, so the manifest offers the name once.
+  const all = [
+    ...new Set(
+      listVaultNotePaths(vault)
+        .filter((rel) => opts.visible(rel))
+        .map(pathStem),
+    ),
+  ].toSorted((a, b) => a.localeCompare(b));
+  const total = all.length;
+  if (total <= limit) return freezeManifest(all, total, false, "all");
+
+  const query = opts.query?.trim() ?? "";
+  if (query.length === 0) return freezeManifest(all.slice(0, limit), total, true, "alphabetical");
+
+  const queryTokens = slugTokens(query);
+  const ranked = all
+    .map((name) => ({ name, score: jaccard(queryTokens, slugTokens(name)) }))
+    // Name is the tie-break, so two candidates with the same score never
+    // depend on the order the directory walk happened to return them in.
+    .toSorted((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .slice(0, limit)
+    .map((entry) => entry.name);
+  return freezeManifest(ranked, total, true, "relevance");
+}
+
+/**
+ * The one `schema_hints` line a lane adds for its manifest: a CONSTRAINT
+ * on the artifact, stating what the list in `link_candidates` is and -
+ * when it is a subset - that a target outside it may still exist. A hint
+ * claiming the list is exhaustive over a truncated manifest would be the
+ * confident-sounding falsehood this wave exists to remove.
+ */
+export function linkCandidateSchemaHint(manifest: LinkCandidateManifest): string {
+  if (manifest.total === 0) {
+    return "wikilinks: no note in this vault is available to cite, so link_candidates is empty and any wikilink you write will dangle";
+  }
+  if (manifest.truncated) {
+    return (
+      `wikilinks: link_candidates carries ${manifest.candidates.length} of the ${manifest.total} ` +
+      "note names this vault offers; a target it does not name may still exist, so cite one only " +
+      "when the note itself is in your grounding"
+    );
+  }
+  return (
+    `wikilinks: link_candidates carries all ${manifest.total} note names this vault offers; ` +
+    "a name it does not carry is not one you can cite and the link will dangle"
+  );
+}
+
+/**
+ * Tokens of a slug. Hyphens and underscores are separators here even
+ * though the shared tokeniser keeps them - see the module docblock.
+ */
+function slugTokens(text: string): ReadonlySet<string> {
+  return tokenise(text.replace(/[-_]+/g, " "));
+}
+
+function freezeManifest(
+  candidates: ReadonlyArray<string>,
+  total: number,
+  truncated: boolean,
+  selection: LinkCandidateSelection,
+): LinkCandidateManifest {
+  return Object.freeze({
+    candidates: Object.freeze([...candidates]),
+    total,
+    truncated,
+    selection,
+  });
+}

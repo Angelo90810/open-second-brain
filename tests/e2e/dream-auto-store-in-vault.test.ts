@@ -15,6 +15,8 @@
  * record to show the worker's day and for the worker to give its claim
  * back, then for every process carrying the scratch mark to end (Linux).
  */
+import { testAgentStateDir, testPlace } from "../helpers/dream-place.ts";
+import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,7 +34,7 @@ import {
   readDreamTriggerRecord,
   writeDreamTriggerRecord,
 } from "../../src/core/dream/trigger/record.ts";
-import { ensureBrainStore } from "../../src/core/upkeep/init-store.ts";
+import { ensureBrainStore } from "../../src/core/install/init-store.ts";
 import { isoDate } from "../../src/core/brain/time.ts";
 import { appendRecord } from "../../src/core/store/appender.ts";
 import { SETTING_SET_KIND, STORE_VAULT_DIR } from "../../src/core/store/constants.ts";
@@ -139,15 +141,19 @@ async function ownedMachine(): Promise<Owned> {
     const created = ensureBrainStore({ configPath, dreamOwnerFor: { vault: m.vault } });
     expect(created.root).toBe(join(m.vault, STORE_VAULT_DIR));
     try {
-      assertDreamOwner(m.vault, { live: true, configPath });
+      assertDreamOwner(m.vault, { live: true, place: testPlace(configPath) });
     } catch {
       // the first look notes the claim
     }
-    recordDreamAgentVerification(AGENT, {
-      agent: AGENT.label,
-      model: "fake-model-1",
-      programVersion: null,
-    });
+    recordDreamAgentVerification(
+      AGENT,
+      {
+        agent: AGENT.label,
+        model: "fake-model-1",
+        programVersion: null,
+      },
+      testAgentStateDir(),
+    );
   });
 
   // Where the product says the store is: the trigger's record is keyed by it.
@@ -159,7 +165,7 @@ async function ownedMachine(): Promise<Owned> {
   const now = Date.now();
   const today = isoDate(new Date(now));
   const yesterday = isoDate(new Date(now - 86_400_000));
-  const recordPath = asMachine(m, () => dreamTriggerRecordPath(storeRoot));
+  const recordPath = asMachine(m, () => dreamTriggerRecordPath(storeRoot, processDirsEnv()));
   writeDreamTriggerRecord(recordPath, {
     ...emptyDreamTriggerRecord(storeRoot),
     day: yesterday,

@@ -13,20 +13,22 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  acceptBridge,
-  bridgePairKey,
-  discoverBridges,
-  dismissBridge,
-  readDismissedBridges,
-  writeBridgeProposals,
-} from "../../../src/core/brain/link-graph/bridge-discovery.ts";
+import { openLinkGraph } from "../../../src/core/brain/link-graph/index.ts";
 import { indexVault } from "../../../src/core/search/indexer.ts";
 import { Store } from "../../../src/core/search/store.ts";
 import { parseFrontmatter } from "../../../src/core/vault.ts";
 import { makeConfig } from "../../helpers/search-fixtures.ts";
 import { bridgeAcceptContext } from "../../helpers/policy-capabilities.ts";
 import type { ResolvedSearchConfig } from "../../../src/core/search/types.ts";
+
+const {
+  acceptBridge,
+  bridgePairKey,
+  discoverBridges,
+  dismissBridge,
+  readDismissedBridges,
+  writeBridgeProposals,
+} = await openLinkGraph().bridges();
 
 const NOW = new Date("2026-06-05T12:00:00Z");
 
@@ -180,6 +182,28 @@ describe("acceptBridge", () => {
 
     const again = acceptBridge(vault, "alpha-deploy.md", "beta-deploy.md", accept);
     expect(again.changed).toBe(false);
+  });
+
+  test("a source that cannot take the link is named, and stays as it is", async () => {
+    const accept = await bridgeAcceptContext(vault, defaultConfigPath());
+    const page = "---\nrelated: # none yet\n---\nBody.\n";
+    writeFileSync(join(vault, "src.md"), page);
+    writeFileSync(join(vault, "tgt.md"), "# Tgt\n\nBody.\n");
+    expect(() => acceptBridge(vault, "src.md", "tgt.md", accept)).toThrow(
+      "src.md was left as it is",
+    );
+    expect(readFileSync(join(vault, "src.md"), "utf8")).toBe(page);
+  });
+
+  test("keeps every other byte of the source page", async () => {
+    const accept = await bridgeAcceptContext(vault, defaultConfigPath());
+    const head = "---\n# mine\nplace:\n  city: Lyon\nnote: |\n  one\n";
+    writeFileSync(join(vault, "src.md"), `${head}---\nBody.\n\n`);
+    writeFileSync(join(vault, "tgt.md"), "# Tgt\n\nBody.\n");
+    acceptBridge(vault, "src.md", "tgt.md", accept);
+    expect(readFileSync(join(vault, "src.md"), "utf8")).toBe(
+      `${head}related: "[[tgt]]"\n---\nBody.\n\n`,
+    );
   });
 
   test("appends to an existing related list without clobbering", async () => {

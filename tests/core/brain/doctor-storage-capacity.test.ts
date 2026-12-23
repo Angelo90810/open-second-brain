@@ -19,7 +19,7 @@
  *      caller's report is unchanged.
  */
 
-import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +31,7 @@ import {
   STORAGE_CAPACITY_CRITICAL_CODE,
   STORAGE_CAPACITY_UNMEASURED_CODE,
   STORAGE_CAPACITY_WARN_CODE,
-} from "../../../src/core/brain/policy/signals/check-codes.ts";
+} from "../../../src/core/paths/index.ts";
 import { DIAGNOSTIC_SIGNALS } from "../../../src/core/brain/policy/signals/registry.ts";
 import { brainConfigPath } from "../../../src/core/brain/paths.ts";
 import { TRANSPORT_REACH } from "../../../src/core/graph/transport-reach.ts";
@@ -39,7 +39,8 @@ import { CHMOD_CANNOT_DENY } from "../../helpers/platform.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
 
 let vault: string;
 
@@ -75,6 +76,7 @@ describe("storageCapacityCheck", () => {
     const result = runDoctor(
       vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
@@ -95,6 +97,7 @@ describe("storageCapacityCheck", () => {
     const result = runDoctor(
       vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
@@ -115,6 +118,7 @@ describe("storageCapacityCheck", () => {
     const result = runDoctor(
       vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
@@ -136,6 +140,7 @@ describe("storageCapacityCheck", () => {
     const result = runDoctor(
       vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
@@ -158,6 +163,7 @@ describe("storageCapacityCheck", () => {
     const result = runDoctor(
       vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
@@ -188,6 +194,7 @@ describe("storageCapacityCheck", () => {
       const result = runDoctor(
         vault,
         {
+          searchOperations,
           policy: testRulePolicy,
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
@@ -221,6 +228,7 @@ describe("storageCapacityCheck", () => {
     const result = runDoctor(
       vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
@@ -249,6 +257,7 @@ describe("storageCapacityCheck", () => {
         const result = runDoctor(
           vault,
           {
+            searchOperations,
             policy: testRulePolicy,
             protectToOwner: restrictToOwner,
             platformDirsEnv: processDirsEnv(),

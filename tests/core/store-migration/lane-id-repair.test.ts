@@ -4,7 +4,7 @@
  * `x.json`, the id of the file beside it. The repair moves it to the id its
  * legacy path maps to and gives the old key back the file's own record.
  */
-import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
 import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -33,7 +33,8 @@ import { makeLaneEnv, type LaneEnv } from "../lanes/fixtures/lane-env.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
 
 let lane: LaneEnv | null = null;
 afterEach(() => {
@@ -187,6 +188,7 @@ function misfiled(vault: string) {
   return runDoctor(
     vault,
     {
+      searchOperations,
       policy: testRulePolicy,
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
@@ -250,6 +252,7 @@ describe("the doctor before a migration", () => {
     const finding = runDoctor(
       lane.vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
@@ -349,6 +352,7 @@ describe("the doctor below local reach", () => {
     const result = runDoctor(
       lane.vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
@@ -373,6 +377,7 @@ describe("the doctor below local reach", () => {
       runDoctor(
         lane.vault,
         {
+          searchOperations,
           policy: testRulePolicy,
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
@@ -466,6 +471,7 @@ describe("the doctor for a caller who may not read a page", () => {
     const result = runDoctor(
       lane.vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),

@@ -6,7 +6,7 @@
  * under the vault changes. Unswitched, the record stays one JSON file per
  * signing run under the vault's derived store, with no store record.
  */
-import { testRulePolicy } from "../../../helpers/rule-policy.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../../helpers/doctor-policy.ts";
 import { defaultConfigPath } from "../../../../src/core/config.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -50,7 +50,8 @@ import { partitionRecords, switchDevice } from "./fixtures.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../../helpers/host-inputs.ts";
+import { searchOperations } from "../../../helpers/search-ports.ts";
 
 let env: StoreEnv | undefined;
 
@@ -164,6 +165,7 @@ function doctorFindings(vault: string, now: Date, configPath?: string): DoctorFi
   const out: DoctorFindings = { issues: [], uncertain: [] };
   attestationCheck.run(
     {
+      searchOperations,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
       readIndexStamp: attestationIndexStamp,

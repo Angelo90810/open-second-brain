@@ -18,7 +18,12 @@ import {
   regenerateLessons,
   renderLessonsForReader,
 } from "../core/rules/lessons.ts";
-import { renderDigest } from "../core/delivery/digest.ts";
+import { renderDigest, type RenderDigestOptions } from "../core/delivery/digest.ts";
+import { requirePolicyOperations } from "../core/paths/index.ts";
+import {
+  MAINTENANCE_COLLECT_POLICY_MEMBERS,
+  type MaintenanceCollectPolicy,
+} from "../core/upkeep/maintenance/collect.ts";
 import {
   computeBrainStatus,
   MAINTENANCE_DEBT_STATUS,
@@ -29,9 +34,13 @@ import { TRANSPORT_REACH, resolvedTransportReach } from "../core/graph/transport
 import { MCPError } from "./protocol.ts";
 import { INTERNAL_ERROR } from "../core/serving/index.ts";
 import type { RequestView, ResourceContent, ResourceContext } from "./resources-shared.ts";
-import { MIME_MARKDOWN, deliveryFor, readMarkdown } from "./resources-shared.ts";
+import {
+  MIME_MARKDOWN,
+  deliveryFor,
+  readMarkdown,
+  requireBacklinkIndex,
+} from "./resources-shared.ts";
 import { withPrivateShown } from "../core/store/caller-reach.ts";
-import { storePagesIn } from "../core/rules/memory-pages.ts";
 
 /**
  * Vault-relative paths of the two generated digest files, the probes the
@@ -152,12 +161,19 @@ export function readDigestLatest(
   ctx: ResourceContext,
   uri: string,
   view: RequestView,
+  topicReview: RenderDigestOptions["topicReview"],
 ): ResourceContent {
+  const { buildBacklinkIndex, storePagesIn } = requireBacklinkIndex(ctx, "readDigestLatest");
+  const mergedLinks = Object.fromEntries(
+    MAINTENANCE_COLLECT_POLICY_MEMBERS.map((member) => [member, ctx.policy[member]]),
+  );
+  requirePolicyOperations(mergedLinks, MAINTENANCE_COLLECT_POLICY_MEMBERS, "readDigestLatest");
   const rendered = renderDigest(
     ctx.vault,
     {
-      policy: ctx.policy,
+      policy: { ...ctx.policy, buildBacklinkIndex, ...(mergedLinks as MaintenanceCollectPolicy) },
       storePagesIn,
+      topicReview,
       format: "markdown",
       ...(view.refs.filtersNothing ? {} : { readable: view.refs.visible }),
       ...(view.refs.withholdsPrivate === true ? { withholdsPrivate: true } : {}),

@@ -24,7 +24,7 @@
  * when the pages the call committed are clean.
  */
 
-import { CREATE_NOTE_IF_EXISTS } from "../../core/brain/notes/create-note.ts";
+import { CREATE_NOTE_IF_EXISTS } from "../../core/paths/index.ts";
 import type { ToolDefinition } from "../tool-contract.ts";
 import {
   toolBrainAppendNote,
@@ -33,7 +33,7 @@ import {
 } from "./notes-write-tools.ts";
 
 export { advisoryFields, parseFrontmatterArg, writeBatchErrorToMcp } from "./notes-shared.ts";
-export { noteWriteResult } from "./notes-write-tools.ts";
+export { loadWriteLint, noteWriteResult } from "./notes-write-tools.ts";
 
 export const NOTES_TOOLS: ReadonlyArray<ToolDefinition> = Object.freeze([
   {

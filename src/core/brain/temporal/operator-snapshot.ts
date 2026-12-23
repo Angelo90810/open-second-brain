@@ -16,11 +16,10 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import type { SearchConfigOperations, SearchGroupsOf } from "../../search/index.ts";
 import { join } from "node:path";
 
-import { resolveSearchConfig } from "../../search/search-config.ts";
 import { withVerifiedOnceAsync } from "../../store/verified-prefixes.ts";
-import { isWriterLockHeld } from "../../search/store/writer-lock.ts";
 import { FREEZE_NEXT_COMMAND, readFreezeMarker, type FreezeMarker } from "../freeze-marker.ts";
 import { resolveSignal } from "../policy/signals/registry.ts";
 import {
@@ -28,19 +27,21 @@ import {
   readSelfHealUpgradeFailure,
   type SelfHealUpgradeFailure,
 } from "../../store-migration/upgrade-state.ts";
-import { runHygieneScan } from "../../upkeep/hygiene/scan.ts";
-import type { HygieneFinding } from "../../upkeep/hygiene/types.ts";
+import type { HygieneFinding, HygieneScanReport } from "../../upkeep/index.ts";
 import { memoryFromStore, storePagesIn } from "../../rules/memory-pages.ts";
 import { brainDirsOf, brainManualPath, vaultRelative } from "../paths.ts";
 import { loadTemporalConfigSafe } from "../policy/config-exports.ts";
 import { brainConfigExists } from "../policy/load.ts";
-import { listProfiles } from "../portability/profiles.ts";
 import { buildReviewCandidates } from "../review-candidates.ts";
-import { describeManualRevisionAhead, manualRevisionAhead } from "../notes/templates.ts";
+import { describeManualRevisionAhead, manualRevisionAhead } from "../manifest.ts";
 import { buildTimelineIndex } from "./build-index.ts";
 import { findStaleEntries } from "./stale-watch.ts";
 import type { OwnerProtection } from "../secrets/owner-protection.ts";
-import type { PlatformDirsEnv } from "../../paths/index.ts";
+import {
+  MissingOperationError,
+  requirePolicyOperations,
+  type PlatformDirsEnv,
+} from "../../paths/index.ts";
 
 /** One problem line: an issue class, its summary, and the next command. */
 export interface SnapshotProblem {
@@ -204,15 +205,31 @@ export type SnapshotDoctorPass = (
     readonly now: Date;
     readonly dbPath?: string;
     readonly withholdsPrivate?: boolean;
+    /** The operations the snapshot resolved its index with. */
+    readonly searchOperations: SearchConfigOperations;
   },
 ) => SnapshotDoctorResult;
+
+/** The hygiene scan a snapshot counts, with its operations bound by its caller. */
+export type SnapshotHygieneScan = (
+  vault: string,
+  options: {
+    readonly now: Date;
+    readonly configPath: string;
+    readonly readable?: (rel: string) => boolean;
+  },
+) => HygieneScanReport;
 
 export interface BuildOperatorSnapshotOptions {
   /** The policy operations the module reads from its caller. */
   readonly policy: import("../../rules/index.ts").RuleCallerPort;
   /** The doctor pass, bound by entry composition. */
   readonly doctorPass: SnapshotDoctorPass;
+  /** The hygiene scan, bound by entry composition. */
+  readonly hygieneScan: SnapshotHygieneScan;
   readonly protectToOwner: OwnerProtection;
+  /** What a resolution of the search configuration takes from its caller. */
+  readonly searchOperations: SearchConfigOperations;
   readonly platformDirsEnv: PlatformDirsEnv;
   /** The warning sink of the caller for the permissions document read. */
   readonly warn?: ((path: string, field: string, message: string) => void) | undefined;
@@ -274,6 +291,7 @@ async function buildOperatorSnapshotBody(
   vault: string | null,
   opts: BuildOperatorSnapshotOptions,
 ): Promise<OperatorSnapshot> {
+  requirePolicyOperations(opts, ["hygieneScan"], "buildOperatorSnapshot");
   const configPath = opts.configPath;
   const now = opts.now ?? new Date();
   const problems: SnapshotProblem[] = [];
@@ -288,14 +306,21 @@ async function buildOperatorSnapshotBody(
   // A vault switched to the store keeps them there too.
   const configPresent = brainConfigExists(vault, configPath);
   let searchDbPath: string | null = null;
+  const { resolveSearchConfig, isWriterLockHeld } = await (
+    await import("../../search/index.ts")
+  )
+    .openSearch()
+    .groups("config", "maintenance");
   try {
     searchDbPath = resolveSearchConfig({
       vault,
       configPath,
       protectToOwner: opts.protectToOwner,
+      searchOperations: opts.searchOperations,
       platformDirsEnv: opts.platformDirsEnv,
     }).dbPath;
-  } catch {
+  } catch (e) {
+    if (e instanceof MissingOperationError) throw e;
     searchDbPath = null;
   }
   const searchIndexPresent = searchDbPath !== null && existsSync(searchDbPath);
@@ -304,7 +329,7 @@ async function buildOperatorSnapshotBody(
   }
 
   // --- Store ownership (t_cfe2ce5d) ---
-  const store = readStoreGroup(searchDbPath, now, opts.writerLockHeldAt);
+  const store = readStoreGroup(searchDbPath, now, opts.writerLockHeldAt, { isWriterLockHeld });
 
   // --- Automatic upgrade ---
   // Both read files a vault's upgrade writes; with no vault there are none.
@@ -328,6 +353,7 @@ async function buildOperatorSnapshotBody(
     // tier-drift) are included rather than silently skipped.
     const doctor = opts.doctorPass(vault, {
       now,
+      searchOperations: opts.searchOperations,
       ...(searchDbPath !== null ? { dbPath: searchDbPath } : {}),
       ...(opts.withholdsPrivate === true ? { withholdsPrivate: true } : {}),
     });
@@ -342,7 +368,8 @@ async function buildOperatorSnapshotBody(
     if (verdict !== undefined && verdict !== "clean") {
       problem("semantic-health", `semantic-health verdict: ${verdict}`);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof MissingOperationError) throw error;
     // A failed probe must degrade the snapshot, never read as all-clear.
     problem("doctor-errors", "doctor probe failed to run");
   }
@@ -353,7 +380,7 @@ async function buildOperatorSnapshotBody(
   // as a clean scan.
   if (vault !== null) {
     try {
-      const hy = runHygieneScan(vault, {
+      const hy = opts.hygieneScan(vault, {
         now,
         configPath,
         ...(opts.readable !== undefined ? { readable: opts.readable } : {}),
@@ -364,7 +391,8 @@ async function buildOperatorSnapshotBody(
       if (findings.length > 0) {
         problem("hygiene-findings", `${findings.length} hygiene finding(s)`);
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof MissingOperationError) throw error;
       problem("hygiene-findings", "hygiene scan failed to run");
     }
   }
@@ -405,7 +433,8 @@ async function buildOperatorSnapshotBody(
     if (reviewQueue > 0) {
       problem("review-queue", `${reviewQueue} review candidate(s) pending`);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof MissingOperationError) throw error;
     problem("review-queue", "review-candidate scan failed to run");
   }
 
@@ -413,6 +442,11 @@ async function buildOperatorSnapshotBody(
   let activeProfile: string | null = null;
   if (opts.configPath !== undefined) {
     try {
+      const { listProfiles } = await (
+        await import("../portability/index.ts")
+      )
+        .openPortability()
+        .groups("profiles");
       activeProfile = listProfiles(opts.configPath).active;
     } catch {
       activeProfile = null;
@@ -450,6 +484,7 @@ function readStoreGroup(
   dbPath: string | null,
   now: Date,
   probe: ((dbPath: string) => boolean) | undefined,
+  { isWriterLockHeld }: Pick<SearchGroupsOf<"maintenance">, "isWriterLockHeld">,
 ): SnapshotStore {
   if (dbPath === null) {
     return Object.freeze({

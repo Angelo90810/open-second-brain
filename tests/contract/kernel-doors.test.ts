@@ -21,6 +21,7 @@ import type {
   ResolveNotePathOptions,
   TimeContext,
 } from "../../src/core/paths/index.ts";
+import { sourceProgram } from "../helpers/source-program.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
 
 // Compiling the synthetic consumers loads the runtime type libraries once.
@@ -29,7 +30,6 @@ setDefaultTimeout(60_000);
 const mkTemp = tempDirs();
 
 const REPO = resolve(import.meta.dir, "..", "..");
-const TSCONFIG = join(REPO, "tsconfig.json");
 const doorPath = (module: string): string => join(REPO, "src", ...module.split("/"), "index.ts");
 
 interface Inventory {
@@ -66,7 +66,16 @@ interface Inventory {
  * provenance trust ordering to `core/text`, and the validity window, the
  * memory lifecycle state with the tombstone status, the chain walk, the
  * serve-with-correction verdict and the owner check of a preference to
- * `core/paths`.
+ * `core/paths`. The change `notes-module` lowers the pure facts of notes other
+ * modules read: the page tier and lifecycle readers, the managed block read,
+ * the agent instruction file tables, and the vocabulary and the refusals of a
+ * note write to `core/paths`, and the hardcoded home path scan to `core/text`.
+ * The change `portability-module` lowers the read of a vault pointer against
+ * the profile registry, the local search origin and the default trial window
+ * to `core/paths`, and the prompt injection detector of the context guard to
+ * `core/text`. The change `upkeep-and-diagnostics-doors` lowers the names of
+ * maintenance and diagnostics that help texts, tool schemas and error tables
+ * read while they load to `core/paths`.
  */
 const INVENTORY: Readonly<Record<string, Inventory>> = {
   "core/fs": {
@@ -85,6 +94,7 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "buildRepositoryBaseScope",
       "extendWithDirectoryIgnore",
       "formatIgnoreWarning",
+      "compareFiles",
       "isNestedRepositoryBoundary",
       "IgnoreScope",
       "parseIgnorePatterns",
@@ -126,7 +136,10 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
   },
   "core/text": {
     values: [
+      "describe",
       "fencedLineMask",
+      "endsInsideOpenFence",
+      "closedFencedSpans",
       "nearestName",
       "normalizeCitationName",
       "normalizeForDedup",
@@ -153,6 +166,8 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "expand",
       "plainText",
       "WIKI_LINK_FORMATS",
+      "HYGIENE_ALLOW_MARKER",
+      "scanHardcodedPaths",
       "isWikiLinkFormat",
       "CLAUDE_CODE_SESSION_ENV",
       "SESSION_ENV",
@@ -184,6 +199,8 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "brainSettingKey",
       "escapeAttribute",
       "fenceUntrustedContent",
+      "CONTEXT_GUARD_PLACEHOLDER",
+      "maskPromptInjection",
       "findSimilarPairs",
       "jaccard",
       "neutralizeSingleLine",
@@ -211,6 +228,9 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "sortByProvenanceTrust",
     ],
     types: [
+      "ContextGuardSource",
+      "ContextSafetyReason",
+      "ContextSafetyReasonCode",
       "CitationMarker",
       "CitationParseResult",
       "FrontmatterMap",
@@ -224,6 +244,8 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "SimilarityEntry",
       "ProvenanceLevel",
       "WikiLinkFormat",
+      "HardcodedPathDetector",
+      "HardcodedPathFinding",
     ],
   },
   "core/integrity": {
@@ -336,6 +358,10 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "isSecretReferenceValue",
       "skillBenchmarkRelPath",
       "MS_PER_DAY",
+      "DEFAULT_TREND_WINDOWS",
+      "FRESHNESS_TRENDS",
+      "classifyFreshnessTrend",
+      "parseFreshnessTrend",
       "fileAgeMs",
       "msToWholeDays",
       "APP_DIR_NAME",
@@ -346,6 +372,8 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "describeBaseDir",
       "isWindows",
       "noVaultRootFrom",
+      "MissingOperationError",
+      "requireOperationFacts",
       "requireOwnerProtection",
       "requirePlatformDirsEnv",
       "requirePolicyOperations",
@@ -358,7 +386,10 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "discoverConfigAt",
       "expandTilde",
       "parseSimpleYaml",
+      "configPathFromEnv",
+      "operationConfigPath",
       "resolveDefaultConfigPath",
+      "withConfigFile",
       "UnsupportedPlatformError",
       "ANSWER_QUOTE_CHECK_DEFAULT",
       "ANSWER_QUOTE_CHECK_MODES",
@@ -395,7 +426,36 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "VAULT_POINTER_MAX_BYTES",
       "findVaultPointer",
       "readVaultPointer",
+      "resolvePointerVault",
+      "LOCAL_ORIGIN",
+      "UNCONFIRMED_WINDOW_DAYS_DEFAULT",
+      "resolveActiveProfileVault",
+      "profilesPath",
+      "readProfilesRegistry",
       "DEVICE_HOOK_AUDIT_DIR",
+      "DREAM_OWNER_STATE_DIR",
+      "DREAM_PASS_LOCK",
+      "DREAM_RUN_ENV",
+      "DREAM_TOKEN_ENV",
+      "DREAM_SESSION_WORD",
+      "insideDreamSession",
+      "dreamSessionLine",
+      "dreamSessionRunOf",
+      "beginsWithDreamSessionLine",
+      "DREAM_EXECUTOR_SERVER_NAME",
+      "DREAM_EXECUTOR_TOOLS",
+      "DREAM_WORK_ANSWER",
+      "DREAM_WORK_FINISH",
+      "DREAM_WORK_TAKE",
+      "DREAM_STEP",
+      "DREAM_STEP_RUNNABLE",
+      "DREAM_GATE",
+      "DREAM_GATE_NAMES",
+      "DREAM_NOT_OWNER_CODE",
+      "DREAM_REPLAY_BEHIND_CODE",
+      "DEFAULT_FACT_ROLLUP_THRESHOLD",
+      "DEFAULT_ROLLUP_IDENTITY_THRESHOLD",
+      "JACCARD_MERGE_SUGGEST_THRESHOLD",
       "configuredViewTarget",
       "configuredViewTargetDirWith",
       "resolveViewTargetFrom",
@@ -500,6 +560,52 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "WRITE_REFUSAL_CODE_LIST",
       "WRITE_REFUSAL_CODES",
       "WriteRefusedError",
+      "AGENT_INSTRUCTION_FILES",
+      "ARTIFACT_MAX_BYTES",
+      "CANONICAL_WRITEBACK_BLOCK_BODY",
+      "CREATE_NOTE_IF_EXISTS",
+      "CreateNoteError",
+      "HOST_INSTRUCTION_PRECEDENCE",
+      "INDEX_EVIDENCE",
+      "INDEX_EVIDENCE_STATES",
+      "INDEX_REFRESH",
+      "INDEX_REFRESHES",
+      "MAX_BATCH_OPERATIONS",
+      "NOTE_CONFIG_INVALID_CODE",
+      "NOTE_LIFECYCLE_ACTION",
+      "NOTE_LIFECYCLE_ACTIONS",
+      "NOTE_REVERT_ERROR",
+      "NOTE_WRITE_OP",
+      "NOTE_WRITE_OPS",
+      "NoteLifecycleError",
+      "NoteRevertError",
+      "NoteTemplateError",
+      "NoteTitleResolutionError",
+      "PAGE_STALE_DAYS_DEFAULT",
+      "PAGE_TIER_DEFAULT",
+      "PENDING_STAGED_DIAGNOSTIC_CODE",
+      "PENDING_STAGE_CONFLICT_CODE",
+      "PendingStageConflictError",
+      "ScaffoldStubError",
+      "WRITE_BATCH_RECEIPT_STATUS",
+      "WRITE_PATH_ADVISORY_KEY",
+      "WriteBatchError",
+      "ageDaysFromIso",
+      "extractManagedBlock",
+      "findBlockMarkers",
+      "hasManagedBlock",
+      "isIndexEvidenceState",
+      "isIndexRefresh",
+      "isNoteLifecycleAction",
+      "isNoteWriteOp",
+      "isPageLifecycle",
+      "isPageTier",
+      "isStale",
+      "readLifecycle",
+      "readTier",
+      "resolveBlockMarkers",
+      "splitBlockLines",
+      "tierWeight",
       "isWriteRefusalCode",
       "BrainSettingsUnreadableError",
       "canonicalPermissionTarget",
@@ -512,6 +618,36 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "LIFECYCLE_STATUS_KEY",
       "LIFECYCLE_STATUS_KEY_NORMALIZED",
       "MAX_CHAIN_DEPTH",
+      "MINED_KEY_MAX_LENGTH",
+      "VAULT_ADAPTER_REQUIRED_CODE",
+      "ATTESTATION_CHECK_CODE",
+      "BRAIN_CONFIG_SUPPORTED_VERSIONS",
+      "CUSTOM_TASK_MAX",
+      "DEAD_WEIGHT_MAX_LIMIT",
+      "DEFAULT_SCAN_IDS",
+      "ENTITY_QUOTE_VARIANT_COLLISION_CODE",
+      "GIT_TRACKED_DERIVED_STATE_CODE",
+      "HYGIENE_DETECTOR_IDS",
+      "LANE_TASKS",
+      "LINT_CONSOLIDATE_KIND",
+      "MAINTENANCE_BUSY_MINUTES",
+      "MAINTENANCE_BUSY_MINUTES_MAX",
+      "MAINTENANCE_BUSY_THRESHOLD",
+      "MAINTENANCE_BUSY_THRESHOLD_MAX",
+      "MAINTENANCE_JOURNAL_CAP",
+      "RECEIPT_CONTENT_DRIFT_CODE",
+      "STORAGE_CAPACITY_CRITICAL_CODE",
+      "STORAGE_CAPACITY_UNMEASURED_CODE",
+      "STORAGE_CAPACITY_WARN_CODE",
+      "STORAGE_CRITICAL_DAYS_DEFAULT",
+      "STORAGE_CRITICAL_PERCENT_DEFAULT",
+      "STORAGE_ERROR_CODES",
+      "STORAGE_WARN_DAYS_DEFAULT",
+      "STORAGE_WARN_PERCENT_DEFAULT",
+      "STORE_MISSING_CODE",
+      "STORE_SHARD_CORRUPT_LINE_CODE",
+      "StorageCapacityError",
+      "isHygieneDetectorId",
       "SUPERSEDED_BY_KEY",
       "TOMBSTONED_AT_KEY",
       "TOMBSTONE_REASON_KEY",
@@ -535,6 +671,8 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "tieredFieldsForKind",
     ],
     types: [
+      "DreamGateName",
+      "DreamStep",
       "NoteContext",
       "TimeContext",
       "WriteLane",
@@ -586,6 +724,9 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "NoteForContradiction",
       "BrainSignalSign",
       "ResolvedBrainHealthConfig",
+      "HygieneDetectorId",
+      "LaneTask",
+      "StorageErrorCode",
       "DestructiveBlastRadius",
       "RecoverabilityBlocker",
       "RecoverabilityFacts",
@@ -597,6 +738,24 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "BrainConfigLoadWarning",
       "WriteRefusalCode",
       "WriteRefusalVia",
+      "BlockOpts",
+      "CreateNoteErrorCode",
+      "CreateNoteIfExists",
+      "HostInstructionName",
+      "IndexEvidenceState",
+      "IndexRefresh",
+      "LineMatches",
+      "NoteDocumentViolation",
+      "NoteLifecycleAction",
+      "NoteLifecycleErrorCode",
+      "NoteRevertErrorCode",
+      "NoteTemplateErrorCode",
+      "NoteTitleResolutionErrorCode",
+      "NoteWriteOp",
+      "ResolvedOpts",
+      "ScaffoldStubErrorCode",
+      "WriteBatchErrorCode",
+      "WriteBatchReceiptStatus",
       "WriteRefusedFields",
       "PermissionsDocument",
       "PermissionEntry",
@@ -605,11 +764,17 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "PermissionSubject",
       "PermissionVerdict",
       "ValidityBounds",
+      "ClassifyFreshnessTrendInput",
+      "FreshnessTrend",
+      "FreshnessTrendReport",
+      "TrendEvidenceEvent",
+      "TrendWindows",
       "ChainLookup",
       "ChainLookupEntry",
       "LifecycleState",
       "ResolveChainTipResult",
       "PreferenceOwnerField",
+      "ProfilesRegistry",
       "ChainResolution",
       "CouplingInput",
       "CouplingVerdict",
@@ -645,11 +810,6 @@ function doorStatements(path: string): Inventory {
     }
   }
   return { values, types };
-}
-
-function compilerOptions(): ts.CompilerOptions {
-  const config = ts.readConfigFile(TSCONFIG, ts.sys.readFile);
-  return ts.parseJsonConfigFileContent(config.config, ts.sys, REPO, undefined, TSCONFIG).options;
 }
 
 interface CompileCase {
@@ -732,7 +892,7 @@ function compileCases(): Map<string, number[]> {
     writeFileSync(file, `${c.source}\n`);
     return file;
   });
-  const program = ts.createProgram(files, compilerOptions());
+  const program = sourceProgram(files);
   const codes = new Map<string, number[]>();
   for (const [index, file] of files.entries()) {
     const sourceFile = program.getSourceFile(file);
@@ -780,7 +940,7 @@ describe("named kernel doors", () => {
   });
 
   test("every type name is a type only, and every value statement carries a value", () => {
-    const program = ts.createProgram(Object.keys(INVENTORY).map(doorPath), compilerOptions());
+    const program = sourceProgram(Object.keys(INVENTORY).map(doorPath));
     const checker = program.getTypeChecker();
     for (const [module, expected] of Object.entries(INVENTORY)) {
       const symbol = checker.getSymbolAtLocation(program.getSourceFile(doorPath(module))!)!;
@@ -810,10 +970,7 @@ describe("named kernel doors", () => {
   });
 
   test("a class listed as a value also supplies its type", () => {
-    const program = ts.createProgram(
-      [doorPath("core/fs"), doorPath("core/integrity")],
-      compilerOptions(),
-    );
+    const program = sourceProgram([doorPath("core/fs"), doorPath("core/integrity")]);
     const checker = program.getTypeChecker();
     for (const [module, name] of [
       ["core/fs", "IgnoreScope"],

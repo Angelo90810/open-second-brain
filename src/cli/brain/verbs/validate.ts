@@ -32,25 +32,14 @@
  * no vault walk beyond those pages, with the exit code as the product.
  */
 
-import {
-  PAGE_LINT_SKIP_REASON,
-  lintWrittenPages,
-  type PageLintReport,
-} from "../../../core/upkeep/page-lint.ts";
+import type { PageLintReport, UpkeepPageLintGroup } from "../../../core/upkeep/index.ts";
 import { READ_ALL_REFS } from "../../../core/brain/near-duplicate.ts";
 import {
   VaultDirtyError,
   listDirtyMarkdownPaths,
   vaultRelativeOrNull,
 } from "../../../core/brain/vault-dirty.ts";
-import {
-  brainVerbContext,
-  ok,
-  okJson,
-  parse,
-  usageError,
-  basenameReadOperations,
-} from "../helpers.ts";
+import { brainVerbContext, ok, okJson, parse, usageError, pageLintOperations } from "../helpers.ts";
 
 const USAGE =
   "usage: o2b brain validate --paths <path> [--paths <path>...] [--strict] [--vault <path>] [--json]\n" +
@@ -66,7 +55,10 @@ const USAGE =
 const SELECTION_RULE = "brain validate needs exactly one of --paths / --dirty";
 
 /** Whether the report means "blocked", under the strictness in force. */
-function blockingSkips(report: PageLintReport): ReadonlyArray<string> {
+function blockingSkips(
+  report: PageLintReport,
+  { PAGE_LINT_SKIP_REASON }: Pick<UpkeepPageLintGroup, "PAGE_LINT_SKIP_REASON">,
+): ReadonlyArray<string> {
   return report.skipped
     .filter(
       (s) =>
@@ -133,14 +125,15 @@ export async function cmdBrainValidate(argv: string[]): Promise<number> {
   // Operator reach: the gate is run by the operator or an agent with the
   // operator's rights, so every vault page is readable - the same
   // `READ_ALL_REFS` the doctor's own lint callers pass.
-  const report = lintWrittenPages(vault, pages, {
-    policy: await basenameReadOperations(),
+  const lint = await (await import("../../../core/upkeep/index.ts")).openUpkeep().pageLint();
+  const report = lint.lintWrittenPages(vault, pages, {
+    policy: await pageLintOperations(),
     readable: READ_ALL_REFS,
   });
 
   const errors = report.findings.filter((f) => f.severity === "error");
   const warnings = report.findings.filter((f) => f.severity === "warning");
-  const unread = blockingSkips(report);
+  const unread = blockingSkips(report, lint);
   const gate =
     report.unavailable !== undefined ||
     errors.length > 0 ||

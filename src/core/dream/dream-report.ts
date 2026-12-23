@@ -14,13 +14,14 @@
 
 import { vaultRelativeOf } from "../brain/no-vault.ts";
 import { preferenceSlug, type PlanState, type ScanResult } from "./dream-plan.ts";
-import { writeCrossTopicLedger, type CrossTopicLedger } from "./dream-plan-cross-topic.ts";
+import type { CrossTopicLedger } from "./replay/window-ledgers.ts";
+import { writeCrossTopicLedger } from "./dream-plan-cross-topic.ts";
 import type { RefreshResult } from "./dream-refresh.ts";
 import { WORKRUN_PHASE, type WorkrunHandle } from "./dream-workrun.ts";
 import { appendLogEvents, type BrainLogEntry } from "../brain/log.ts";
 import type { ReconcileOutcomes } from "./reconcile-outcomes.ts";
 import { writeRollupLedger, type RollupLadderPlan } from "./rollup-ladder.ts";
-import { isoSecond } from "../brain/time.ts";
+import { isoSecondAt } from "../paths/index.ts";
 import { renderPrefLink } from "../brain/wikilink.ts";
 import { effectId } from "./replay/ledgers.ts";
 import { BRAIN_LOG_EVENT_KIND } from "../brain/types.ts";
@@ -55,8 +56,12 @@ export interface DreamReportInput {
   readonly archived: ReadonlyArray<string>;
   /** Retires the evidence gate declined; excluded from the `retired` row. */
   readonly gatedSlugs: ReadonlySet<string>;
+  /** `ret-*` ids by slug, where the retired page took another name than `ret-<slug>`. */
+  readonly retiredIds: ReadonlyMap<string, string>;
   /** True when the invoking agent differs from the vault's declared primary. */
   readonly isNonPrimary: boolean;
+  /** The machine config the events and the ledgers are written under. */
+  readonly configPath: string;
   readonly callerAgent: string;
   /** The dream owner of a brain that has one (`dream-owner/`); absent on an unbound brain. */
   readonly owner?: { readonly device: string; readonly agent: string };
@@ -116,7 +121,7 @@ export function writeDreamLog(input: DreamReportInput): void {
   };
   const flush = (): void => {
     if (audit === undefined) {
-      appendLogEvents(vault, raw);
+      appendLogEvents(vault, raw, { configPath: input.configPath });
     } else {
       const tagged: BrainLogEntry[] = [];
       raw.forEach((entry, index) => {
@@ -124,7 +129,7 @@ export function writeDreamLog(input: DreamReportInput): void {
         if (audit.existing.has(effect)) return;
         tagged.push({ ...entry, body: { ...entry.body, window: audit.window, effect } });
       });
-      appendLogEvents(vault, tagged);
+      appendLogEvents(vault, tagged, { configPath: input.configPath });
     }
     raw.length = 0;
     subjects.length = 0;
@@ -259,14 +264,15 @@ export function writeDreamLog(input: DreamReportInput): void {
   // fired. A below-threshold run never touches the ledger, so its
   // absence is the byte-identical opt-out.
   if (input.rollupPlan.fired && input.rollupProductionComplete !== false) {
-    writeRollupLedger(vault, input.rollupPlan.ledger);
+    writeRollupLedger(vault, input.rollupPlan.ledger, input.configPath);
   }
 
   // Cross-topic promotion (t_642bc2b8): persist the advanced per-owner
   // daily budget beside the rollup ledger, under the same discipline -
   // written only when a promotion actually fired, through the shared
   // atomic writer.
-  if (input.crossTopicLedger) writeCrossTopicLedger(vault, input.crossTopicLedger);
+  if (input.crossTopicLedger)
+    writeCrossTopicLedger(vault, input.crossTopicLedger, input.configPath);
 }
 
 /**
@@ -278,7 +284,7 @@ function createStampCursor(now: Date): () => string {
   return () => {
     const ts = new Date(cursorMs);
     cursorMs += EVENT_STAMP_STEP_MS;
-    return isoSecond(ts);
+    return isoSecondAt({ nowMs: ts.getTime() });
   };
 }
 
@@ -309,7 +315,10 @@ function buildSummaryBody(input: DreamReportInput): Record<string, string | Read
   );
   const retiredEntries = plan.retires
     .filter((r) => !gatedSlugs.has(r.slug))
-    .map((r) => `${renderPrefLink({ id: `ret-${r.slug}`, principle: r.principle })} (${r.reason})`);
+    .map(
+      (r) =>
+        `${renderPrefLink({ id: input.retiredIds.get(r.slug) ?? `ret-${r.slug}`, principle: r.principle })} (${r.reason})`,
+    );
 
   const body: Record<string, string | ReadonlyArray<string>> = {
     run_id: input.runId,

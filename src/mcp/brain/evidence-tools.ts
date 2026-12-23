@@ -10,18 +10,12 @@ import { defaultConfigPath } from "../../core/config.ts";
 import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
 import "../../core/board/dream-operations.ts";
 import { contextRecordOrigin } from "./shared.ts";
-import {
-  attachNoteToTopic,
-  NoteTopicError,
-  planNoteTopic,
-  type NoteTopicPlan,
-} from "../../core/topics/note-topic.ts";
+import { openTopics, type NoteTopicOutcome } from "../../core/topics/index.ts";
 import { resolve } from "node:path";
 import { resolveAgentName } from "../../core/config.ts";
 import type { AppendApplyEvidenceInput } from "../../core/rules/index.ts";
 import { normalizeAgentArgument } from "../../core/agent-identity.ts";
 import { BRAIN_APPLY_RESULT, type BrainApplyResult } from "../../core/brain/types.ts";
-import { appendBrainNote } from "../../core/brain/notes/note.ts";
 import { MCPError } from "../protocol.ts";
 import { INTERNAL_ERROR, INVALID_PARAMS } from "../../core/serving/index.ts";
 import { contextVault, type ServerContext } from "../tool-contract.ts";
@@ -212,21 +206,34 @@ export async function toolBrainNote(
   // A named topic is checked before the note is written: a name that is no
   // open topic of the caller's project writes nothing (change topics-by-project).
   const topicName = coerceStr(args, "topic", false);
-  let topicPlan: NoteTopicPlan | null = null;
+  let attachToTopic: ((recordId: string | undefined, agent: string) => NoteTopicOutcome) | null =
+    null;
   if (topicName !== null && topicName !== undefined && topicName.trim() !== "") {
+    const { attachNoteToTopic, NoteTopicError, planNoteTopic } = await openTopics().note();
     try {
-      topicPlan = planNoteTopic(
+      const plan = planNoteTopic(
         topicName,
         origin.project ?? null,
         ctx.configPath ?? defaultConfigPath(),
         vault,
       );
+      attachToTopic = (recordId, agent) =>
+        attachNoteToTopic(plan, recordId, {
+          ...(ctx.configPath ? { configPath: ctx.configPath } : {}),
+          agent,
+          servedVault: vault,
+        });
     } catch (err) {
       if (err instanceof NoteTopicError) throw new MCPError(INVALID_PARAMS, err.message);
       throw err;
     }
   }
 
+  const { appendBrainNote } = await (
+    await import("../../core/brain/notes/index.ts")
+  )
+    .openNotes()
+    .log();
   let res;
   try {
     res = appendBrainNote({
@@ -246,13 +253,7 @@ export async function toolBrainNote(
     const code = message.startsWith("brain_note:") ? INVALID_PARAMS : INTERNAL_ERROR;
     throw new MCPError(code, message);
   }
-  const topic =
-    topicPlan === null
-      ? null
-      : attachNoteToTopic(topicPlan, res.record_id, {
-          ...(ctx.configPath ? { configPath: ctx.configPath } : {}),
-          agent: res.agent,
-        });
+  const topic = attachToTopic === null ? null : attachToTopic(res.record_id, res.agent);
   return {
     logged_at: res.logged_at,
     log_path: res.log_path,

@@ -14,13 +14,13 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 
 import { openClaims } from "../../src/core/claims/index.ts";
-import { CLAIMS_GROUP_FILES } from "../helpers/claims-groups.ts";
+import { CLAIMS_GROUP_FILES, CLAIMS_READ_GROUP_FILES } from "../helpers/claims-groups.ts";
+import { sourcePath, sourceProgram } from "../helpers/source-program.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
 
 setDefaultTimeout(60_000);
 const mkTemp = tempDirs();
 const REPO = resolve(import.meta.dir, "..", "..");
-const TSCONFIG = join(REPO, "tsconfig.json");
 const DOOR = join(REPO, "src", "core", "claims", "index.ts");
 
 interface Forwarded {
@@ -267,10 +267,64 @@ const OPENER_TYPES: ReadonlyArray<string> = [
   "ClaimsGroups",
   "ClaimsGroupsOf",
   "ClaimsHandle",
-  ...Object.keys(CLAIMS_GROUP_FILES).map(
+  ...Object.keys({ ...CLAIMS_GROUP_FILES, ...CLAIMS_READ_GROUP_FILES }).map(
     (group) => `Claims${group[0]!.toUpperCase()}${group.slice(1)}Group`,
   ),
 ];
+/** The read groups: members of other groups repeated over fewer files, by the file that declares each. */
+const READ_GROUPS: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>> = {
+  entityReads: {
+    "./entities/registry.ts": ["listEntities", "resolvePersonDerivedIndex"],
+    "./entities/status-scope.ts": ["ENTITY_STATUS_SCOPE", "entityStatusInScope"],
+    "./entities/canonical.ts": ["normalizeEntityName"],
+    "./entities/person-variants.ts": [
+      "derivePersonNameVariants",
+      "isPersonCategory",
+      "personNameComparisonForm",
+    ],
+  },
+  upkeepScan: {
+    "./truth/conflicts.ts": ["computeTruthStateWithConflicts"],
+    "./truth/store.ts": ["readClaimEvents"],
+    "./entities/status-scope.ts": ["ENTITY_STATUS_SCOPE", "entityStatusInScope"],
+    "./entities/types.ts": ["BRAIN_ENTITY_KIND"],
+  },
+  upkeepReads: {
+    "./entities/canonical.ts": [
+      "MIN_ANCHOR_FORM_LENGTH",
+      "entityMatchForms",
+      "matchFormVariants",
+      "matchVariantsOccurIn",
+      "normalizeEntityName",
+    ],
+    "./entities/index-builder.ts": ["buildEntityIndex"],
+    "./entities/lexicon.ts": ["resolveEntityLexicon"],
+    "./entities/status-scope.ts": ["ENTITY_STATUS_SCOPE", "entityStatusInScope"],
+  },
+  diagnosticReads: {
+    "./entities/canonical.ts": [
+      "ENTITY_QUOTE_VARIANT_CAUSE",
+      "anyDiffersOnlyByQuoteVariant",
+      "normalizeEntityName",
+    ],
+    "./entities/index-builder.ts": [
+      "ENTITY_CONFLICT_KIND",
+      "buildEntityIndex",
+      "conflictClaimants",
+    ],
+    "./entities/label-hygiene.ts": ["findMalformedEntityLabels"],
+    "./entities/person-nicknames.ts": ["PERSON_NICKNAMES_ARTIFACT_REL"],
+    "./entities/person-variants.ts": ["isPersonCategory"],
+    "./entities/registry.ts": ["resolvePersonDerivedIndex"],
+    "./entities/semantic-dedup.ts": [
+      "entityLexicalAliasCandidates",
+      "resolveEntitySemanticDedupConfig",
+    ],
+    "./entities/status-scope.ts": ["ENTITY_STATUS_SCOPE", "entityStatusInScope"],
+    "./schema-integrity.ts": ["schemaMutationAuditDir"],
+    "./schema-mutate.ts": ["BRAIN_CONFIG_TARGET"],
+  },
+};
 /** The names the door forwarded from a kernel door before, by the door that declares each. */
 const KERNEL_NAMES: Readonly<Record<string, ReadonlyArray<string>>> = {
   "src/core/paths/index.ts": ["SCHEMA_VOCAB_CATEGORIES", "isKnownSchemaToken"],
@@ -316,11 +370,6 @@ function doorStatements(path: string): DoorStatements {
     }
   }
   return { values, types, origin };
-}
-
-function compilerOptions(): ts.CompilerOptions {
-  const config = ts.readConfigFile(TSCONFIG, ts.sys.readFile);
-  return ts.parseJsonConfigFileContent(config.config, ts.sys, REPO, undefined, TSCONFIG).options;
 }
 
 const HANDLER_FILES = [
@@ -414,9 +463,45 @@ describe("the door of core/claims", () => {
     expect(merged).toEqual({ ...ledger, ...guards });
   });
 
+  test("each read group repeats exactly its members, each the binding its file declares", async () => {
+    const handle = openClaims() as unknown as Record<
+      string,
+      () => Promise<Record<string, unknown>>
+    >;
+    expect(Object.keys(READ_GROUPS)).toEqual(Object.keys(CLAIMS_READ_GROUP_FILES));
+    for (const [group, byFile] of Object.entries(READ_GROUPS)) {
+      expect([group, Object.keys(byFile)]).toEqual([group, [...CLAIMS_READ_GROUP_FILES[group]!]]);
+    }
+    await Promise.all(
+      Object.entries(READ_GROUPS).map(async ([group, byFile]) => {
+        const members = await handle[group]!();
+        expect([group, sorted(Object.keys(members))]).toEqual([
+          group,
+          sorted(Object.values(byFile).flat()),
+        ]);
+        await Promise.all(
+          Object.entries(byFile).map(async ([file, names]) => {
+            const declared = (await import(join(REPO, "src", "core", "claims", file))) as Record<
+              string,
+              unknown
+            >;
+            for (const name of names) {
+              expect([group, name, name in declared && members[name] === declared[name]]).toEqual([
+                group,
+                name,
+                true,
+              ]);
+              expect([name, memberValues.includes(name)]).toEqual([name, true]);
+            }
+          }),
+        );
+      }),
+    );
+  });
+
   test("no group holds a fact a kernel door declares, and that door exports it", async () => {
     for (const [door, names] of Object.entries(KERNEL_NAMES)) {
-      const kernel = (await import(join(REPO, door))) as Record<string, unknown>;
+      const kernel = (await import(sourcePath(door))) as Record<string, unknown>;
       for (const name of names) {
         expect([name, name in kernel, memberValues.includes(name)]).toEqual([name, true, false]);
       }
@@ -430,7 +515,7 @@ describe("the door of core/claims", () => {
       const dir = mkTemp("o2b-claims-door-private-");
       const file = join(dir, "case.ts");
       writeFileSync(file, `${source}\n`);
-      const program = ts.createProgram([file], compilerOptions());
+      const program = sourceProgram([file]);
       const sourceFile = program.getSourceFile(file)!;
       return [
         ...program.getSyntacticDiagnostics(sourceFile),
@@ -448,7 +533,7 @@ describe("the door of core/claims", () => {
 
   test("every handler reaches claims only through the door, except its recorded registration value", () => {
     for (const handler of HANDLER_FILES) {
-      const file = join(REPO, handler);
+      const file = sourcePath(handler);
       const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
       const inner: string[] = [];
       const visit = (node: ts.Node): void => {

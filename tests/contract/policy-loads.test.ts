@@ -13,6 +13,7 @@ import ts from "typescript";
 
 import { openPolicy } from "../../src/core/brain/policy/index.ts";
 import { measureTree } from "../../scripts/boundaries/measure-save.ts";
+import { openerFacts } from "../helpers/opener-facts.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
 
 setDefaultTimeout(60_000);
@@ -28,6 +29,11 @@ const GROUPS = [
   "protection",
   "scope",
   "binding",
+  "settingReads",
+  "checkpoint",
+  "dreamSettings",
+  "upkeepSettings",
+  "diagnosticSettings",
 ] as const;
 
 const STATIC_POLICY_FILES = [
@@ -105,6 +111,49 @@ describe("the load shape of the policy door", () => {
     // The group files are not loaded statically by the door.
     expect(door.files).not.toContain("src/core/brain/policy/protect.ts");
     expect(door.files).not.toContain("src/core/brain/policy/settings-write.ts");
+  });
+
+  test("the read groups load no settings writer, ledger, freeze or protection", () => {
+    const { importsByMethod } = openerFacts(OPEN);
+    expect(importsByMethod.get("settingReads")).toEqual(["./load.ts", "./settings-source.ts"]);
+    expect(importsByMethod.get("checkpoint")).toEqual(["./safeguard.ts"]);
+    expect(importsByMethod.get("dreamSettings")).toEqual(["./load.ts", "./blocks/guardrails.ts"]);
+    const upkeep = importsByMethod.get("upkeepSettings")!.map((file) => file.slice(2));
+    expect(upkeep.toSorted()).toEqual([
+      "blocks/health.ts",
+      "blocks/storage.ts",
+      "key-index.ts",
+      "load.ts",
+      "safeguard.ts",
+      "settings-source.ts",
+    ]);
+    for (const group of ["dreamSettings", "upkeepSettings", "diagnosticSettings"]) {
+      const reached = new Set<string>();
+      const queue = importsByMethod
+        .get(group)!
+        .map((file) => `src/core/brain/policy/${file.slice(2)}`);
+      for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+        if (reached.has(file)) continue;
+        reached.add(file);
+        for (const edge of inputs.graph.edges) {
+          if (edge.from === file && !edge.external && edge.kinds.includes("value"))
+            queue.push(edge.to);
+        }
+      }
+      for (const name of [
+        "settings-write",
+        "permissions/ledger",
+        "freeze",
+        "protect",
+        "write-binding/index",
+      ]) {
+        expect([group, name, reached.has(`src/core/brain/policy/${name}.ts`)]).toEqual([
+          group,
+          name,
+          false,
+        ]);
+      }
+    }
   });
 
   test("opening a handle and loading every group resolves no store, writer, agent or device", async () => {

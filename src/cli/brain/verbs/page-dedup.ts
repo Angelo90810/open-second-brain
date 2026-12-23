@@ -11,15 +11,13 @@
  * run exits 1 when any failure was collected.
  */
 
-import type { WikilinkRetargetPolicy } from "../../../core/brain/notes/note-walk.ts";
-import type { DedupCandidate } from "../../../core/upkeep/page-dedup.ts";
-import {
-  findDuplicateCandidates,
-  mergePage,
-  PatchWikilinksError,
-  requireRetargetOperations,
-} from "../../../core/upkeep/page-dedup.ts";
-import { brainVerbContext, fail, okJson, parse, retargetOperations } from "../helpers.ts";
+import { requirePolicyOperations } from "../../../core/paths/index.ts";
+import type {
+  DedupCandidate,
+  PageMergePolicy,
+  UpkeepPageDuplicatesGroup,
+} from "../../../core/upkeep/index.ts";
+import { brainVerbContext, fail, okJson, pageMergeOperations, parse } from "../helpers.ts";
 
 /**
  * One merge attempt that refused to land: the cluster's dedup key, the
@@ -64,10 +62,18 @@ export function applyDedupCandidates(
   vault: string,
   candidates: ReadonlyArray<DedupCandidate>,
   configPath: string,
-  policy: WikilinkRetargetPolicy,
+  policy: PageMergePolicy,
+  {
+    PAGE_MERGE_POLICY_MEMBERS,
+    PatchWikilinksError,
+    mergePage,
+  }: Pick<
+    UpkeepPageDuplicatesGroup,
+    "PAGE_MERGE_POLICY_MEMBERS" | "PatchWikilinksError" | "mergePage"
+  >,
 ): DedupApplyReport {
   // Asked before the loop: a missing operation is a fault of the caller, never a collected failure.
-  requireRetargetOperations(policy, "applyDedupCandidates");
+  requirePolicyOperations(policy, PAGE_MERGE_POLICY_MEMBERS, "applyDedupCandidates");
   let mergedCount = 0;
   let wikilinksTouched = 0;
   const failures: DedupApplyFailure[] = [];
@@ -114,7 +120,13 @@ export async function cmdBrainPageDedup(argv: string[]): Promise<number> {
     return fail("brain page-dedup --apply requires --yes in non-interactive mode");
   }
 
-  const report = findDuplicateCandidates(vault);
+  const { openRules } = await import("../../../core/rules/index.ts");
+  const duplicates = await (
+    await import("../../../core/upkeep/index.ts")
+  )
+    .openUpkeep()
+    .pageDuplicates();
+  const report = duplicates.findDuplicateCandidates(vault, await openRules().groups("pages"));
 
   if (!apply) {
     if (flags["json"]) {
@@ -149,7 +161,13 @@ export async function cmdBrainPageDedup(argv: string[]): Promise<number> {
   const applied =
     report.candidates.length === 0
       ? { merged: 0, wikilinksUpdated: 0, failures: [] }
-      : applyDedupCandidates(vault, report.candidates, config, await retargetOperations());
+      : applyDedupCandidates(
+          vault,
+          report.candidates,
+          config,
+          await pageMergeOperations(),
+          duplicates,
+        );
   // Collected failures are an honest non-zero exit, not a crash: every
   // merge that could land did land, and the failures name what did not.
   const exitCode = applied.failures.length > 0 ? 1 : 0;

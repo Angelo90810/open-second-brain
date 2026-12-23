@@ -1,6 +1,8 @@
+import { MissingOperationError } from "../../core/paths/index.ts";
+import { openDream } from "../../core/dream/index.ts";
 import { OWNER_SCOPE_DELIVERY_POLICY } from "../owner-scope-refusal.ts";
 import { contextVault, openRulePolicy } from "../tool-contract.ts";
-import { defaultConfigPath } from "../../core/config.ts";
+import { defaultConfigPath, machinePlace } from "../../core/config.ts";
 /**
  * The per-view brief handlers (task 3.19): the morning brief, the
  * compiled digest, the daily, weekly and monthly reviews, the operator
@@ -36,17 +38,11 @@ import { selectEvents } from "../../core/brain/temporal/select-events.ts";
 import type { TimelineIndex } from "../../core/brain/temporal/types.ts";
 import { type ArtifactRef, type ArtifactRefView } from "../../core/brain/artifact-ref-view.ts";
 import { PREF_ID_PREFIX } from "../../core/brain/wikilink.ts";
-import { buildTodayDashboard } from "../../core/brain/temporal/today-dashboard.ts";
 import { buildDailyBrief } from "../../core/brain/temporal/daily-brief.ts";
 import { buildWeeklySynthesis, weeklyBoard } from "../../core/brain/temporal/weekly-brief.ts";
 import { loadTemporalConfigSafe } from "../../core/brain/policy/config-exports.ts";
 import { resolveOwnerScopeDelivery } from "../../core/rules/preferences-collect.ts";
 import { renderDigest, type DigestFormat } from "../../core/delivery/digest.ts";
-import { dream } from "../../core/dream/dream.ts";
-import {
-  buildMonthlyReview,
-  normalizeMonthlyReviewMonth,
-} from "../../core/brain/temporal/monthly-review.ts";
 import {
   buildOperatorSummary,
   type SummaryDoctorPass,
@@ -55,7 +51,7 @@ import type { VerificationDeltaEntry } from "../../core/rules/trust/compute-veri
 import { everyArtifactRefView } from "../../core/brain/artifact-ref-view.ts";
 import { doctorIssueRefs } from "../../core/brain/temporal/render/finding-refs.ts";
 import { type DoctorIssueNaming } from "../../core/brain/policy/signals/naming.ts";
-import type { ActionItem } from "../../core/upkeep/maintenance/action-scorer.ts";
+import type { ActionItem } from "../../core/rules/index.ts";
 import { gatedOwnerScopeView } from "../../core/brain/owner-scope-view.ts";
 import { reachView } from "../../core/brain/reach-view.ts";
 import { isoDate } from "../../core/brain/time.ts";
@@ -77,7 +73,6 @@ import {
 import type { ProgressSink } from "../../core/brain/progress.ts";
 import { OPERATION } from "../../core/brain/policy/index.ts";
 import { storePagesIn } from "../../core/rules/memory-pages.ts";
-import { OPERATOR_SUMMARY_MAINTENANCE } from "../../core/upkeep/maintenance/collect.ts";
 
 export const NO_TRIGGER_QUEUE_FAILURES: TriggerQueueFailures = Object.freeze({
   unreadable: Object.freeze([]),
@@ -230,7 +225,11 @@ export async function toolBrainDigest(
   // beside them already withhold. With no rule live the predicate is
   // absent and the render stays byte-identical to the unfiltered one.
   const restricted = contextReach(ctx) !== TRANSPORT_REACH.local;
-  const policy = await openRulePolicy();
+  const policy = {
+    ...(await openRulePolicy()),
+    ...(await (await import("../rule-claims-operations.ts")).mergedLinkOperations()),
+    ...(await (await import("../rule-claims-operations.ts")).backlinkIndexOperation()),
+  };
   // The enforced ownership scope (null unless
   // `integrity.owner_scope_delivery` is `fail` with a resolved identity)
   // decides the snapshot boundary below, beside the reach.
@@ -240,12 +239,15 @@ export async function toolBrainDigest(
     defaultConfigPath(),
     policy,
   ).enforcedScope;
+  const { digestTopicReview } = await import("../rule-claims-operations.ts");
+  const topicReview = await digestTopicReview();
   const renderFor = (renderFormat: DigestFormat, readable?: (rel: string) => boolean) =>
     renderDigest(
       ctx.vault,
       {
         policy,
         storePagesIn,
+        topicReview,
         ...(since ? { since } : {}),
         until: effectiveUntil,
         format: renderFormat,
@@ -490,6 +492,8 @@ export async function toolBrainMonthlyReview(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { buildMonthlyReview, normalizeMonthlyReviewMonth } =
+    await import("../../core/brain/temporal/monthly-review.ts");
   const monthRaw = args["month"];
   let month: string | undefined;
   if (monthRaw !== undefined && monthRaw !== null) {
@@ -578,13 +582,16 @@ export async function toolBrainOperatorSummary(
   let dreamError: string | undefined;
   const policy = await openRulePolicy();
   if (includeDream) {
+    const { dream, loadDreamOperations } = await openDream().groups("pass", "operations");
+    const operations = await loadDreamOperations();
     try {
       // The one view behind this dispatcher that runs a consolidation
       // pass. It is a DRY RUN, and it still walks the whole Brain tree,
       // so it is the slow half of an operator summary on a large vault.
       dreamSummary = dream(ctx.vault, {
+        operations,
         policy,
-        configPath: ctx.configPath ?? defaultConfigPath(),
+        place: machinePlace(ctx.configPath ?? undefined),
         platformDirsEnv: processDirsEnv(),
         warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
         dryRun: true,
@@ -596,6 +603,8 @@ export async function toolBrainOperatorSummary(
         ...(onProgress !== undefined ? { onProgress } : {}),
       });
     } catch (err) {
+      // An operation this tool left out is no failure of the pass: it is refused by name.
+      if (err instanceof MissingOperationError) throw err;
       // Surface the failure so callers know the dashboard is missing
       // verification + dream signals; do not silently produce a
       // partial envelope.
@@ -613,9 +622,16 @@ export async function toolBrainOperatorSummary(
     reachView(ctx.vault, contextReach(ctx)),
   );
   const readable = readableAtContextReachOrUndefined(ctx);
+  const { operatorSummaryMaintenance } = await (
+    await import("../../core/upkeep/index.ts")
+  )
+    .openUpkeep()
+    .actions();
   const summary = buildOperatorSummary(ctx.vault, {
     storePagesIn,
-    maintenance: OPERATOR_SUMMARY_MAINTENANCE,
+    maintenance: operatorSummaryMaintenance(
+      await (await import("../rule-claims-operations.ts")).mergedLinkOperations(),
+    ),
     doctorPass,
     ...(dreamSummary ? { dreamSummary } : {}),
     ...(topActionsN !== undefined ? { topActionsN } : {}),
@@ -689,7 +705,9 @@ export async function toolBrainToday(
     ...(await openRulePolicy()),
     ...(await (await import("../rule-claims-operations.ts")).policyGroups("scope")),
     ...(await (await import("../rule-claims-operations.ts")).vaultMapOperations()),
+    ...(await (await import("../rule-claims-operations.ts")).openLoopOperations()),
   };
+  const { buildTodayDashboard } = await import("../../core/brain/temporal/today-dashboard.ts");
   const dashboard = buildTodayDashboard(ctx.vault, {
     policy,
     configPath: ctx.configPath ?? defaultConfigPath(),

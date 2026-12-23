@@ -17,22 +17,27 @@
  */
 
 import { existsSync, readdirSync } from "node:fs";
+import type {
+  EmbeddingProvider,
+  SearchConfigOperations,
+  SearchGroupsOf,
+} from "../../../search/index.ts";
+import { providerProducesVectors } from "../../../egress/provider-vectors.ts";
 import { join } from "node:path";
 
-import { resolveSearchConfig } from "../../../search/search-config.ts";
-import { makeProvider } from "../../../search/embeddings/provider.ts";
-import { providerProducesVectors } from "../../../search/embeddings/contract.ts";
-import type { EmbeddingProvider } from "../../../search/embeddings/contract.ts";
-import { findMergeCandidates } from "../../../rules/merge-candidates.ts";
-import { isMergeResolved, mergePointerLookup } from "../../../brain/notes/page-meta/page-id.ts";
 import { brainDirs } from "../../../brain/paths.ts";
-import { memoryFromStore, storePagesIn } from "../../../rules/memory-pages.ts";
-import { parsePreference, parsePreferenceMeta } from "../../../rules/preference.ts";
 import type { BrainPreference } from "../../../brain/types.ts";
 import { hygieneFindingId } from "./id.ts";
 import type { HygieneDetectorContext, HygieneFinding } from "../types.ts";
-import type { OwnerProtection } from "../../../brain/secrets/owner-protection.ts";
-import type { PlatformDirsEnv } from "../../../paths/index.ts";
+import type { HygieneScanPort } from "../../ports.ts";
+import {
+  isMergeResolved,
+  mergePointerLookup,
+  MissingOperationError,
+  requirePolicyOperations,
+  type OwnerProtection,
+  type PlatformDirsEnv,
+} from "../../../paths/index.ts";
 
 /** Cosine-similarity threshold for the embedding layer (upstream default). */
 export const DEDUP_EMBEDDING_THRESHOLD = 0.97;
@@ -48,8 +53,22 @@ const DEDUP_CANDIDATE_CAP = 200;
 
 export type DedupMethod = "embedding" | "lexical";
 
+/** The rule operations both layers of the comparison read. */
+type DedupPort = Pick<
+  HygieneScanPort,
+  | "findMergeCandidates"
+  | "memoryFromStore"
+  | "parsePreference"
+  | "parsePreferenceMeta"
+  | "storePagesIn"
+>;
+
 export interface SemanticDedupOptions {
+  /** The rule operations of the caller. */
+  readonly operations: DedupPort;
   readonly protectToOwner: OwnerProtection;
+  /** What a resolution of the search configuration takes from its caller. */
+  readonly searchOperations: SearchConfigOperations;
   readonly platformDirsEnv: PlatformDirsEnv;
   /**
    * Embedding provider override. `undefined` resolves the vault's
@@ -79,7 +98,10 @@ interface PrefCandidate {
  * The preferences to read, in name order: the folder's files, or on a
  * store-only machine (task 2.10) the fold's records by their page.
  */
-function preferenceReads(vault: string): ReadonlyArray<() => BrainPreference> | null {
+function preferenceReads(
+  vault: string,
+  { memoryFromStore, parsePreference, parsePreferenceMeta, storePagesIn }: DedupPort,
+): ReadonlyArray<() => BrainPreference> | null {
   const dir = brainDirs(vault).preferences;
   if (memoryFromStore(vault)) {
     return storePagesIn(vault, dir).map((page) => () => parsePreferenceMeta(page.meta, page.path));
@@ -91,8 +113,8 @@ function preferenceReads(vault: string): ReadonlyArray<() => BrainPreference> | 
     .map((name) => () => parsePreference(join(dir, name)));
 }
 
-function listPreferenceCandidates(vault: string): PrefCandidate[] {
-  const reads = preferenceReads(vault);
+function listPreferenceCandidates(vault: string, operations: DedupPort): PrefCandidate[] {
+  const reads = preferenceReads(vault, operations);
   if (reads === null) return [];
   const out: PrefCandidate[] = [];
   for (const read of reads) {
@@ -105,7 +127,8 @@ function listPreferenceCandidates(vault: string): PrefCandidate[] {
         principle: pref.principle,
         mergedInto: pref.merged_into ?? null,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof MissingOperationError) throw error;
       continue;
     }
     if (out.length >= DEDUP_CANDIDATE_CAP) break;
@@ -135,17 +158,29 @@ function resolveConfiguredProvider(
   vault: string,
   protectToOwner: OwnerProtection,
   platformDirsEnv: PlatformDirsEnv,
+  searchOperations: SearchConfigOperations,
   configPath: string,
+  {
+    resolveSearchConfig,
+    makeProvider,
+  }: Pick<SearchGroupsOf<"config" | "embedding">, "resolveSearchConfig" | "makeProvider">,
 ): EmbeddingProvider | null {
   try {
-    const config = resolveSearchConfig({ vault, configPath, protectToOwner, platformDirsEnv });
+    const config = resolveSearchConfig({
+      vault,
+      configPath,
+      protectToOwner,
+      searchOperations,
+      platformDirsEnv,
+    });
     // The consent travels with the configuration that would spend it:
     // this semantic configuration was resolved env-only (no config path),
     // so the consent reads the same source instead of whatever file the
     // process happens to default to.
-    const provider = makeProvider({ ...config.semantic, configPath: config.configPath });
+    const provider = makeProvider({ ...config.semantic, configPath: config.configPath ?? null });
     return providerProducesVectors(provider) ? provider : null;
-  } catch {
+  } catch (e) {
+    if (e instanceof MissingOperationError) throw e;
     return null;
   }
 }
@@ -162,16 +197,39 @@ export async function detectSemanticDedup(
   opts: SemanticDedupOptions,
   configPath: string,
 ): Promise<SemanticDedupResult> {
+  requirePolicyOperations(
+    opts?.operations,
+    [
+      "findMergeCandidates",
+      "memoryFromStore",
+      "parsePreference",
+      "parsePreferenceMeta",
+      "storePagesIn",
+    ],
+    "detectSemanticDedup",
+  );
+  const { resolveSearchConfig, makeProvider } = await (
+    await import("../../../search/index.ts")
+  )
+    .openSearch()
+    .groups("config", "embedding");
   const provider =
     opts.provider === undefined
-      ? resolveConfiguredProvider(vault, opts.protectToOwner, opts.platformDirsEnv, configPath)
+      ? resolveConfiguredProvider(
+          vault,
+          opts.protectToOwner,
+          opts.platformDirsEnv,
+          opts.searchOperations,
+          configPath,
+          { resolveSearchConfig, makeProvider },
+        )
       : opts.provider;
   const lexical = (): SemanticDedupResult =>
     Object.freeze({
       method: "lexical" as const,
       findings: detectDedup(
         vault,
-        { now: new Date(0), configPath },
+        { operations: opts.operations },
         opts.lexicalThreshold !== undefined ? { lexicalThreshold: opts.lexicalThreshold } : {},
       ),
     });
@@ -180,7 +238,7 @@ export async function detectSemanticDedup(
   // rather than assumed (provenance-at-the-boundary, F2).
   if (provider === null || !providerProducesVectors(provider)) return lexical();
 
-  const candidates = listPreferenceCandidates(vault);
+  const candidates = listPreferenceCandidates(vault, opts.operations);
   if (candidates.length < 2) return lexical();
   const threshold = opts.threshold ?? DEDUP_EMBEDDING_THRESHOLD;
 
@@ -223,11 +281,13 @@ export async function detectSemanticDedup(
 
 export function detectDedup(
   vault: string,
-  _ctx: HygieneDetectorContext,
+  ctx: Omit<Partial<HygieneDetectorContext>, "operations"> & {
+    readonly operations: Pick<HygieneScanPort, "findMergeCandidates">;
+  },
   opts: DedupDetectorOptions = {},
 ): ReadonlyArray<HygieneFinding> {
   const threshold = opts.lexicalThreshold ?? DEDUP_LEXICAL_THRESHOLD;
-  const candidates = findMergeCandidates(vault, { threshold, limit: 50 });
+  const candidates = ctx.operations.findMergeCandidates(vault, { threshold, limit: 50 });
   return Object.freeze(
     candidates.map((pair) =>
       Object.freeze({

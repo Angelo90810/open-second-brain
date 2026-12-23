@@ -2,8 +2,17 @@ import { defaultConfigPath } from "../../../core/config.ts";
 import { resolveLinkOutputFormat } from "../../../core/config.ts";
 import { captureReportDelta, renderReportDelta } from "../../../core/brain/report-snapshot.ts";
 import { isoDate } from "../../../core/brain/time.ts";
+import { MissingOperationError } from "../../../core/paths/index.ts";
 import { renderDigest, type RenderDigestOptions } from "../../../core/delivery/digest.ts";
-import { brainVerbContext, fail, parse, parseOptionalIsoDate, openRulePolicy } from "../helpers.ts";
+import {
+  brainVerbContext,
+  fail,
+  backlinkIndexOperation,
+  mergedLinkOperations,
+  parse,
+  parseOptionalIsoDate,
+  openRulePolicy,
+} from "../helpers.ts";
 import { storePagesIn } from "../../../core/rules/memory-pages.ts";
 
 export function parseWindow(raw: string): number {
@@ -44,9 +53,17 @@ export async function cmdBrainDigest(argv: string[]): Promise<number> {
     const until = untilDate ?? new Date();
     sinceDate = new Date(until.getTime() - windowDays * 24 * 60 * 60 * 1000);
   }
+  const { openTopics } = await import("../../../core/topics/index.ts");
+  const { loadTopicReviewOperations, readTopicReview, renderTopicReview } =
+    await openTopics().review();
   const opts: RenderDigestOptions = {
-    policy: await openRulePolicy(),
+    policy: {
+      ...(await openRulePolicy()),
+      ...(await backlinkIndexOperation()),
+      ...(await mergedLinkOperations()),
+    },
     storePagesIn,
+    topicReview: { readTopicReview, renderTopicReview, ...(await loadTopicReviewOperations()) },
     ...(sinceDate ? { since: sinceDate } : {}),
     ...(untilDate ? { until: untilDate } : {}),
     format: flags["json"] ? "json" : "markdown",
@@ -60,6 +77,7 @@ export async function cmdBrainDigest(argv: string[]): Promise<number> {
   try {
     result = renderDigest(vault, opts, defaultConfigPath());
   } catch (exc) {
+    if (exc instanceof MissingOperationError) throw exc;
     return fail(`digest failed: ${(exc as Error).message ?? exc}`);
   }
 

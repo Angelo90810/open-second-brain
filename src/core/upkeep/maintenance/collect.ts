@@ -17,8 +17,14 @@
  * thin report because a scan refused.
  */
 
-import { lintConsolidate } from "../lint-consolidate.ts";
+import { MissingOperationError, requirePolicyOperations } from "../../paths/index.ts";
+import {
+  lintConsolidate,
+  LINT_CONSOLIDATE_POLICY_MEMBERS,
+  type LintConsolidatePolicy,
+} from "../lint-consolidate.ts";
 import { findDuplicateCandidates } from "../page-dedup.ts";
+import type { PageDuplicatesPort } from "../ports.ts";
 import { computeTokenFootprint } from "../../audit/token-footprint.ts";
 import { scoreActions, type ActionItem } from "./action-scorer.ts";
 
@@ -26,12 +32,9 @@ import type {
   MaintenanceCollectError,
   MaintenanceCollectSignal,
   OperatorSummaryMaintenance,
-} from "../../rules/trust/maintenance-action.ts";
+} from "../../rules/index.ts";
 
-export type {
-  MaintenanceCollectError,
-  MaintenanceCollectSignal,
-} from "../../rules/trust/maintenance-action.ts";
+export type { MaintenanceCollectError, MaintenanceCollectSignal } from "../../rules/index.ts";
 
 /**
  * The same failure with a closed message: the scan name plus the errno
@@ -47,7 +50,18 @@ export function closedCollectError(error: MaintenanceCollectError): MaintenanceC
   };
 }
 
+/** What the duplicate and lint scans of a collection read from their caller. */
+export type MaintenanceCollectPolicy = LintConsolidatePolicy & PageDuplicatesPort;
+
+/** The members of {@link MaintenanceCollectPolicy}, asked for by name before the first scan. */
+export const MAINTENANCE_COLLECT_POLICY_MEMBERS = Object.freeze([
+  ...LINT_CONSOLIDATE_POLICY_MEMBERS,
+  "memoryFolderPages",
+] as const satisfies ReadonlyArray<keyof MaintenanceCollectPolicy>);
+
 export interface CollectMaintenanceActionsOptions {
+  /** The operations the duplicate and lint scans read from their caller. */
+  readonly policy: MaintenanceCollectPolicy;
   /**
    * Observes each per-signal collection failure as it is absorbed. The scan
    * stays fail-soft either way; the doctor, digest and operator-summary
@@ -95,6 +109,7 @@ function collectSignal<T>(
   try {
     return run();
   } catch (err) {
+    if (err instanceof MissingOperationError) throw err;
     const code = (err as NodeJS.ErrnoException | null)?.code;
     onError({
       signal,
@@ -109,6 +124,13 @@ export function collectMaintenanceActions(
   vault: string,
   opts: CollectMaintenanceActionsOptions,
 ): ReadonlyArray<ActionItem> {
+  // Each scan below is fail-soft: a missing operation refuses the call instead.
+  requirePolicyOperations(
+    opts?.policy,
+    MAINTENANCE_COLLECT_POLICY_MEMBERS,
+    "collectMaintenanceActions",
+  );
+  requirePolicyOperations(opts, ["storePagesIn"], "collectMaintenanceActions");
   const onError = opts.onError ?? (() => {});
   // An omitted predicate sees everything: the fallback keeps an
   // unscoped call's output byte-identical to the pre-predicate shape.
@@ -118,7 +140,7 @@ export function collectMaintenanceActions(
   let brokenLinks: Array<{ path: string; from: string }> = [];
   let tokenFootprint: { total: number; warnThreshold: number } | undefined;
 
-  const dedup = collectSignal("dedup", onError, () => findDuplicateCandidates(vault));
+  const dedup = collectSignal("dedup", onError, () => findDuplicateCandidates(vault, opts.policy));
   if (dedup !== undefined) {
     dedupCandidates = dedup.candidates
       // A hidden canonical drops the whole row: its id is the row's
@@ -132,7 +154,9 @@ export function collectMaintenanceActions(
         secondaryCount: c.secondaries.filter((s) => visible(s.id)).length,
       }));
   }
-  const lint = collectSignal("lint", onError, () => lintConsolidate(vault, { apply: false }));
+  const lint = collectSignal("lint", onError, () =>
+    lintConsolidate(vault, { apply: false, policy: opts.policy }),
+  );
   if (lint !== undefined) {
     staleByLifecycle = lint.demotions
       .filter((d) => visible(d.id))
@@ -169,10 +193,17 @@ export function collectMaintenanceActions(
 
 /**
  * The collector and the closed failure form as the operator summary
- * receives them (`BuildOperatorSummaryOptions.maintenance`): the command
- * and the tool that build the summary pass this value.
+ * receives them (`BuildOperatorSummaryOptions.maintenance`), over the
+ * merge chain operations of the command or the tool that builds the
+ * summary. The summary absorbs a failed collection, so a missing
+ * operation is refused here.
  */
-export const OPERATOR_SUMMARY_MAINTENANCE: OperatorSummaryMaintenance = Object.freeze({
-  collect: collectMaintenanceActions,
-  closedError: closedCollectError,
-});
+export function operatorSummaryMaintenance(
+  policy: MaintenanceCollectPolicy,
+): OperatorSummaryMaintenance {
+  requirePolicyOperations(policy, MAINTENANCE_COLLECT_POLICY_MEMBERS, "operatorSummaryMaintenance");
+  return Object.freeze({
+    collect: (vault, opts) => collectMaintenanceActions(vault, { ...opts, policy }),
+    closedError: closedCollectError,
+  } satisfies OperatorSummaryMaintenance);
+}

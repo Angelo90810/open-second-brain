@@ -13,14 +13,15 @@
  * The render side (template + JSON inlining) gets its own task.
  */
 
-import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { searchConfigOperations } from "../../../src/cli/helpers.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-import { buildBacklinkIndex, backlinkCount } from "../../../src/core/brain/link-graph/backlinks.ts";
+import { openLinkGraph } from "../../../src/core/brain/link-graph/index.ts";
 import {
   buildLiveServer,
   collectExplorerData,
@@ -42,7 +43,11 @@ import { runDoctor } from "../../../src/core/brain/doctor/run.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
+import { snapshotHygieneScan } from "../../helpers/upkeep-ports.ts";
+
+const { buildBacklinkIndex } = await openLinkGraph().backlinks();
 
 /** The host inputs entry code supplies: owner protection and the platform directories. */
 const hostInputs = () => ({ protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() });
@@ -85,7 +90,7 @@ function basePref(
 
 describe("collectExplorerData", () => {
   test("empty Brain → 0 nodes, 0 edges, schema_version 1", () => {
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     expect(g.nodes).toEqual([]);
     expect(g.edges).toEqual([]);
     expect(g.schema_version).toBe(1);
@@ -144,7 +149,7 @@ describe("collectExplorerData", () => {
       retired_by: "[[Brain/log/2026-05-10]]",
     });
 
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const ids = g.nodes.map((n) => n.id).toSorted();
     expect(ids).toEqual(["pref-conf", "pref-quar", "pref-trial", "ret-dead"]);
     const byId = new Map(g.nodes.map((n) => [n.id, n]));
@@ -187,7 +192,7 @@ describe("collectExplorerData", () => {
         configPath: defaultConfigPath(),
       },
     );
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const supersedesEdges = g.edges.filter((e) => e.kind === "supersedes");
     expect(supersedesEdges.length).toBeGreaterThanOrEqual(1);
     const e = supersedesEdges.find((x) => x.source === "pref-new" && x.target === "ret-old");
@@ -216,7 +221,7 @@ describe("collectExplorerData", () => {
         configPath: defaultConfigPath(),
       },
     );
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const wlEdges = g.edges.filter((e) => e.kind === "wikilink");
     const bToA = wlEdges.find((e) => e.source === "pref-b" && e.target === "pref-a");
     expect(bToA).toBeDefined();
@@ -246,7 +251,7 @@ describe("collectExplorerData", () => {
       },
     );
 
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const node = g.nodes.find((n) => n.id === "pref-semantic");
     expect(node).toBeDefined();
     expect(node!.memory_layer).toBe("L2");
@@ -269,8 +274,8 @@ describe("collectExplorerData", () => {
       platformDirsEnv: processDirsEnv(),
       configPath: defaultConfigPath(),
     });
-    const g1 = collectExplorerData(vault, { ...hostInputs() });
-    const g2 = collectExplorerData(vault, { ...hostInputs() });
+    const g1 = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
+    const g2 = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     // Strip the timestamp before comparing.
     const stripped = (g: { generated_at: string }): string =>
       JSON.stringify({ ...g, generated_at: "" });
@@ -294,7 +299,7 @@ describe("collectExplorerData", () => {
         configPath: defaultConfigPath(),
       },
     );
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const node = g.nodes.find((n) => n.id === "pref-legacy");
     expect(node).toBeDefined();
     expect(node!.confidence_value).toBeNull();
@@ -318,15 +323,16 @@ describe("collectExplorerData", () => {
       platformDirsEnv: processDirsEnv(),
       configPath: defaultConfigPath(),
     });
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const node = g.nodes.find((n) => n.id === "pref-target");
-    const expected = backlinkCount(buildBacklinkIndex(vault), "pref-target");
+    const index = buildBacklinkIndex(vault, undefined, { policy: testRulePolicy });
+    const expected = index.get("pref-target")?.length ?? 0;
     expect(node!.backlink_count).toBe(expected);
     expect(node!.backlink_count).toBeGreaterThanOrEqual(2);
   });
 
   test("vault_basename equals the last path segment", () => {
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     expect(g.vault_basename).toBe(basename(vault));
   });
 
@@ -355,7 +361,7 @@ describe("collectExplorerData", () => {
         retired_by: "[[Brain/log/2026-05-10]]",
       },
     );
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     // Preferences come first (kind 'preference' < 'retired' lexically),
     // then retired. Within each kind, ids ascend.
     const kinds = g.nodes.map((n) => n.kind);
@@ -372,7 +378,7 @@ describe("renderExportedHtml", () => {
       platformDirsEnv: processDirsEnv(),
       configPath: defaultConfigPath(),
     });
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const html = renderExportedHtml(g);
     expect(html.includes("__GRAPH_JSON__")).toBe(false);
     const match = html.match(
@@ -398,7 +404,7 @@ describe("renderExportedHtml", () => {
         configPath: defaultConfigPath(),
       },
     );
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const html = renderExportedHtml(g);
     const match = html.match(
       /<script type="application\/json" id="brain-data">([\s\S]+?)<\/script>/,
@@ -420,7 +426,7 @@ describe("renderExportedHtml", () => {
         configPath: defaultConfigPath(),
       },
     );
-    const g = collectExplorerData(vault, { ...hostInputs() });
+    const g = collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() });
     const html = renderExportedHtml(g);
     expect(html).not.toContain("</script><script>bad()");
     const match = html.match(
@@ -442,7 +448,9 @@ describe("renderExportedHtml", () => {
       platformDirsEnv: processDirsEnv(),
       configPath: defaultConfigPath(),
     });
-    const html = renderExportedHtml(collectExplorerData(vault, { ...hostInputs() }));
+    const html = renderExportedHtml(
+      collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() }),
+    );
     expect(html).toContain('id="node-list"');
     expect(html).toContain('role="listbox"');
     expect(html).toContain('aria-activedescendant=""');
@@ -456,7 +464,9 @@ describe("renderExportedHtml", () => {
       platformDirsEnv: processDirsEnv(),
       configPath: defaultConfigPath(),
     });
-    const html = renderExportedHtml(collectExplorerData(vault, { ...hostInputs() }));
+    const html = renderExportedHtml(
+      collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() }),
+    );
     expect(html).toContain("o2b-explorer-layout:");
     expect(html).toContain("STORAGE_KEY");
     expect(html).toContain("saveLayout");
@@ -474,7 +484,9 @@ describe("renderExportedHtml", () => {
       platformDirsEnv: processDirsEnv(),
       configPath: defaultConfigPath(),
     });
-    const html = renderExportedHtml(collectExplorerData(vault, { ...hostInputs() }));
+    const html = renderExportedHtml(
+      collectExplorerData(vault, { policy: testRulePolicy, ...hostInputs() }),
+    );
     expect(html).not.toContain("visibleNodesSorted(");
     expect(html).not.toContain("focusedNodeId");
     // The cache + canonical selection variable must both be present
@@ -497,6 +509,28 @@ describe("buildLiveServer JSON routes", () => {
     else process.env[REPORT_SNAPSHOTS_ENV] = previousEnv;
   });
 
+  test("the configuration needs of /status.json are read again per GET", async () => {
+    const configPath = join(vault, "machine-config.yaml");
+    writeFileSync(configPath, "");
+    const server = buildLiveServer(vault, 0, {
+      searchOperations: () => searchConfigOperations(configPath),
+      policy: testRulePolicy,
+      ...hostInputs(),
+      hygieneScan: snapshotHygieneScan,
+      configPath,
+      doctorPass: () => ({ warnings: [], errors: [] }),
+    });
+    try {
+      expect((await fetch(new URL("/status.json", server.url))).status).toBe(200);
+      // An edit while the server runs that needs an operation the first
+      // composition had no reason to load.
+      writeFileSync(configPath, "search_rerank_kind: decision-model\n");
+      expect((await fetch(new URL("/status.json", server.url))).status).toBe(200);
+    } finally {
+      await server.close();
+    }
+  });
+
   test("serves /counts.json from the console collector, re-read per GET", async () => {
     emitRecallTelemetry(vault, {
       host: "unit-test",
@@ -508,6 +542,8 @@ describe("buildLiveServer JSON routes", () => {
       topArtifacts: [{ id: "pref-seed" }],
     });
     const server = buildLiveServer(vault, 0, {
+      hygieneScan: snapshotHygieneScan,
+      searchOperations: async () => searchOperations,
       policy: testRulePolicy,
       ...hostInputs(),
       configPath: defaultConfigPath(),
@@ -572,6 +608,8 @@ describe("buildLiveServer JSON routes", () => {
       JSON.stringify({ active: "work", profiles: { work: { vault } } }),
     );
     const server = buildLiveServer(vault, 0, {
+      hygieneScan: snapshotHygieneScan,
+      searchOperations: async () => searchOperations,
       policy: testRulePolicy,
       ...hostInputs(),
       doctorPass: (target, options) =>
@@ -607,6 +645,8 @@ describe("buildLiveServer JSON routes", () => {
     // The default machine config names no profile, so the profile lookup
     // reads as none.
     const bare = buildLiveServer(vault, 0, {
+      hygieneScan: snapshotHygieneScan,
+      searchOperations: async () => searchOperations,
       policy: testRulePolicy,
       ...hostInputs(),
       configPath: defaultConfigPath(),
@@ -636,6 +676,8 @@ describe("buildLiveServer JSON routes", () => {
 
   test("unknown routes still answer 404", async () => {
     const server = buildLiveServer(vault, 0, {
+      hygieneScan: snapshotHygieneScan,
+      searchOperations: async () => searchOperations,
       policy: testRulePolicy,
       ...hostInputs(),
       configPath: defaultConfigPath(),
@@ -670,6 +712,8 @@ describe("buildLiveServer JSON routes", () => {
     mkdirSync(join(vault, "Brain"), { recursive: true });
     writeFileSync(join(vault, "Brain", "reports"), "not a directory");
     const server = buildLiveServer(vault, 0, {
+      hygieneScan: snapshotHygieneScan,
+      searchOperations: async () => searchOperations,
       policy: testRulePolicy,
       ...hostInputs(),
       configPath: defaultConfigPath(),
@@ -705,6 +749,8 @@ describe("buildLiveServer JSON routes", () => {
     // carrying that hostname. The server itself must refuse it, on the
     // graph route and the new JSON routes alike.
     const server = buildLiveServer(vault, 0, {
+      hygieneScan: snapshotHygieneScan,
+      searchOperations: async () => searchOperations,
       policy: testRulePolicy,
       ...hostInputs(),
       configPath: defaultConfigPath(),
@@ -753,6 +799,8 @@ describe("buildLiveServer JSON routes", () => {
     // own site in Sec-Fetch-Site and Origin; it must not make the server
     // build the operator snapshot.
     const server = buildLiveServer(vault, 0, {
+      hygieneScan: snapshotHygieneScan,
+      searchOperations: async () => searchOperations,
       policy: testRulePolicy,
       ...hostInputs(),
       configPath: defaultConfigPath(),
@@ -798,6 +846,8 @@ describe("buildLiveServer JSON routes", () => {
       configPath: defaultConfigPath(),
     });
     const server = buildLiveServer(vault, 0, {
+      hygieneScan: snapshotHygieneScan,
+      searchOperations: async () => searchOperations,
       policy: testRulePolicy,
       ...hostInputs(),
       configPath: defaultConfigPath(),

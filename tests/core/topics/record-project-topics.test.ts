@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 import { dreamAnswered } from "../../helpers/closed-answers.ts";
 import { buildStoreStatusBlock } from "../../../src/core/delivery/store-status.ts";
-import { readTopicPlanOutcome } from "../../../src/core/topics/plan-outcome.ts";
+import { readTopicPlanOutcome } from "../../helpers/topic-plan-outcome.ts";
 import { recordDecision } from "../../../src/core/commitments/decisions/record.ts";
 import { appendBrainNote } from "../../../src/core/brain/notes/note.ts";
 import { writeSignal } from "../../../src/core/rules/signal.ts";
@@ -28,6 +28,8 @@ import { makeFleet, type Fleet, type Machine } from "../store-migration/fixtures
 import { callTool, serverIn, stampedProjects, switchedMachine } from "./fixtures/record-project.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
+import { searchMembers } from "../../helpers/search-members.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -162,8 +164,9 @@ test("records that name no project, from two sessions, form a topic with no proj
 
   const block = buildStoreStatusBlock(
     { vault: a.vault, configPath: null },
-    { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
+    { searchOperations, protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
     defaultConfigPath(),
+    searchMembers,
   ) as {
     topics: { created: number; unassigned: number; without_project: number };
   };

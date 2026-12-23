@@ -4,22 +4,20 @@
  * at most once per run. Split from `dream.ts`, which calls it.
  */
 
-import {
-  buildLinkCandidateManifest,
-  type LinkCandidateManifest,
-} from "../brain/notes/link-candidates.ts";
+import { buildLinkCandidateManifest, type LinkCandidateManifest } from "../vault.ts";
 import { gatedOwnerScopeView } from "../brain/owner-scope-view.ts";
+import { readRollupLedger } from "./replay/window-ledgers.ts";
+import type { RollupLedger } from "./replay/window-ledgers.ts";
 import {
   planRollupLadder,
-  readRollupLedger,
   resolveRollupThresholds,
   type RollupLadderPlan,
-  type RollupLedger,
 } from "./rollup-ladder.ts";
 import type { BrainConfig } from "../brain/types.ts";
 
 export function buildRollupPlan(
   vault: string | null,
+  configPath: string,
   cfg: BrainConfig,
   factCount: number,
   runId: string,
@@ -29,7 +27,7 @@ export function buildRollupPlan(
 ): RollupLadderPlan {
   return planRollupLadder({
     factCount,
-    ledger: ledger === undefined ? readRollupLedger(vault) : ledger,
+    ledger: ledger === undefined ? readRollupLedger(vault, configPath) : ledger,
     thresholds: resolveRollupThresholds(cfg),
     runId,
     linkCandidates,

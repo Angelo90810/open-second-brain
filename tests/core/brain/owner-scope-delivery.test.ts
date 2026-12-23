@@ -21,7 +21,7 @@ import { GATE_MODE } from "../../../src/core/integrity/stamp.ts";
 import { renderActive } from "../../../src/core/rules/active.ts";
 import { anticipatoryCachePath } from "../../../src/core/delivery/anticipatory-cache.ts";
 import { packContext } from "../../../src/core/delivery/context-pack.ts";
-import { renderDigest } from "../../../src/core/delivery/digest.ts";
+import { renderDigest } from "../../helpers/topic-review.ts";
 import { buildMorningBrief } from "../../../src/core/brain/temporal/morning-brief.ts";
 import { brainConfigPath, brainDirs } from "../../../src/core/brain/paths.ts";
 import { buildPreCompressPack } from "../../../src/core/delivery/pre-compress-pack.ts";
@@ -37,6 +37,7 @@ import { BRAIN_CONFIDENCE, BRAIN_PREFERENCE_STATUS } from "../../../src/core/bra
 import { storePagesIn } from "../../../src/core/rules/memory-pages.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
+import { searchMembers } from "../../helpers/search-members.ts";
 
 const OWNER_A = "agent-a";
 const OWNER_B = "agent-b";
@@ -123,12 +124,14 @@ function renderAll(agentScope?: string): Record<string, string> {
           ...scopeArg(agentScope),
         },
         defaultConfigPath(),
+        searchMembers,
       ).items.map((i) => i.id),
     ),
     preCompress: buildPreCompressPack(
       vault,
       { topK: 10, ...scopeArg(agentScope) },
       defaultConfigPath(),
+      searchMembers,
     ).text,
     morningBrief: buildMorningBrief(
       vault,
@@ -231,6 +234,7 @@ test("gate warn reports the isolation without withholding anything", () => {
       agentScope: OWNER_B,
     },
     defaultConfigPath(),
+    searchMembers,
   );
   expect(warned.items.map((i) => i.id)).toContain("pref-owned-by-a");
   expect((warned.warnings ?? []).join("\n")).toContain("owner");
@@ -243,6 +247,7 @@ test("gate warn reports the isolation without withholding anything", () => {
       maxTokens: 4000,
     },
     defaultConfigPath(),
+    searchMembers,
   );
   expect(off.warnings).toBeUndefined();
 });

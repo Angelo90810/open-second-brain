@@ -40,20 +40,12 @@ const RAW_ENV_READS: Readonly<Record<string, number>> = {
   "src/core/brain/dedup-index-cache.ts": 1,
   "src/core/brain/doctor/dream-queue-check.ts": 1,
   "src/core/brain/doctor/rerank-health-check.ts": 1,
-  "src/core/dream/queue/agent-check.ts": 1,
-  "src/core/dream/queue/agent-executor.ts": 2,
-  "src/core/dream/queue/decision-executor.ts": 1,
-  "src/core/dream/queue/status-view.ts": 3,
-  "src/core/dream/trigger/check.ts": 3,
-  "src/core/dream/trigger/outcome.ts": 1,
-  "src/core/dream/trigger/record.ts": 3,
-  "src/core/dream/trigger/status.ts": 1,
   "src/core/project-history/git/reader.ts": 1,
   "src/core/audit/lineage/identity.ts": 1,
-  "src/core/upkeep/maintenance/custom-tasks.ts": 1,
   "src/core/brain/report-snapshot.ts": 1,
   "src/core/brain/runtime-notices.ts": 1,
   "src/core/brain/secrets/envelope.ts": 2,
+  "src/core/runtime/custom-task-host.ts": 1,
   "src/core/runtime/owner-acl.ts": 1,
   "src/core/runtime/secret-invocation.ts": 1,
   "src/core/brain/session-lifecycle.ts": 1,
@@ -89,9 +81,8 @@ const RAW_ENV_READS: Readonly<Record<string, number>> = {
   "src/core/reliability/command-bridge.ts": 1,
   "src/core/search/brain-store/catch-up.ts": 1,
   "src/core/search/embeddings/provider-resolve.ts": 1,
-  "src/core/search/search-config.ts": 2,
+  "src/core/search/search-config.ts": 1,
   "src/core/search/indexer.ts": 2,
-  "src/core/search/paths.ts": 1,
   "src/core/search/pipeline/relational-arm.ts": 3,
   "src/core/search/provider-consent.ts": 1,
   "src/core/search/semantic-phase.ts": 1,
@@ -109,6 +100,23 @@ const RAW_ENV_READS: Readonly<Record<string, number>> = {
   "src/core/store/test-isolation.ts": 2,
   "src/core/serving/http.ts": 2,
   "src/core/serving/stdio.ts": 1,
+};
+
+/**
+ * Functions that hand out the raw environment, with their file: each call is
+ * a read of its own, so the calls are pinned like the reads above.
+ */
+const RAW_ENV_ACCESSORS: Readonly<Record<string, string>> = {
+  "src/core/project-history/partner/codegraph.ts": "partnerEnv",
+  "src/core/search/search-config.ts": "processEnv",
+};
+
+/** Calls of the accessors above per file, the declaration not counted. */
+const RAW_ENV_ACCESSOR_CALLS: Readonly<Record<string, number>> = {
+  // The lookup of the partner program and its two children.
+  "src/core/project-history/partner/codegraph.ts": 3,
+  // The credential context, the needs of a composer and the resolver.
+  "src/core/search/search-config.ts": 3,
 };
 
 /** Raw `process.cwd()` reads per file: all three are outside the MCP serving path (doctor and install probes run from the CLI). */
@@ -200,6 +208,32 @@ describe("shared-process context census", () => {
 
   test("no new raw process.env read in server code: per-connection reads use callerEnv()", () => {
     expect(differences(countsOf(/\bprocess\.env\b/g), RAW_ENV_READS)).toEqual([]);
+  });
+
+  test("every call of a function that hands out the raw environment is pinned", () => {
+    const counts: Record<string, number> = {};
+    for (const [file, name] of Object.entries(RAW_ENV_ACCESSORS)) {
+      const code = serverCode().get(file) ?? "";
+      const uses = (code.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length;
+      const declared = (code.match(new RegExp(`\\bfunction ${name}\\b`, "g")) ?? []).length;
+      expect([file, declared]).toEqual([file, 1]);
+      // It stays inside its file, so no other file reads through it.
+      expect(code).not.toMatch(new RegExp(`\\bexport function ${name}\\b`));
+      counts[file] = uses - declared;
+    }
+    expect(differences(counts, RAW_ENV_ACCESSOR_CALLS)).toEqual([]);
+  });
+
+  test("a function that hands out the raw environment is listed", () => {
+    const found: Record<string, string> = {};
+    for (const [file, code] of serverCode()) {
+      for (const m of code.matchAll(
+        /\bfunction (\w+)\([^()]*\)[^{;]*\{\s*return process\.env;\s*\}/g,
+      )) {
+        found[file] = m[1]!;
+      }
+    }
+    expect(found).toEqual({ ...RAW_ENV_ACCESSORS });
   });
 
   test("no new raw process.cwd() read in server code: the caller's folder is callerCwd()", () => {

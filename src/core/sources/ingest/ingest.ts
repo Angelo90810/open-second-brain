@@ -20,7 +20,7 @@
  */
 
 import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import { requirePlatformDirsEnv, type PlatformDirsEnv } from "../../paths/index.ts";
+import { requirePlatformDirsEnv, type PlatformDirsEnv, isoSecondAt } from "../../paths/index.ts";
 import { createHash, type Hash } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 
@@ -30,7 +30,6 @@ import { normToken, REMOTE_DENY_VISIBILITY_TOKEN } from "../../graph/visibility.
 import { canonicalNotePath, ensureInsideVault } from "../../path-safety.ts";
 import { assertCheckpointId } from "../../brain/checkpoint-store.ts";
 import { formatFrontmatter, locateSuffixedTitleStem } from "../../vault.ts";
-import { isoSecond } from "../../brain/time.ts";
 import { sourcePagePath } from "../../brain/paths.ts";
 import { originChannelStamp } from "../../origin-channel.ts";
 import { CONTENT_CLASS_FIELD, contentClassCreationStamp } from "../provenance/content-class.ts";
@@ -40,6 +39,7 @@ import {
   type ExtractionIntake,
   type IntakeRelation,
 } from "../intake/extract-intake.ts";
+import { requireIntakeReview, type IntakeReviewPort } from "../intake/intake-reach.ts";
 import {
   SourceTrustError,
   errnoCode,
@@ -93,13 +93,7 @@ import {
   type PreExtractResult,
 } from "./pre-extract.ts";
 import { REVIEW_LANE } from "../../brain/policy/write-gate.ts";
-import {
-  assertStagedTargetsAtReach,
-  listPendingPages,
-  stageForReview,
-} from "../../brain/notes/pending/pending-lanes.ts";
 import { decideWriteDisposition, type WriteSubject } from "../../rules/write-disposition.ts";
-import { MARKDOWN_MARKER_GRAMMAR } from "../../brain/notes/inline.ts";
 import {
   MARKDOWN_NEUTRALIZE_MODE,
   neutralizeMarkdown,
@@ -134,7 +128,8 @@ export interface IngestSourceInput {
 
 export interface IngestSourceOptions {
   /** The policy operations the module reads from its caller. */
-  readonly policy: import("../../rules/write-disposition.ts").WriteDispositionPolicy;
+  readonly policy: import("../../rules/write-disposition.ts").WriteDispositionPolicy &
+    IntakeReviewPort;
   readonly agent: string;
   readonly now: Date;
   /**
@@ -341,6 +336,7 @@ export function ingestSource(
   opts: IngestSourceOptions,
 ): IngestSourceResult {
   requirePlatformDirsEnv(opts?.platformDirsEnv, "ingestSource");
+  requireIntakeReview(opts.policy, "ingestSource");
   // Vault-identity write guard (context-integrity-gates, Unit J).
   assertLaneWrite(vault);
   // Before anything is written: an id the checkpoint store cannot use is a
@@ -430,7 +426,7 @@ export function ingestSource(
   // read on the fold of every partition below local reach (the write rule):
   // one held in `private` refuses the ingest here, before any write.
   if (decided.verdict === "stage" && !takenOnWholeFold(() => lanePageExists(vault, absPath))) {
-    assertStagedTargetsAtReach(vault, REVIEW_LANE.ingest, [summaryPath]);
+    opts.policy.assertStagedTargetsAtReach(vault, REVIEW_LANE.ingest, [summaryPath]);
   }
   const sourceLink = `[[${canonicalSource}]]`;
   const provenance: Provenance = { level: "stated", sources: [sourceLink], premises: [] };
@@ -439,6 +435,7 @@ export function ingestSource(
   // intake, judged before the archive, the entity pages and the row.
   if (!target.withheld) assertLaneWriteAtReach(vault, [absPath]);
   assertIntakeAtReach(vault, input.extraction, {
+    policy: opts.policy,
     agent: opts.agent,
     now: opts.now,
     provenance,
@@ -463,6 +460,7 @@ export function ingestSource(
   // re-consulted. `refuse` is not expressible at this boundary: a deny threw
   // at the resolution itself, before any write.
   const intake = intakeExtraction(vault, input.extraction, snapshotGate, {
+    policy: opts.policy,
     agent: opts.agent,
     now: opts.now,
     provenance,
@@ -487,7 +485,7 @@ export function ingestSource(
   const pageExists = lanePageExists(vault, absPath);
   const withheld = target.withheld || (pageExists && opts.readable?.(summaryPath) === false);
   const existed = !withheld && pageExists;
-  const stamp = isoSecond(opts.now);
+  const stamp = isoSecondAt({ nowMs: opts.now.getTime() });
   // Preserve the original created_at and an operator-set visibility on a
   // re-ingest; bump updated_at.
   const kept: KeptFrontmatter = existed
@@ -512,7 +510,7 @@ export function ingestSource(
   let neutralized: FrontmatterMap = {};
   if (trust === INTAKE_TRUST.untrusted) {
     if (gate === MARKDOWN_NEUTRALIZE_MODE.enforce) {
-      const neutralSummary = neutralizeMarkdown(summaryText, MARKDOWN_MARKER_GRAMMAR);
+      const neutralSummary = neutralizeMarkdown(summaryText, opts.policy.markerGrammar);
       if (neutralSummary.changed) {
         storedSummary = neutralSummary.text;
         neutralized = neutralizedMarkersFrontmatter(neutralSummary.kinds);
@@ -602,14 +600,15 @@ export function ingestSource(
     // source whose summary is still staged re-renders the same page and
     // used to refuse with a staged-target conflict. The open entry IS the
     // staged summary - it is reused, never duplicated.
-    const open = listPendingPages(vault, REVIEW_LANE.ingest).entries.find(
-      (entry) => entry.publishTarget === summaryPath,
-    );
+    const open = opts.policy
+      .listPendingPages(vault, REVIEW_LANE.ingest)
+      .entries.find((entry) => entry.publishTarget === summaryPath);
     stagedFields = {
       pendingId:
         open !== undefined
           ? open.id
-          : stageForReview(vault, REVIEW_LANE.ingest, summaryPath, () => nextContents).pendingId,
+          : opts.policy.stageForReview(vault, REVIEW_LANE.ingest, summaryPath, () => nextContents)
+              .pendingId,
     };
   }
   if (stagedFields === undefined && !withheld && !unchanged) {
@@ -725,7 +724,7 @@ export function ingestSource(
             : {}),
           fingerprint: computeExtractionContractFingerprint(vault),
           extracted_bytes: manifestStamp.bytes,
-          extracted_at: isoSecond(opts.now),
+          extracted_at: isoSecondAt({ nowMs: opts.now.getTime() }),
         },
       });
     } else if (stampFullSize) {
@@ -740,7 +739,7 @@ export function ingestSource(
         [canonicalSource],
         {},
         {
-          watermarks: { [canonicalSource]: { at: isoSecond(opts.now) } },
+          watermarks: { [canonicalSource]: { at: isoSecondAt({ nowMs: opts.now.getTime() }) } },
         },
       );
     }

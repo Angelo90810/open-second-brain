@@ -5,23 +5,26 @@
  */
 
 import { readFileSync } from "node:fs";
+import { searchConfigOperations } from "../../helpers.ts";
 import { join } from "node:path";
 
-import { atomicWriteFileSync } from "../../../core/fs-atomic.ts";
+import { atomicWriteFileSync, isViewPageText } from "../../../core/fs-atomic.ts";
 import { defaultConfigPath, resolveWikiLinkFormat } from "../../../core/config.ts";
 import {
   isWikiLinkFormat,
   WIKI_LINK_FORMATS,
   type WikiLinkFormat,
 } from "../../../core/text/index.ts";
-import {
-  buildWikilinkIndex,
-  normalizeWikilinks,
-} from "../../../core/brain/link-graph/format-wikilink.ts";
-import { resolveSearchConfig } from "../../../core/search/search-config.ts";
-import { walkVault } from "../../../core/search/walker.ts";
 import { assertVaultIdentityForWrite } from "../../../core/brain/vault-identity.ts";
-import { fail, normalizeFlagString, ok, okJson, parse, resolveBrainVault } from "../helpers.ts";
+import {
+  fail,
+  normalizeFlagString,
+  ok,
+  okJson,
+  parse,
+  policyGroups,
+  resolveBrainVault,
+} from "../helpers.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 
@@ -48,6 +51,11 @@ export async function cmdBrainLinks(argv: string[]): Promise<number> {
   const json = flags["json"] === true;
   const write = flags["write"] === true;
 
+  const { resolveSearchConfig, walkVault } = await (
+    await import("../../../core/search/index.ts")
+  )
+    .openSearch()
+    .groups("config", "walk");
   try {
     const vault = resolveBrainVault(flags["vault"] as string | undefined, config);
     // `--write` rewrites notes across the tree, which makes this verb a
@@ -73,26 +81,39 @@ export async function cmdBrainLinks(argv: string[]): Promise<number> {
       platformDirsEnv: processDirsEnv(),
       vault,
       configPath: config,
+      searchOperations: await searchConfigOperations(config),
     });
 
     // Known pages: every .md in the vault (ignore-rule aware), as
     // vault-relative paths without the extension.
     const files: Array<{ absPath: string; relPath: string }> = [];
-    for (const file of walkVault(searchConfig)) {
+    for (const file of walkVault(searchConfig, await policyGroups("scope"))) {
       files.push({ absPath: file.absPath, relPath: file.relPath });
     }
     const knownPaths = files.map((f) =>
       f.relPath.endsWith(".md") ? f.relPath.slice(0, -".md".length) : f.relPath,
     );
+    const { buildWikilinkIndex, normalizeWikilinks } = await (
+      await import("../../../core/brain/link-graph/index.ts")
+    )
+      .openLinkGraph()
+      .links();
     const knownIndex = buildWikilinkIndex(knownPaths);
 
     const changes: FileChange[] = [];
+    const viewPages: string[] = [];
     let totalChanged = 0;
     for (const file of files) {
       if (!file.relPath.startsWith(pathPrefix)) continue;
       const before = readFileSync(file.absPath, "utf8");
       const result = normalizeWikilinks(before, mode, knownIndex);
       if (result.changed === 0 && result.ambiguous.length === 0) continue;
+      // The human view renders its own pages: a link rewritten there would
+      // be read back as the owner's edit.
+      if (isViewPageText(before)) {
+        if (result.changed > 0) viewPages.push(file.relPath);
+        continue;
+      }
       changes.push({
         path: file.relPath,
         changed: result.changed,
@@ -122,10 +143,14 @@ export async function cmdBrainLinks(argv: string[]): Promise<number> {
           changed: c.changed,
           ambiguous: c.ambiguous,
         })),
+        view_pages: viewPages,
       });
       return 0;
     }
     ok(`mode: ${mode} (${write ? "applied" : "dry-run"})`);
+    for (const page of viewPages) {
+      ok(`${page}: left as it is, a page of the human view is written by the view writer only`);
+    }
     if (changes.length === 0) {
       ok("no links to rewrite");
       return 0;

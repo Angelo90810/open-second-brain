@@ -10,24 +10,10 @@ import { defaultConfigPath } from "../../core/config.ts";
  * the public KNOWLEDGE_TOOLS surface.
  */
 
+import { FrontmatterEditError } from "../../core/vault.ts";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { resolveTriggerCooldownDays } from "../../core/config.ts";
-import { resolveSearchConfig } from "../../core/search/search-config.ts";
-import { Store } from "../../core/search/store.ts";
-import {
-  acceptBridge,
-  bridgePairKey,
-  discoverBridges,
-  dismissBridge,
-  dismissedBridgesPath,
-  readDismissedBridges,
-  writeBridgeProposals,
-} from "../../core/brain/link-graph/bridge-discovery.ts";
-import {
-  detectCommunities,
-  materializeClusterNotes,
-} from "../../core/brain/link-graph/communities.ts";
 import { appendMetric } from "../../core/audit/metrics.ts";
 import { OPERATION } from "../../core/brain/policy/index.ts";
 import type { ProgressSink } from "../../core/brain/progress.ts";
@@ -39,7 +25,6 @@ import {
 } from "../../core/brain/deep-synthesis.ts";
 import { diarize, DiarizationError } from "../../core/brain/diarization.ts";
 import { discoverIdeas, ideaCandidates } from "../../core/brain/idea-discovery.ts";
-import { auditMoc, MocAuditError } from "../../core/brain/link-graph/moc-audit.ts";
 import { reachView } from "../../core/brain/reach-view.ts";
 import { everyArtifactRefView } from "../../core/brain/artifact-ref-view.ts";
 import { gatedOwnerScopeView } from "../../core/brain/owner-scope-view.ts";
@@ -66,6 +51,7 @@ import { withPrivateShown } from "../../core/store/caller-reach.ts";
 import { assertLaneWriteAtReach } from "../../core/store/lane-reach-guard.ts";
 import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import { searchConfigOperations } from "../rule-claims-operations.ts";
 
 /**
  * Who may see a lane page by its vault-relative path: the reach view of
@@ -214,6 +200,11 @@ export async function toolBrainBridges(
       // The list is shared on a complete fold past the check above, so
       // `dismissBridge` is called in the caller's own scope: its guard and
       // the write's stay live for a list raised to `private` in between.
+      const { bridgePairKey, dismissBridge, dismissedBridgesPath } = await (
+        await import("../../core/brain/link-graph/index.ts")
+      )
+        .openLinkGraph()
+        .bridges();
       assertLaneWriteAtReach(
         ctx.vault,
         [dismissedBridgesPath(ctx.vault)],
@@ -224,6 +215,11 @@ export async function toolBrainBridges(
         added: dismissBridge(ctx.vault, source, target),
       };
     }
+    const { acceptBridge } = await (
+      await import("../../core/brain/link-graph/index.ts")
+    )
+      .openLinkGraph()
+      .bridges();
     try {
       const configPath = ctx.configPath ?? defaultConfigPath();
       const claims = await (
@@ -254,6 +250,7 @@ export async function toolBrainBridges(
     } catch (exc) {
       const message = (exc as Error).message ?? String(exc);
       if (
+        exc instanceof FrontmatterEditError ||
         /outside the vault|does not exist|link constraint|drive-relative note path/.test(message)
       ) {
         throw new MCPError(INVALID_PARAMS, `brain_bridges accept: ${message}`);
@@ -314,11 +311,17 @@ export async function toolBrainBridges(
   ) {
     throw new MCPError(INVALID_PARAMS, "brain_bridges discover: min_similarity must be in (0, 1]");
   }
+  const { resolveSearchConfig, Store } = await (
+    await import("../../core/search/index.ts")
+  )
+    .openSearch()
+    .groups("config", "store");
   const searchConfig = resolveSearchConfig({
     protectToOwner: restrictToOwner,
     platformDirsEnv: processDirsEnv(),
     vault: ctx.vault,
     configPath: ctx.configPath ?? defaultConfigPath(),
+    searchOperations: await searchConfigOperations(ctx.configPath ?? defaultConfigPath()),
   });
   if (!existsSync(searchConfig.dbPath)) {
     return { vec_available: false, proposals: [], reason: "index not built" };
@@ -328,6 +331,11 @@ export async function toolBrainBridges(
   try {
     // The dismissals and the artifact are the machine's own, read and
     // written on the whole fold, as `brain_clusters run` writes its notes.
+    const { discoverBridges, readDismissedBridges, writeBridgeProposals } = await (
+      await import("../../core/brain/link-graph/index.ts")
+    )
+      .openLinkGraph()
+      .bridges();
     const dismissed = withPrivateShown(() => readDismissedBridges(ctx.vault));
     const report = discoverBridges(store, {
       ...(max !== undefined ? { maxProposals: max as number } : {}),
@@ -434,11 +442,17 @@ export async function toolBrainClusters(
   if (batchSize !== undefined && (!Number.isInteger(batchSize) || (batchSize as number) < 1)) {
     throw new MCPError(INVALID_PARAMS, "brain_clusters run: batch_size must be an integer >= 1");
   }
+  const { resolveSearchConfig, Store } = await (
+    await import("../../core/search/index.ts")
+  )
+    .openSearch()
+    .groups("config", "store");
   const searchConfig = resolveSearchConfig({
     protectToOwner: restrictToOwner,
     platformDirsEnv: processDirsEnv(),
     vault: ctx.vault,
     configPath: ctx.configPath ?? defaultConfigPath(),
+    searchOperations: await searchConfigOperations(ctx.configPath ?? defaultConfigPath()),
   });
   if (!existsSync(searchConfig.dbPath)) {
     return { communities: [], reason: "index not built" };
@@ -446,6 +460,11 @@ export async function toolBrainClusters(
   const store = await Store.open(searchConfig, { mode: "read" });
   const now = new Date();
   try {
+    const { detectCommunities, materializeClusterNotes } = await (
+      await import("../../core/brain/link-graph/index.ts")
+    )
+      .openLinkGraph()
+      .communities();
     const communities = detectCommunities(store, {
       ...(minSize !== undefined ? { minSize: minSize as number } : {}),
       safeguard: toolSafeguard(ctx, OPERATION.clusters),
@@ -563,6 +582,16 @@ export async function toolBrainMocAudit(
     throw new MCPError(INVALID_PARAMS, "brain_moc_audit: id must be a non-empty string");
   }
   const targetId = normaliseWikilinkTarget(idRaw);
+  const { MocAuditError, auditMoc } = await (
+    await import("../../core/brain/link-graph/index.ts")
+  )
+    .openLinkGraph()
+    .mocAudit();
+  const { storePageInPreferenceFolders, storePagesIn } = await (
+    await import("../../core/rules/index.ts")
+  )
+    .openRules()
+    .pages();
   const { openPolicy } = await import("../../core/brain/policy/index.ts");
   const policy = openPolicy({ vault: null, configPath: "unused" });
   try {
@@ -572,6 +601,7 @@ export async function toolBrainMocAudit(
     // describe cluster members; unscoped they described another owner's
     // (a-label-is-not-a-boundary, U3, recon C4).
     const report = auditMoc(ctx.vault, targetId, {
+      policy: { storePageInPreferenceFolders, storePagesIn },
       configPath: ctx.configPath ?? defaultConfigPath(),
       settings: {
         loadBrainConfig,
@@ -620,14 +650,22 @@ export async function toolBrainDeepSynthesis(
   }
   const enqueue = coerceBool(args, "triggers");
   const now = new Date();
+  const { resolveSearchConfig } = await (
+    await import("../../core/search/index.ts")
+  )
+    .openSearch()
+    .config();
   const searchConfig = resolveSearchConfig({
     protectToOwner: restrictToOwner,
     platformDirsEnv: processDirsEnv(),
     vault: ctx.vault,
     configPath: ctx.configPath ?? defaultConfigPath(),
+    searchOperations: await searchConfigOperations(ctx.configPath ?? defaultConfigPath()),
   });
   const agentScope = coerceAgentScope(ctx, args, false);
+  const { policyGroups } = await import("../rule-claims-operations.ts");
   const report = await deepSynthesis(searchConfig, topic, {
+    walkScope: await policyGroups("scope"),
     now,
     limit,
     ...(agentScope !== undefined ? { agentScope } : {}),

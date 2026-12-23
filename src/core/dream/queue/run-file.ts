@@ -14,6 +14,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import type { PlatformDirsEnv } from "../../paths/index.ts";
 import { dreamAgentStateDir } from "./agent-verified.ts";
 
 export const DREAM_RUN_FILE_ENV = "OPEN_SECOND_BRAIN_DREAM_RUN_FILE";
@@ -28,17 +29,17 @@ export interface DreamRunFile {
 }
 
 /** The machine's one run file (sessions run one at a time). */
-export function dreamRunFilePath(): string {
-  return join(dreamAgentStateDir(), "current-run.json");
+export function dreamRunFilePath(dirs: PlatformDirsEnv): string {
+  return join(dreamAgentStateDir(dirs), "current-run.json");
 }
 
-export function writeDreamRunFile(file: DreamRunFile, path: string = dreamRunFilePath()): void {
+export function writeDreamRunFile(file: DreamRunFile, path: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, `${JSON.stringify(file)}\n`, { mode: 0o600 });
 }
 
 /** Remove the file if it still names `run` (a later session's file is left alone). */
-export function removeDreamRunFile(run: string, path: string = dreamRunFilePath()): void {
+export function removeDreamRunFile(run: string, path: string): void {
   if (readDreamRunFile(path)?.run === run) rmSync(path, { force: true });
 }
 

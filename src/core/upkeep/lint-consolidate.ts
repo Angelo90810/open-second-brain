@@ -50,23 +50,21 @@ import { join } from "node:path";
 
 import { atomicWriteFileSync } from "../fs-atomic.ts";
 import { formatFrontmatter, parseFrontmatter, parseFrontmatterText } from "../vault.ts";
-import {
-  rewriteStorePreference,
-  storePreferencePages,
-  type StorePreferencePage,
-} from "../rules/preference-page-write.ts";
-import { preferencesStoreOnly } from "../rules/preference-store.ts";
+import type { StorePreferencePage } from "../rules/index.ts";
+import type { LintPreferencesPort } from "./ports.ts";
 import { WIKILINK_TARGET_RE, isBrainArtifactId, isLiveWikilinkSpan } from "../brain/wikilink.ts";
 import { BRAIN_ROOT_REL, brainDirs } from "../brain/paths.ts";
 import {
+  MissingOperationError,
   PAGE_LIFECYCLE,
   PAGE_STALE_DAYS_DEFAULT,
   ageDaysFromIso,
   readLifecycle,
-} from "../brain/notes/page-meta/lifecycle.ts";
-import { MergeChainError, resolveCanonicalId } from "../brain/notes/page-meta/page-id.ts";
+  requirePolicyOperations,
+  LINT_CONSOLIDATE_KIND,
+} from "../paths/index.ts";
+import type { NotesPageIdsGroup } from "../brain/notes/index.ts";
 import { assertVaultIdentityForWrite } from "../brain/vault-identity.ts";
-import { LINT_CONSOLIDATE_KIND } from "../brain/policy/signals/lint-kinds.ts";
 
 export interface LintFix {
   readonly kind: typeof LINT_CONSOLIDATE_KIND.mergedLink;
@@ -107,7 +105,29 @@ export interface LintReport {
   readonly filesWritten: number;
 }
 
+/** The merge chain operations the merged link pass reads from its caller. */
+export type MergedLinkPolicy = Pick<NotesPageIdsGroup, "MergeChainError" | "resolveCanonicalId">;
+
+/** The members of {@link MergedLinkPolicy}, asked for by name before the first read. */
+export const MERGED_LINK_POLICY_MEMBERS = Object.freeze([
+  "MergeChainError",
+  "resolveCanonicalId",
+] as const satisfies ReadonlyArray<keyof MergedLinkPolicy>);
+
+/** What {@link lintConsolidate} reads from its caller: the merge chain and the preferences. */
+export type LintConsolidatePolicy = MergedLinkPolicy & LintPreferencesPort;
+
+/** The members of {@link LintConsolidatePolicy}, asked for by name before the first read. */
+export const LINT_CONSOLIDATE_POLICY_MEMBERS = Object.freeze([
+  ...MERGED_LINK_POLICY_MEMBERS,
+  "preferencesStoreOnly",
+  "rewriteStorePreference",
+  "storePreferencePages",
+] as const satisfies ReadonlyArray<keyof LintConsolidatePolicy>);
+
 export interface LintOptions {
+  /** The merge chain and preference operations the module reads from its caller. */
+  readonly policy: LintConsolidatePolicy;
   readonly apply: boolean;
   readonly now?: Date;
   readonly staleDays?: number;
@@ -141,30 +161,39 @@ export interface MergedLinkResolver {
   resolve(target: string): MergedLinkResolution;
 }
 
-export function createMergedLinkResolver(vault: string): MergedLinkResolver {
+export function createMergedLinkResolver(
+  vault: string,
+  policy: MergedLinkPolicy,
+): MergedLinkResolver {
+  requirePolicyOperations(policy, MERGED_LINK_POLICY_MEMBERS, "createMergedLinkResolver");
   const memo = new Map<string, MergedLinkResolution>();
   return {
     resolve(target: string): MergedLinkResolution {
       const cached = memo.get(target);
       if (cached !== undefined) return cached;
-      const resolved = resolveOnce(vault, target);
+      const resolved = resolveOnce(vault, target, policy);
       memo.set(target, resolved);
       return resolved;
     },
   };
 }
 
-function resolveOnce(vault: string, target: string): MergedLinkResolution {
+function resolveOnce(
+  vault: string,
+  target: string,
+  policy: MergedLinkPolicy,
+): MergedLinkResolution {
   // Cheap prefix gate before the resolver, which answers MALFORMED for
   // every ordinary note link by throwing. `isBrainArtifactId` asks the
   // wider "is this a Brain artifact at all" question; the strict page-id
   // grammar stays where it belongs, inside the resolver.
   if (!isBrainArtifactId(target)) return NOT_MERGED;
   try {
-    const canonical = resolveCanonicalId(vault, target);
+    const canonical = policy.resolveCanonicalId(vault, target);
     return canonical === target ? NOT_MERGED : Object.freeze({ canonical, unresolvable: null });
   } catch (err) {
-    if (err instanceof MergeChainError) {
+    if (err instanceof MissingOperationError) throw err;
+    if (err instanceof policy.MergeChainError) {
       // MALFORMED on the id we STARTED from means the link is outside the
       // merge namespace (a `sig-` artifact, say), which is not a defect: it
       // is the resolver saying this link is not its business.
@@ -224,6 +253,7 @@ function scanFileForMergedLinks(
 /** The active preference pages: the files, or the store's fold once switched. */
 function activePreferencePages(
   vault: string,
+  { preferencesStoreOnly, storePreferencePages }: LintPreferencesPort,
 ): Array<{ name: string; path: string; read: () => Record<string, unknown> }> {
   if (preferencesStoreOnly(vault)) {
     return storePreferencePages(vault)
@@ -239,19 +269,32 @@ function activePreferencePages(
 }
 
 /** Demote one preference of the store's fold from `stable` to `draft`. */
-function applyStoreDemotion(vault: string, page: StorePreferencePage | undefined): boolean {
+function applyStoreDemotion(
+  vault: string,
+  page: StorePreferencePage | undefined,
+  operations: LintPreferencesPort,
+): boolean {
   if (page === undefined) return false;
-  return rewriteStorePreference(vault, page, { ...page.meta, _lifecycle: PAGE_LIFECYCLE.draft });
+  return operations.rewriteStorePreference(vault, page, {
+    ...page.meta,
+    _lifecycle: PAGE_LIFECYCLE.draft,
+  });
 }
 
-function detectStaleStable(vault: string, now: Date, staleDays: number): LintDemotion[] {
+function detectStaleStable(
+  vault: string,
+  now: Date,
+  staleDays: number,
+  operations: LintPreferencesPort,
+): LintDemotion[] {
   const out: LintDemotion[] = [];
-  for (const { name, path, read } of activePreferencePages(vault)) {
+  for (const { name, path, read } of activePreferencePages(vault, operations)) {
     if (!name.endsWith(".md") || !name.startsWith("pref-")) continue;
     let meta: Record<string, unknown>;
     try {
       meta = read();
-    } catch {
+    } catch (error) {
+      if (error instanceof MissingOperationError) throw error;
       continue;
     }
     const lifecycle = readLifecycle(meta);
@@ -304,6 +347,8 @@ function applyDemotion(path: string): boolean {
 }
 
 export function lintConsolidate(vault: string, opts: LintOptions): LintReport {
+  requirePolicyOperations(opts?.policy, LINT_CONSOLIDATE_POLICY_MEMBERS, "lintConsolidate");
+  const { preferencesStoreOnly, rewriteStorePreference, storePreferencePages } = opts.policy;
   // Vault-identity write guard (context-integrity-gates, Unit J), placed
   // per the one rule the appliers share: at the entry point, before any
   // other work, and only when the call will write. See the write-guard
@@ -316,7 +361,7 @@ export function lintConsolidate(vault: string, opts: LintOptions): LintReport {
   if (opts.apply) assertVaultIdentityForWrite(vault);
   const now = opts.now ?? new Date();
   const staleDays = opts.staleDays ?? PAGE_STALE_DAYS_DEFAULT;
-  const merge = createMergedLinkResolver(vault);
+  const merge = createMergedLinkResolver(vault, opts.policy);
 
   // Phase 1: scan + collect fix candidates.
   const fixes: LintFix[] = [];
@@ -389,7 +434,7 @@ export function lintConsolidate(vault: string, opts: LintOptions): LintReport {
   }
 
   // Phase 2: stale-stable demotions.
-  const demotions = detectStaleStable(vault, now, staleDays);
+  const demotions = detectStaleStable(vault, now, staleDays, opts.policy);
   if (opts.apply) {
     // The fold's pages once, keyed by the path each demotion names.
     const byPath = storeOnly
@@ -401,7 +446,9 @@ export function lintConsolidate(vault: string, opts: LintOptions): LintReport {
       : null;
     for (const d of demotions) {
       const done =
-        byPath !== null ? applyStoreDemotion(vault, byPath.get(d.path)) : applyDemotion(d.path);
+        byPath !== null
+          ? applyStoreDemotion(vault, byPath.get(d.path), opts.policy)
+          : applyDemotion(d.path);
       if (done) filesWritten += 1;
     }
   }

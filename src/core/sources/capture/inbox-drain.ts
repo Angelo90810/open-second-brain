@@ -43,9 +43,19 @@ import type { FrontmatterMap } from "../../types.ts";
 import type { DestructiveSnapshotGate } from "../../brain/types.ts";
 import { atomicWriteText } from "../../fs-atomic.ts";
 import { ensureInsideVault } from "../../path-safety.ts";
-import { formatFrontmatter, parseFrontmatter, resolveTitleSlug } from "../../vault.ts";
+import {
+  editFrontmatterText,
+  formatFrontmatter,
+  FrontmatterEditError,
+  parseFrontmatter,
+  parseFrontmatterText,
+  readPageForEdit,
+  resolveTitleSlug,
+  writeEditedPage,
+} from "../../vault.ts";
 import { ingestSource } from "../ingest/ingest.ts";
-import type { PlatformDirsEnv } from "../../paths/index.ts";
+import { isPathInsideResolved } from "../../fs/index.ts";
+import { configuredViewTargetDirWith, type PlatformDirsEnv } from "../../paths/index.ts";
 import type { MarkdownNeutralizeMode } from "../../brain/text/neutralize-markdown.ts";
 import { CAPACITY_GATE_DECISION, type CapacityGateDecisionKind } from "./capacity-remedy.ts";
 import { MAINTENANCE_CAPACITY_REMEDY } from "./capacity-remedy.ts";
@@ -57,6 +67,7 @@ import {
   requireDeclaredCaptureKind,
   type CaptureNote,
 } from "./capture-note.ts";
+import { requireIntakeReview, type IntakeReviewPort } from "../intake/intake-reach.ts";
 import { assertVaultIdentityForWrite } from "../../brain/vault-identity.ts";
 
 /** Explicit leading token that classifies a capture as an obligation. */
@@ -108,7 +119,7 @@ export interface DrainReport {
 
 export interface DrainOptions {
   /** The policy operations the module reads from its caller. */
-  readonly policy: import("../../brain/policy/index.ts").RulePolicyPort;
+  readonly policy: import("../../brain/policy/index.ts").RulePolicyPort & IntakeReviewPort;
   /** Platform directories of the host, forwarded to every source ingest. */
   readonly platformDirsEnv: PlatformDirsEnv;
   /** The warning sink of the caller for the permissions document read. */
@@ -304,6 +315,30 @@ function planSource(
   };
 }
 
+/**
+ * Why no idea note is written at `relPath`, or `null`: the human view may
+ * stand in the folder of the idea notes, and a note there would be read
+ * back as the owner's edit. A view at the vault root, or above it, has no
+ * page in that folder.
+ */
+function capturedViewRefusal(vault: string, relPath: string, opts: DrainOptions): string | null {
+  const { platform } = opts.platformDirsEnv;
+  let view: string | null;
+  try {
+    view = configuredViewTargetDirWith(opts.platformDirsEnv, opts.configPath);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return (
+      "the machine config cannot be read, so the inbox drain cannot check the path against the " +
+      `human view folder: ${relPath} (${reason})`
+    );
+  }
+  if (view === null || isPathInsideResolved(vault, view, platform)) return null;
+  return isPathInsideResolved(join(vault, CAPTURED_NOTES_DIR_REL), view, platform)
+    ? `the human view folder is written by the view writer only, not via the inbox drain: ${relPath}`
+    : null;
+}
+
 function planIdea(vault: string, body: string, opts: DrainOptions): RoutePlan | UnroutableCapture {
   // Pack vocabulary gate (t_151a564c), consulted at PLAN time so a dry run is
   // a faithful preview: the idea route stamps `captured-idea`, so a vault
@@ -336,13 +371,20 @@ function planIdea(vault: string, body: string, opts: DrainOptions): RoutePlan | 
   });
   const relPath = `${CAPTURED_NOTES_DIR_REL}/${slug}.md`;
   const abs = ensureInsideVault(join(vault, relPath), vault);
+  const viewRefusal = capturedViewRefusal(vault, relPath, opts);
+  if (viewRefusal !== null) return new UnroutableCapture(viewRefusal);
   const merge = existsSync(abs);
   return {
     classification: "idea",
     action: "note",
     reason: merge ? "atomic idea (merge into existing note)" : "atomic idea (create note)",
     execute: () => {
-      writeIdeaNote(vault, abs, body, opts, merge);
+      try {
+        writeIdeaNote(vault, abs, body, opts, merge);
+      } catch (err) {
+        if (!(err instanceof FrontmatterEditError)) throw err;
+        throw new Error(`${relPath} was left as it is: ${err.message}`, { cause: err });
+      }
       return relPath;
     },
   };
@@ -374,7 +416,8 @@ function writeIdeaNote(
     atomicWriteText(abs, formatFrontmatter(meta, body));
     return;
   }
-  const [meta, existing] = parseFrontmatter(abs);
+  const raw = readPageForEdit(abs);
+  const [, existing] = parseFrontmatterText(raw);
   const existingTrimmed = existing.trim();
   const incoming = body.trim();
   // Idempotent merge: if this exact block is already present, do not append
@@ -382,9 +425,8 @@ function writeIdeaNote(
   // archive failed and left the capture staged (finding: split route/archive
   // handling), so the idea note is never duplicated.
   if (bodyContainsBlock(existingTrimmed, incoming)) return;
-  const nextMeta: FrontmatterMap = { ...meta, updated_at: stamp };
   const mergedBody = `${existingTrimmed}\n\n${incoming}`;
-  atomicWriteText(abs, formatFrontmatter(nextMeta, mergedBody));
+  writeEditedPage(abs, raw, editFrontmatterText(raw, { updated_at: stamp }, mergedBody));
 }
 
 /**
@@ -445,6 +487,7 @@ export function drainInbox(
   opts: DrainOptions,
 ): DrainReport {
   requireDrainOperations(opts);
+  requireIntakeReview(opts.policy, "drainInbox");
   // Vault-identity write guard (context-integrity-gates, Unit J).
   assertVaultIdentityForWrite(vault);
   const items: DrainItem[] = [];

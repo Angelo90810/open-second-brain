@@ -1,17 +1,15 @@
 import { decisionThresholdsPathFor } from "../../../core/decision-model/config.ts";
+import { searchConfigOperations } from "../../helpers.ts";
+import type { SearchConfigOperations, SearchGroupsOf } from "../../../core/search/index.ts";
 import { defaultConfigPath, resolveConfiguredSecret } from "../../../core/config.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../core/runtime/markdown-neutralize-mode.ts";
 import { join } from "node:path";
 
-import { resolveSearchConfig } from "../../../core/search/search-config.ts";
 import { VaultUnexaminableError } from "../../../core/vault-unexaminable.ts";
 import { runDoctor } from "../../../core/brain/doctor/run.ts";
 import { reportSweptFailure, SWEEP_ORIGIN, type SweptPath } from "../../../core/integrity/index.ts";
 import { BRAIN_ARCHIVES_REL } from "../../../core/brain/path-constants.ts";
-import {
-  auditArchiveStamps,
-  type ArchiveStampAudit,
-} from "../../../core/upkeep/hygiene/detectors/capture-scope.ts";
+import type { ArchiveStampAudit, UpkeepCaptureScopeGroup } from "../../../core/upkeep/index.ts";
 import {
   sourceArchiveStats,
   type ArchiveStats,
@@ -40,16 +38,15 @@ import {
   info,
   ok,
   parse,
-  readSingleLine,
   resolveBrainAgent,
   usageError,
   requireBrainVaultFor,
   openRulePolicy,
   doctorReadOperations,
 } from "../helpers.ts";
+import { readSingleLine } from "../rollback-prompt.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../core/search/attestation-index-stamp.ts";
 
 /**
  * One reported issue, machine-readable: the record the doctor produced
@@ -121,7 +118,11 @@ type ArchiveSection = (ArchiveStats & ArchiveStampAudit) | { readonly unavailabl
  * the pass's `uncertain` stream exactly as the doctor's own sweeps name
  * one, and the JSON answers `archives: { unavailable: true }`.
  */
-function archiveSection(vault: string, swept: SweptPath): ArchiveSection {
+function archiveSection(
+  vault: string,
+  swept: SweptPath,
+  { auditArchiveStamps }: UpkeepCaptureScopeGroup,
+): ArchiveSection {
   try {
     return { ...sourceArchiveStats(vault), ...auditArchiveStamps(vault) };
   } catch (err) {
@@ -150,13 +151,19 @@ const EMPTY_ARCHIVE_SECTION: ArchiveSection = Object.freeze({
  * cannot be examined: where the index lives depends on the layout, and the
  * doctor reports the unexaminable vault as its own finding.
  */
-function doctorDbPath(vault: string | null, config: string | null): string | undefined {
+function doctorDbPath(
+  vault: string | null,
+  config: string | null,
+  searchOperations: SearchConfigOperations,
+  { resolveSearchConfig }: Pick<SearchGroupsOf<"config">, "resolveSearchConfig">,
+): string | undefined {
   try {
     return resolveSearchConfig({
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
       vault,
       configPath: config ?? defaultConfigPath(),
+      searchOperations,
     }).dbPath;
   } catch (err) {
     if (err instanceof VaultUnexaminableError) return undefined;
@@ -197,6 +204,16 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
     return usageError("--apply requires --repair");
   }
 
+  // One value for a whole pass: the repair and its preview, or the plain
+  // run. Each asks inside its `try`, so a failed load is its own answer.
+  const loadSearch = async () => ({
+    searchOperations: await searchConfigOperations(config ?? defaultConfigPath()),
+    ...(await (
+      await import("../../../core/search/index.ts")
+    )
+      .openSearch()
+      .groups("config", "stamp")),
+  });
   // Guarded repair mode (O2). Opt-in and dry-run by default; `--apply`
   // performs the fixes. `--strict` stays read-only, so it can never be
   // combined with an applying repair. Plain / `--strict` doctor below is
@@ -220,6 +237,8 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
     // appears while the prompt waits stays for the next run instead of
     // being written behind an approval it was never shown in.
     try {
+      const { attestationIndexStampReader, resolveSearchConfig, searchOperations } =
+        await loadSearch();
       let consent: RepairConsent | undefined;
       let approvedTargets: ReadonlyArray<string> | undefined;
       if (!dryRun) {
@@ -254,7 +273,7 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
             policy: { ...(await openRulePolicy()), ...(await doctorReadOperations()) },
             platformDirsEnv: processDirsEnv(),
             protectToOwner: restrictToOwner,
-            readIndexStamp: attestationIndexStamp,
+            readIndexStamp: attestationIndexStampReader(processDirsEnv()),
             env: process.env,
             dryRun: true,
             agent: resolveBrainAgent(flags, config),
@@ -264,7 +283,9 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
               platformDirsEnv: processDirsEnv(),
               vault,
               configPath: config ?? defaultConfigPath(),
+              searchOperations,
             }).dbPath,
+            searchOperations,
           });
           // M6: nothing to fix, nothing to approve - a prompt over an
           // empty preview asks consent for a no-op. Skip straight to the
@@ -289,7 +310,8 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
         policy: { ...(await openRulePolicy()), ...(await doctorReadOperations()) },
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
-        readIndexStamp: attestationIndexStamp,
+        readIndexStamp: attestationIndexStampReader(processDirsEnv()),
+        searchOperations,
         env: process.env,
         dryRun,
         agent: resolveBrainAgent(flags, config),
@@ -299,6 +321,7 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
           platformDirsEnv: processDirsEnv(),
           vault,
           configPath: config ?? defaultConfigPath(),
+          searchOperations,
         }).dbPath,
         ...(consent === undefined ? {} : { consent }),
         ...(approvedTargets === undefined ? {} : { approvedTargets }),
@@ -310,7 +333,19 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
   }
 
   let result;
+  // Loaded with the pass, for the archive section after it: a failed load
+  // is the doctor's own failure and drops no finding already made.
+  let captureScope: UpkeepCaptureScopeGroup | null = null;
   try {
+    if (vault !== null && !flags["remediate"]) {
+      captureScope = await (
+        await import("../../../core/upkeep/index.ts")
+      )
+        .openUpkeep()
+        .captureScope();
+    }
+    const { attestationIndexStampReader, resolveSearchConfig, searchOperations } =
+      await loadSearch();
     result = runDoctor(
       vault,
       {
@@ -320,8 +355,9 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
-        readIndexStamp: attestationIndexStamp,
-        dbPath: doctorDbPath(vault, config),
+        readIndexStamp: attestationIndexStampReader(processDirsEnv()),
+        dbPath: doctorDbPath(vault, config, searchOperations, { resolveSearchConfig }),
+        searchOperations,
         // Checks that read a config gate (the recall-channel coverage check reads
         // whether prompt-side recall injection is enabled) must read the SAME
         // config this invocation was pointed at. Letting them fall through to
@@ -389,7 +425,10 @@ export async function cmdBrainDoctor(argv: string[]): Promise<number> {
   // stream above, so the failure feeds the exit census and is visible in
   // the same pass instead of one key (or one line) late.
   // The source archive is a vault's; with no vault it holds nothing.
-  const section = vault === null ? EMPTY_ARCHIVE_SECTION : archiveSection(vault, swept);
+  const section =
+    vault === null || captureScope === null
+      ? EMPTY_ARCHIVE_SECTION
+      : archiveSection(vault, swept, captureScope);
 
   // Every code the three streams reported, in the order an operator reads
   // them. Feeds both the rail and the explanation of what the rail could

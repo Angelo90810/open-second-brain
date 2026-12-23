@@ -142,6 +142,7 @@
  *     user notes outside the envelope every other note write obeys.
  */
 
+import { randomBytes } from "node:crypto";
 import { identityOfStats, sameIdentity } from "../../fs/index.ts";
 import {
   constants,
@@ -173,10 +174,18 @@ import {
   requireOwnerProtection,
   requirePlatformDirsEnv,
   requirePolicyOperations,
+  INDEX_EVIDENCE,
+  INDEX_REFRESH,
+  type IndexRefresh,
+  NOTE_LIFECYCLE_ACTION,
+  type NoteLifecycleAction,
+  NoteLifecycleError,
 } from "../../paths/index.ts";
 import {
   WIKILINK_RETARGET_POLICY_MEMBERS,
   retargetWikilinks,
+  VIEW_PAGE_LINKS_KEPT,
+  type WikilinkRetargetReport,
   type WikilinkRetarget,
 } from "./wikilink-retarget.ts";
 import { minimalSpellingFor } from "./minimal-spelling.ts";
@@ -189,60 +198,6 @@ import {
 } from "./create-note.ts";
 
 // ----- What a caller may ask for --------------------------------------------
-
-/**
- * The six operations. `rename` and `move` are one relocation under the
- * hood and are kept apart at the surface deliberately: a caller that
- * meant to change a note's NAME and accidentally changed its FOLDER has
- * made a mistake no path check would catch, because both spellings are
- * perfectly legal destinations. Declaring which one was intended lets the
- * other be refused. The folder actions (`move-folder`, `rename-folder`)
- * split the same way at folder granularity - see
- * `./folder-lifecycle.ts`, the module that runs them - so a caller that
- * meant to rename a folder and accidentally moved it across parents is
- * caught by the same discipline instead of by the consequences.
- */
-export const NOTE_LIFECYCLE_ACTION = Object.freeze({
-  /** Change the filename, keeping the note in its directory. */
-  rename: "rename",
-  /** Change the directory, keeping the filename. */
-  move: "move",
-  /** Displace the note under {@link NOTE_ARCHIVE_ROOT}, path mirrored. */
-  archive: "archive",
-  /** Remove the note. The one operation here that destroys bytes. */
-  delete: "delete",
-  /**
-   * Move a whole folder under a destination parent. A file action
-   * (`rename`/`move`/`archive`/`delete`) refuses a folder subject, and
-   * this action runs in `./folder-lifecycle.ts`.
-   */
-  moveFolder: "move-folder",
-  /**
-   * Rename a whole folder within its parent. Split from `move-folder`
-   * for the same reason `rename` is split from `move`.
-   */
-  renameFolder: "rename-folder",
-} as const);
-
-/** Closed union over {@link NOTE_LIFECYCLE_ACTION}. */
-export type NoteLifecycleAction =
-  (typeof NOTE_LIFECYCLE_ACTION)[keyof typeof NOTE_LIFECYCLE_ACTION];
-
-/** Membership list, least destructive first. */
-export const NOTE_LIFECYCLE_ACTIONS: ReadonlyArray<NoteLifecycleAction> = Object.freeze(
-  Object.values(NOTE_LIFECYCLE_ACTION),
-);
-
-/**
- * `unknown` rather than `string`: the value arrives as an untyped MCP
- * argument or a raw CLI positional, and the vocabulary census probes
- * every guard with `null`, `42` and `{}`.
- */
-export function isNoteLifecycleAction(value: unknown): value is NoteLifecycleAction {
-  return (
-    typeof value === "string" && (NOTE_LIFECYCLE_ACTIONS as ReadonlyArray<string>).includes(value)
-  );
-}
 
 // ----- What happened to the bare-basename spelling --------------------------
 
@@ -301,15 +256,16 @@ export {
   isIndexRefresh,
   type IndexEvidenceState,
   type IndexRefresh,
-  type PostWriteRefreshClaim,
-} from "./index-refresh.ts";
+  NOTE_LIFECYCLE_ACTION,
+  NOTE_LIFECYCLE_ACTIONS,
+  NoteLifecycleError,
+  isNoteLifecycleAction,
+} from "../../paths/index.ts";
+export { type PostWriteRefreshClaim } from "./index-refresh.ts";
 export { INDEX_EVIDENCE, INDEX_REFRESH, type IndexEvidence };
 
 import {
-  INDEX_EVIDENCE,
-  INDEX_REFRESH,
   type IndexEvidence,
-  type IndexRefresh,
   type NoteRefreshOperations,
   requireNoteRefreshOperations,
 } from "./index-refresh.ts";
@@ -347,11 +303,18 @@ export interface NoteReferenceReport {
    * inside the file being removed strands nothing.
    */
   readonly inboundFiles: ReadonlyArray<string>;
+  /**
+   * Pages and folders this plan could not read, so {@link inboundFiles} may
+   * fall short. An apply is refused while there is one. Under a restricted
+   * reach a place the caller may not know is called `.`.
+   */
+  readonly unreadFiles: ReadonlyArray<{ readonly path: string; readonly reason: string }>;
   /** Files whose bytes this call rewrote. Zero for a dry run and for a delete. */
   readonly filesRewritten: number;
   /**
    * Files whose spellings this call meant to rewrite and could not, with
-   * the filesystem's reason. Non-empty means the operation is
+   * the filesystem's reason, and pages of the human view, which only the
+   * view writer changes. Non-empty means the operation is
    * HALF-APPLIED: the note is at its new path and these files still name
    * the old one. See {@link noteLifecycle} for why that is reported
    * rather than rolled back.
@@ -421,39 +384,6 @@ export interface NoteDeleteCascade {
    * measurement.
    */
   readonly scannedScope: string;
-}
-
-/** Machine-readable reason a {@link noteLifecycle} call was refused. */
-export type NoteLifecycleErrorCode =
-  /** The source note does not exist. */
-  | "source_missing"
-  /** A destination is required for this action, or forbidden for it. */
-  | "destination_required"
-  | "destination_forbidden"
-  /** The destination is already occupied. */
-  | "destination_occupied"
-  /** Source and destination are the same path. */
-  | "destination_unchanged"
-  /** A move whose destination directory sits inside the source subtree. */
-  | "destination_inside_source"
-  /** The move set is empty while the source folder is not. */
-  | "move_set_empty"
-  /** A `rename` that changes the directory, or a `move` that does not. */
-  | "wrong_action"
-  /** A delete reached the mutating path without an explicit confirmation. */
-  | "not_confirmed"
-  /** The subject already sits under the archive root. */
-  | "already_archived"
-  /** `deleteLinked` was passed to an action that removes nothing. */
-  | "cascade_forbidden";
-
-export class NoteLifecycleError extends Error {
-  readonly code: NoteLifecycleErrorCode;
-  constructor(code: NoteLifecycleErrorCode, message: string) {
-    super(message);
-    this.name = "NoteLifecycleError";
-    this.code = code;
-  }
 }
 
 export interface NoteLifecycleInput {
@@ -876,7 +806,7 @@ export function relocateFileBytes(
 ): void {
   mkdirSync(dirname(toAbs), { recursive: true });
   if (sameEntry) {
-    const staged = `${toAbs}.${process.pid}.${Date.now()}.relocating`;
+    const staged = `${toAbs}.${randomBytes(8).toString("hex")}.relocating`;
     linkOneName(fromAbs, staged, label);
     // Destroys nothing: `staged` is a second name for this very inode,
     // so the bytes outlive the name being dropped here. Declared for the
@@ -1011,11 +941,16 @@ export async function noteLifecycle(
   // Pass one: walk, count, write nothing. This is both the blast radius
   // the count guard asserts against and the population the basename
   // decision is made from.
+  const viewPage = (rel: string): boolean =>
+    input.policy.viewFolderRefusalWith(vault, rel, "the note tools", input.platformDirsEnv, {
+      editable: true,
+      configPath: input.configPath,
+    }) !== null;
   const probe = retargetWikilinks(
     vault,
     input.configPath,
     spellingsOf(source.relPath).map((from) => ({ from })),
-    { policy: input.policy, root: VAULT_ROOT_REL, apply: false },
+    { policy: input.policy, root: VAULT_ROOT_REL, viewPage, apply: false },
   );
   const reported = (rel: string): boolean => input.readable?.(rel) ?? true;
   const basename =
@@ -1034,16 +969,21 @@ export async function noteLifecycle(
   // names every file the apply will write, and `--expect` counts the
   // same set. A delete has no destination and so no repairs; the union
   // below is its plain probe then.
-  const repairMatched =
+  const repairProbe =
     repairs.length > 0
       ? retargetWikilinks(
           vault,
           input.configPath,
           repairs.map((r) => ({ from: r.from })),
-          { policy: input.policy, root: VAULT_ROOT_REL, apply: false },
-        ).matched
-      : [];
-  const matched = [...new Set([...probe.matched, ...repairMatched])].toSorted();
+          { policy: input.policy, root: VAULT_ROOT_REL, viewPage, apply: false },
+        )
+      : null;
+  // A page of the human view keeps its links, and is named all the same:
+  // it holds a reference, and an apply reports it as not rewritten.
+  const viewPages = [...new Set([...probe.viewPages, ...(repairProbe?.viewPages ?? [])])];
+  const matched = [
+    ...new Set([...probe.matched, ...(repairProbe?.matched ?? []), ...viewPages]),
+  ].toSorted();
   // A delete drops its own file, so a reference living inside it strands
   // nothing and is not counted. A relocation REWRITES its own file when
   // the note names its own old path, so that file is one of the writes
@@ -1056,6 +996,15 @@ export async function noteLifecycle(
       : matched
   ).filter(reported);
   const filesScanned = probe.files.filter(reported).length;
+
+  // As above: what a note being deleted links to does not matter.
+  const unreadFiles = unreadAtReach(
+    action === NOTE_LIFECYCLE_ACTION.delete
+      ? probe.unread.filter((place) => place.path !== source.relPath)
+      : probe.unread,
+    input.readable,
+  );
+  if (apply) assertReferencesRead(unreadFiles);
 
   const cascade = deleteLinked
     ? planCascade(vault, source.relPath, inboundFiles, reported, effects.traceNoteDerivations)
@@ -1152,6 +1101,7 @@ export async function noteLifecycle(
         snapshot,
         filesScanned,
         inboundFiles,
+        unreadFiles,
         0,
         [],
         [],
@@ -1193,6 +1143,7 @@ export async function noteLifecycle(
         ? retargetWikilinks(vault, input.configPath, repairs, {
             policy: input.policy,
             root: VAULT_ROOT_REL,
+            viewPage,
             apply: true,
             neverRewrite: APPEND_ONLY_REL,
           })
@@ -1200,6 +1151,7 @@ export async function noteLifecycle(
     const mainPass = retargetWikilinks(vault, input.configPath, mainRetargets, {
       policy: input.policy,
       root: VAULT_ROOT_REL,
+      viewPage,
       apply: true,
       neverRewrite: APPEND_ONLY_REL,
     });
@@ -1209,6 +1161,9 @@ export async function noteLifecycle(
     const failureByPath = new Map<string, string>();
     for (const failure of [...(repairPass?.failed ?? []), ...mainPass.failed]) {
       if (!failureByPath.has(failure.path)) failureByPath.set(failure.path, failure.reason);
+    }
+    for (const page of [...(repairPass?.viewPages ?? []), ...mainPass.viewPages]) {
+      failureByPath.set(page, VIEW_PAGE_LINKS_KEPT);
     }
     rewriteFailures = [...failureByPath]
       .filter(([rel]) => reported(rel))
@@ -1276,6 +1231,7 @@ export async function noteLifecycle(
     snapshot,
     filesScanned,
     inboundFiles,
+    unreadFiles,
     rewritten.length,
     // A bare-name repair derived from a page the caller may not read is
     // applied (the readers who can see that page keep a working link)
@@ -1467,6 +1423,31 @@ function mainRetargetsFor(
   return Object.freeze(pairs);
 }
 
+/** What a caller below full reach is told of the places a scan could not read. */
+export function unreadAtReach(
+  unread: WikilinkRetargetReport["unread"],
+  readable: ((rel: string) => boolean) | undefined,
+): WikilinkRetargetReport["unread"] {
+  if (readable === undefined || unread.length === 0) return unread;
+  return Object.freeze([
+    { path: ".", reason: "a page or folder that may link to it could not be read" },
+  ]);
+}
+
+/**
+ * Refuse an apply whose reference scan is incomplete: the count `--expect`
+ * guards would fall short, and a link there would be left stale.
+ */
+export function assertReferencesRead(unread: WikilinkRetargetReport["unread"]): void {
+  if (unread.length === 0) return;
+  throw new NoteLifecycleError(
+    "reference_scan_incomplete",
+    "nothing was changed, because what links to it is not known: " +
+      unread.map((place) => `${place.path}: ${place.reason}`).join("; ") +
+      ". Make each place readable, or leave it out of the vault scope with vault.ignore_paths",
+  );
+}
+
 /** Compose the frozen result. One place, so no arm can omit a field. */
 function finish(
   action: NoteLifecycleAction,
@@ -1477,6 +1458,7 @@ function finish(
   snapshot: NoteLifecycleResult["snapshot"],
   filesScanned: number,
   inboundFiles: ReadonlyArray<string>,
+  unreadFiles: NoteReferenceReport["unreadFiles"],
   filesRewritten: number,
   rewrittenSpellings: ReadonlyArray<{ readonly from: string; readonly to: string }>,
   rewriteFailures: ReadonlyArray<{ readonly path: string; readonly reason: string }>,
@@ -1497,6 +1479,7 @@ function finish(
     references: Object.freeze({
       filesScanned,
       inboundFiles: Object.freeze([...inboundFiles]),
+      unreadFiles,
       filesRewritten,
       rewrittenSpellings: Object.freeze([...rewrittenSpellings]),
       rewriteFailures: Object.freeze([...rewriteFailures]),

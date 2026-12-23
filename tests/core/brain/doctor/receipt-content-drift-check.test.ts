@@ -15,7 +15,7 @@
 
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../../helpers/host-inputs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +29,7 @@ import {
   RECEIPT_CONTENT_DRIFT_WINDOW,
   receiptContentDriftCheck,
 } from "../../../../src/core/brain/doctor/receipt-content-drift-check.ts";
-import { RECEIPT_CONTENT_DRIFT_CODE } from "../../../../src/core/brain/policy/signals/check-codes.ts";
+import { RECEIPT_CONTENT_DRIFT_CODE } from "../../../../src/core/paths/index.ts";
 import type { DoctorUncertainEntry } from "../../../../src/core/brain/doctor/report.ts";
 import type { DoctorIssue } from "../../../../src/core/brain/types.ts";
 

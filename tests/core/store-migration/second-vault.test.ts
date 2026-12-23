@@ -5,7 +5,7 @@
  * only once nothing of B is left behind, and a rollback never restores
  * A's backup into B.
  */
-import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -59,7 +59,8 @@ import { moveNeverHeld } from "../../helpers/held-partitions.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
 
 const FAST = { settleMs: 0 } as const;
 const DENY_ALL = "version: 1\ndefault_action: deny\n";
@@ -243,6 +244,7 @@ describe("operator settings of vault B", () => {
     const out: DoctorFindings = { issues: [], uncertain: [] };
     permissionsLegacyOnlyCheck.run(
       {
+        searchOperations,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,

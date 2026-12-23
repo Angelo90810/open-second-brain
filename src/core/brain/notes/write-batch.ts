@@ -32,14 +32,20 @@ import {
   requirePlatformDirsEnv,
   requirePolicyOperations,
   REVIEW_LANE,
+  CreateNoteError,
+  NOTE_WRITE_OP,
+  type NoteWriteOp,
+  MAX_BATCH_OPERATIONS,
+  WRITE_BATCH_RECEIPT_STATUS,
+  WriteBatchError,
+  type WriteBatchReceiptStatus,
 } from "../../paths/index.ts";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import type { FrontmatterMap } from "../../types.ts";
-import { atomicWriteFileSync } from "../../fs-atomic.ts";
+import { atomicWriteFileSync, FileDriftError, fileMatchesExpected } from "../../fs-atomic.ts";
 import {
-  CreateNoteError,
   NOTE_WRITE_POLICY_MEMBERS,
   createNote,
   logWatchedNoteOwnerWrite,
@@ -47,13 +53,17 @@ import {
   resolveNoteTarget,
 } from "./create-note.ts";
 import { refuseBlankOverwrite } from "./blank-overwrite-guard.ts";
+import { recordNoteWrite, storeBeforeImage } from "./write-record.ts";
 import {
-  NOTE_WRITE_OP,
-  recordNoteWrite,
-  storeBeforeImage,
-  type NoteWriteOp,
-} from "./write-record.ts";
-import { formatFrontmatter, parseFrontmatterWithNotices } from "../../vault.ts";
+  FrontmatterEditError,
+  editFrontmatterText,
+  formatFrontmatter,
+  matchFrontmatterBlock,
+  parseFrontmatterText,
+  OPENING_FENCE_RE,
+  parseFrontmatterTextWithNotices,
+  readPageForEdit,
+} from "../../vault.ts";
 import { hasPrivacyDenyMarker, PRIVACY_MARKER_KEYS } from "../../graph/privacy-markers.ts";
 import { normToken } from "../../graph/visibility.ts";
 import { DEGRADATION_CODE } from "../../integrity/index.ts";
@@ -81,20 +91,17 @@ import {
   type RememberKeyStatus,
 } from "../idempotency-ledger.ts";
 
+export {
+  MAX_BATCH_OPERATIONS,
+  WRITE_BATCH_RECEIPT_STATUS,
+  WriteBatchError,
+} from "../../paths/index.ts";
+
 /** The run memo the note target resolver takes: one per batch, owned by the batch. */
 type PolicyReadMemo = NonNullable<Parameters<typeof resolveNoteTarget>[5]>;
 
 /** Separator inserted between the existing body and appended text. */
 const APPEND_SEPARATOR = "\n\n";
-
-/**
- * Upper bound on operations in a single batch. Each committed operation
- * performs synchronous file I/O (read + atomic temp-file + rename), which
- * blocks the event loop for the duration of the whole batch; an unbounded
- * batch would let one caller stall the server. 100 is comfortably above any
- * legitimate batch while capping the worst-case blocking window.
- */
-export const MAX_BATCH_OPERATIONS = 100;
 
 /**
  * The idempotency-ledger key space of write-batch request IDs. Request IDs
@@ -103,34 +110,6 @@ export const MAX_BATCH_OPERATIONS = 100;
  * the same string supplied to both tools never collides.
  */
 const WRITE_BATCH_KEY_NAMESPACE = "write_batch";
-
-/**
- * What a request receipt says about the call that returned it:
- * - `applied`: this call committed the batch and recorded the ID.
- * - `duplicate`: the ID was already recorded with the same payload; this
- *   call wrote nothing and every other result field is the retained
- *   receipt of the call that committed.
- * - `concurrent_duplicate`: this call committed the batch, but a concurrent
- *   call recorded the same ID with the same payload between this call's
- *   consult and its record. Both calls' writes landed; the result fields
- *   are this call's own.
- * - `payload_conflict`: this call committed the batch - its writes landed
- *   and the result fields are this call's own - but a concurrent call
- *   recorded the same ID with a DIFFERENT payload between this call's
- *   consult and its record. The ID stays bound to that other payload, so
- *   this call's receipt was not recorded and a retry under the same ID is
- *   refused as a mismatch. Never retry this batch under a new ID: it is
- *   already applied.
- */
-export const WRITE_BATCH_RECEIPT_STATUS = Object.freeze({
-  applied: "applied",
-  duplicate: "duplicate",
-  concurrent_duplicate: "concurrent_duplicate",
-  payload_conflict: "payload_conflict",
-} as const);
-
-export type WriteBatchReceiptStatus =
-  (typeof WRITE_BATCH_RECEIPT_STATUS)[keyof typeof WRITE_BATCH_RECEIPT_STATUS];
 
 /**
  * Create a new vault note. Refuses to clobber an existing file. Maps to
@@ -196,109 +175,6 @@ export type WriteOperation =
   | AppendNoteOperation
   | ApplyEvidenceOperation
   | AppendLogLineOperation;
-
-/** Machine-readable reason a write batch was refused. */
-export type WriteBatchErrorCode =
-  | "invalid_operation"
-  | "invalid_path"
-  | "excluded"
-  | "outside_vault"
-  | "exists"
-  | "target_missing"
-  // nothing-writes-silently, unit B. The target exists and the process
-  // could not read it (a permission bit, a directory in its place, a
-  // transient I/O fault, a file mid-sync). Until this code existed the
-  // parser resolved that to `[{}, ""]` and the projection believed it:
-  // an update then wrote the caller's body over an empty frontmatter
-  // map and reported `updated: true`, and an append wrote just the
-  // appended text over a body it never saw. Read failure is now a
-  // refusal that names the path and the reason. On Windows it also
-  // covers a note carrying the read-only attribute, which the rewrite's
-  // rename could not replace (see `refuseReadOnlyAttribute`).
-  | "target_unreadable"
-  // nothing-writes-silently, unit B. The target was read and the
-  // frontmatter scanner reported a line it could not express as a
-  // key/value pair or a list item, so that line is absent from the parsed
-  // map. Both update and append re-serialise that map over the file, so
-  // proceeding would delete the line and answer `updated: true` - the
-  // same loss `target_unreadable` refuses, on the half of the read the
-  // parser DID manage. The operator's way through is to fix the
-  // frontmatter the scanner names.
-  | "target_frontmatter_lossy"
-  // nothing-writes-silently, unit B. The update would replace a body
-  // that carries text with a blank one. See
-  // {@link refuseBlankOverwrite}; `allowEmpty` is the way through.
-  | "blank_overwrite_refused"
-  // The caller's frontmatter names a key the server owns. `visibility`
-  // is the read-boundary token field (private-is-not-a-suggestion), and
-  // `origin_channel` is the server-derived transport stamp that creation
-  // writes and mutation deliberately never re-stamps. The update merge
-  // is `{...existing, ...caller}` - caller wins - so leaving these keys
-  // free would let one update demote a private page out of the boundary
-  // or forge the creating channel. The operator edits them in the file,
-  // where the boundary's authority lives.
-  | "reserved_frontmatter_key"
-  | "duplicate_target"
-  | "too_many_operations"
-  | "preference_not_found"
-  // provenance-at-the-boundary, unit B. Propagated from the shared
-  // create-note envelope by `envelopeError`, which preserves the
-  // envelope's code rather than flattening every refusal into
-  // `invalid_operation`. The check runs in the projection phase, so an
-  // operation outside the operator's declared binding aborts the whole
-  // batch before any commit - including the operations that WERE
-  // admitted.
-  | "write_binding"
-  // provenance-at-the-boundary, unit C. Declared because
-  // `envelopeError` preserves whatever code the shared create-note
-  // envelope raises, so the two unions have to stay in step. Neither is
-  // reachable from a batch today: `create_note` operations expose
-  // neither the `strict` validator nor template-mode bodies, and they
-  // are not going to. A batch is all-or-nothing, and per-operation
-  // authoring modes - above all `if_exists: "skip"` - would make one
-  // `applied` count mean two different things in one result list. The
-  // batch keeps refusing an occupied target outright.
-  | "invalid_document"
-  | "invalid_template"
-  // The vault's `Brain/_brain.yaml` exists and does not validate, so
-  // neither the vault scope nor the write binding can be determined.
-  // Propagated from the same envelope: no operation in the batch can be
-  // projected, and the operator - not the caller - holds the fix.
-  | "config_invalid"
-  // write-side-trust, Task 13. An operation's frontmatter names an
-  // `owner` the owner-write gate refuses (`integrity.owner_scope_writes`:
-  // fail, or a permissions-document `owner_write` verdict of deny/ask) -
-  // the same claim the create envelope refuses, carried under the same
-  // token so the two note-lane refusals read as one rule. The gate runs
-  // before the existing note is read, so the refusal answers the claim
-  // and never the question of whether the target exists.
-  | "owner_write_refused";
-
-/**
- * All-or-nothing failure for {@link applyWriteBatch}. Thrown during the
- * validate/project phase, before any commit, so the vault is guaranteed
- * unchanged. Carries the offending operation `index` (`-1` for
- * batch-level failures) and machine-readable `details` so an MCP layer
- * can surface a structured rejection.
- */
-export class WriteBatchError extends Error {
-  readonly code: WriteBatchErrorCode;
-  readonly index: number;
-  readonly details: Readonly<Record<string, unknown>>;
-
-  constructor(
-    code: WriteBatchErrorCode,
-    index: number,
-    message: string,
-    details: Readonly<Record<string, unknown>> = {},
-  ) {
-    super(message);
-    this.name = "WriteBatchError";
-    this.code = code;
-    this.index = index;
-    this.details = details;
-  }
-}
 
 /**
  * The audit half every note-write result carries (who-wrote-what, Task A).
@@ -411,6 +287,8 @@ export type ReceiptedWriteBatchResult = WriteBatchResult & { readonly receipt: W
 
 /** A validated operation paired with the closure that commits it. */
 interface PlannedOperation {
+  /** Throws when the target changed since it was read; asked for all before the first commit. */
+  readonly check?: () => void;
   readonly commit: () => WriteBatchOpResult;
 }
 
@@ -558,6 +436,7 @@ export function applyWriteBatch(
       projectOperation(vault, operation, index, noteTargets, opts, privacy, memo),
     );
 
+    for (const operation of planned) operation.check?.();
     const results = planned.map((p) => p.commit());
     const result: WriteBatchResult = { applied: operations.length, results, done: true };
     if (idempotency !== undefined && requestId !== undefined) {
@@ -1113,17 +992,16 @@ function projectUpdateNote(
   }
   // The caller's map wins over the file's; the mutation's own channel
   // correction wins over both (see {@link mutationChannelStamp}).
-  const frontmatter =
-    op.frontmatter !== undefined
-      ? { ...state.frontmatter, ...op.frontmatter, ...mutationChannelStamp(state.frontmatter) }
-      : { ...state.frontmatter, ...mutationChannelStamp(state.frontmatter) };
+  const frontmatter = { ...op.frontmatter, ...mutationChannelStamp(state.frontmatter) };
   const body = op.body !== undefined ? op.body : state.body;
-  const contents = formatFrontmatter(frontmatter, body);
+  const contents = editExistingNote(state, frontmatter, body, target.relPath, index);
   return {
+    check: unchangedSince(target, index, state.raw, contents),
     commit: () => {
       const audit = commitNoteRewrite(
         vault,
         target,
+        index,
         state.raw,
         contents,
         NOTE_WRITE_OP.update,
@@ -1219,15 +1097,20 @@ function projectAppendNote(
   const body = state.body.length > 0 ? `${state.body}${APPEND_SEPARATOR}${appended}` : appended;
   // The appended text is this process's authorship, so the same channel
   // correction the update arm applies holds here ({@link mutationChannelStamp}).
-  const contents = formatFrontmatter(
-    { ...state.frontmatter, ...mutationChannelStamp(state.frontmatter) },
+  const contents = editExistingNote(
+    state,
+    mutationChannelStamp(state.frontmatter),
     body,
+    target.relPath,
+    index,
   );
   return {
+    check: unchangedSince(target, index, state.raw, contents),
     commit: () => {
       const audit = commitNoteRewrite(
         vault,
         target,
+        index,
         state.raw,
         contents,
         NOTE_WRITE_OP.append,
@@ -1271,17 +1154,41 @@ function projectAppendNote(
  */
 type CommittedNoteRewrite = ({ readonly wrote: true } & NoteWriteAudit) | { readonly wrote: false };
 
+/** The refusal of a rewrite whose note changed since it was read; `written` operations stand. */
+function noteChanged(relPath: string, index: number, written: number): WriteBatchError {
+  const reason = "the note changed while this write was being prepared";
+  return new WriteBatchError(
+    "target_changed",
+    index,
+    `operation ${index}: note ${relPath} was left as it is: ${reason}` +
+      (written > 0 ? "; the operations before it are written" : ""),
+    { path: relPath, reason, operations_written: written },
+  );
+}
+
+/** The {@link PlannedOperation.check} of a rewrite of the note that held `before`. */
+function unchangedSince(
+  target: { readonly relPath: string; readonly abs: string },
+  index: number,
+  before: string,
+  contents: string,
+): () => void {
+  return () => {
+    if (before === contents || fileMatchesExpected(target.abs, before)) return;
+    if (!fileMatchesExpected(target.abs, contents)) throw noteChanged(target.relPath, index, 0);
+  };
+}
+
 /**
  * Commit one note rewrite and attribute it: for a rewrite that changes
  * the bytes, keep the bytes it replaces, write, and record the event.
  *
- * The write runs with `skipIfUnchanged`, so a byte-identical re-apply
- * leaves the target untouched - no temp file, no rename, no mtime bump
- * for the recency and validity consumers to misread - and the returned
- * verdict is the one source of truth for what happened. A skipped write
- * stores no before-image (the prior bytes are still the bytes on disk;
- * an image would claim a replace that never occurred) and records no
- * note-write event (no audit line exists for a write that did not
+ * A byte-identical re-apply leaves the target untouched - no temp file, no
+ * rename, no mtime bump for the recency and validity consumers to misread -
+ * and the returned verdict is the one source of truth for what happened. A
+ * skipped write stores no before-image (the prior bytes are still the bytes
+ * on disk; an image would claim a replace that never occurred) and records
+ * no note-write event (no audit line exists for a write that did not
  * happen).
  *
  * The order is the design's: image, then write, then record. Whether an
@@ -1290,12 +1197,13 @@ type CommittedNoteRewrite = ({ readonly wrote: true } & NoteWriteAudit) | { read
  * prior bytes replaced without their copy - a retry would otherwise see
  * the new bytes, skip as unchanged and never reach the ledger. The store
  * is content-addressed and idempotent, so an image stored for a write
- * that `skipIfUnchanged` then skips (the target changed underneath to
- * the new bytes) is harmless.
+ * that is then skipped (the target changed underneath to the new bytes)
+ * is harmless.
  */
 function commitNoteRewrite(
   vault: string,
   target: { readonly relPath: string; readonly abs: string },
+  index: number,
   before: string,
   contents: string,
   op: NoteWriteOp,
@@ -1305,8 +1213,14 @@ function commitNoteRewrite(
   if (before === contents) return { wrote: false };
   storeBeforeImage(vault, before);
   mkdirSync(dirname(target.abs), { recursive: true });
-  const wrote = atomicWriteFileSync(target.abs, contents, { skipIfUnchanged: true });
-  if (!wrote) return { wrote: false };
+  try {
+    atomicWriteFileSync(target.abs, contents, { expectBefore: before });
+  } catch (err) {
+    if (!(err instanceof FileDriftError)) throw err;
+    // Another writer brought the very same bytes: nothing is left to do.
+    if (fileMatchesExpected(target.abs, contents)) return { wrote: false };
+    throw noteChanged(target.relPath, index, index);
+  }
   const audit = timeStageSync(ROUTE_STAGE.writeReceipt, () =>
     recordNoteWrite(vault, {
       op,
@@ -1513,6 +1427,41 @@ function refuseReadOnlyAttribute(abs: string, relPath: string, index: number): v
   );
 }
 
+/** The note's bytes with `fields` and `body` changed and everything else kept. */
+function editExistingNote(
+  state: ExistingNote,
+  fields: FrontmatterMap,
+  body: string,
+  relPath: string,
+  index: number,
+): string {
+  // A page with no block has no field to lose. It gets one, empty when no
+  // field is set, so what follows is always read as text.
+  const mark = state.raw.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const text = state.raw.slice(mark.length);
+  if (
+    matchFrontmatterBlock(text) === null &&
+    !OPENING_FENCE_RE.test(text) &&
+    body.trim() !== state.body
+  ) {
+    const page = formatFrontmatter(fields, body.trim());
+    // Text that opens like a field above a rule would be read as a block
+    // after an empty one; such a page is edited without it.
+    if (parseFrontmatterText(page)[1] === body.trim()) return mark + page;
+  }
+  try {
+    return editFrontmatterText(state.raw, fields, body, true);
+  } catch (err) {
+    if (!(err instanceof FrontmatterEditError)) throw err;
+    throw new WriteBatchError(
+      "target_frontmatter_lossy",
+      index,
+      `operation ${index}: note ${relPath} was left as it is: ${err.message}`,
+      { path: relPath, reason: err.message },
+    );
+  }
+}
+
 /**
  * Read and parse an existing note, or throw a typed error naming which
  * of the two ways it was unavailable. update and append only touch
@@ -1529,10 +1478,8 @@ function refuseReadOnlyAttribute(abs: string, relPath: string, index: number): v
  *
  * A DROPPED frontmatter line raises for the same reason. The parse
  * succeeded, and the scanner reported by name a line it could not
- * express; the callers below re-serialise the parsed map with
- * `formatFrontmatter`, so that line would be deleted from disk by a
- * write the caller never asked to touch it - a frontmatter-only update
- * that answers `updated: true` while removing a field it never mentioned.
+ * express, so the note this write would answer about is not the note the
+ * reserved-key checks saw.
  * Both notices come off the same parse, and both mean the same thing:
  * part of the content this write would replace is unknown to it.
  */
@@ -1554,19 +1501,23 @@ function readExistingNote(
     );
   }
   refuseReadOnlyAttribute(abs, relPath, index);
-  const [frontmatter, body, notices] = parseFrontmatterWithNotices(abs, {
-    site: READ_EXISTING_NOTE_SITE,
-  });
-  const unreadable = notices.find((n) => n.code === DEGRADATION_CODE.frontmatterUnreadable);
-  if (unreadable !== undefined) {
+  let raw: string;
+  try {
+    raw = readPageForEdit(abs);
+  } catch (err) {
+    if (!(err instanceof FrontmatterEditError)) throw err;
     throw new WriteBatchError(
       "target_unreadable",
       index,
       `operation ${index}: note ${relPath} exists but could not be read ` +
-        `(${unreadable.detail}), so the content this write would replace is unknown`,
-      { path: relPath, reason: unreadable.detail },
+        `(${err.message}), so the content this write would replace is unknown`,
+      { path: relPath, reason: err.message },
     );
   }
+  const [frontmatter, body, notices] = parseFrontmatterTextWithNotices(raw, {
+    site: READ_EXISTING_NOTE_SITE,
+    path: abs,
+  });
   const dropped = notices.filter((n) => n.code === DEGRADATION_CODE.frontmatterLineDropped);
   if (dropped.length > 0) {
     const reason = dropped.map((n) => n.detail).join("; ");
@@ -1578,8 +1529,5 @@ function readExistingNote(
       { path: relPath, reason },
     );
   }
-  // Read after the parse rather than before it: the two notices above
-  // are the named ways this file can be unavailable, and a raw read that
-  // ran first would have to invent a third.
-  return { frontmatter: { ...frontmatter }, body, raw: readFileSync(abs, "utf8") };
+  return { frontmatter: { ...frontmatter }, body, raw };
 }

@@ -13,13 +13,14 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DREAM_RUN_ENV, dreamSessionLine } from "../../../src/core/dream/queue/dream-session.ts";
+import { DREAM_RUN_ENV, dreamSessionLine } from "../../../src/core/paths/index.ts";
 import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { brainDirs } from "../../../src/core/brain/paths.ts";
 import { captureSessionLifecycleEvent } from "../../../src/core/brain/session-lifecycle.ts";
 import { importSession } from "../../../src/core/brain/sessions/import.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
+import { stampReads, searchOperations } from "../../helpers/search-ports.ts";
 
 const NOW = new Date("2026-06-02T10:00:00Z");
 const LINE = dreamSessionLine("0b0c3a2e-1111-4222-8333-444455556666");
@@ -73,6 +74,8 @@ describe("the live seam", () => {
         vault,
         { hook_event_name: "UserPromptSubmit", session_id: "s-dream", prompt: MARKER_PROMPT },
         {
+          searchOperations,
+          stampReads,
           policy: testRulePolicy,
           platformDirsEnv: processDirsEnv(),
           protectToOwner: restrictToOwner,
@@ -102,6 +105,8 @@ describe("the live seam", () => {
         prompt: `${LINE}\n${MARKER_PROMPT}`,
       },
       {
+        searchOperations,
+        stampReads,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
@@ -126,6 +131,8 @@ describe("the live seam", () => {
         prompt: MARKER_PROMPT,
       },
       {
+        searchOperations,
+        stampReads,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
@@ -150,6 +157,8 @@ describe("the live seam", () => {
         prompt: MARKER_PROMPT,
       },
       {
+        searchOperations,
+        stampReads,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,

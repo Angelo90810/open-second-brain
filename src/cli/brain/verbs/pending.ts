@@ -14,14 +14,7 @@
  */
 
 import { defaultConfigSnapshotGate } from "../../../core/snapshots/snapshot-gate.ts";
-import {
-  applyPendingLane,
-  laneOfId,
-  listPendingLane,
-  listPendingPages,
-  PendingSignalNotFoundError,
-  rejectPendingLane,
-} from "../../../core/brain/notes/pending/pending-lanes.ts";
+import type { NotesPendingGroup, PendingViewGuard } from "../../../core/brain/notes/index.ts";
 import { REVIEW_LANE, REVIEW_LANES, isReviewLane } from "../../../core/brain/policy/write-gate.ts";
 import {
   brainVerbContext,
@@ -75,6 +68,11 @@ async function pendingList(argv: string[]): Promise<number> {
     return usageError(`brain pending list --lane must be one of ${LANE_FLAGS.join(", ")}`);
   }
   const { vault } = brainVerbContext(flags);
+  const { listPendingLane, listPendingPages } = await (
+    await import("../../../core/brain/notes/index.ts")
+  )
+    .openNotes()
+    .pending();
   try {
     const listing =
       lane === REVIEW_LANE.notes || lane === REVIEW_LANE.ingest
@@ -126,12 +124,29 @@ async function pendingList(argv: string[]): Promise<number> {
   }
 }
 
+/** Warning lines of the resolution go to the standard error of the command. */
+const writeWarning = (line: string): void => void process.stderr.write(line);
+
 /** The writes of one resolution, loaded for its lane only; a preview writes nothing. */
-async function resolutionWrites(id: string, dryRun: boolean) {
+async function resolutionWrites(
+  laneOfId: NotesPendingGroup["laneOfId"],
+  id: string,
+  dryRun: boolean,
+) {
   if (dryRun) return { dryRun: true } as const;
   const signal = laneOfId(id) === REVIEW_LANE.signals;
   return {
+    warn: writeWarning,
     policy: signal ? await pendingResolutionOperations() : await pendingPageOperations(),
+  };
+}
+
+/** The view folder guard an applied note asks, judged by the machine config of the command. */
+async function viewGuard(configPath: string): Promise<PendingViewGuard> {
+  const { viewFolderRefusal } = await import("../../../core/view/vault-guard.ts");
+  return {
+    viewFolderRefusal: (vault, relPath, surface) =>
+      viewFolderRefusal(vault, relPath, surface, { configPath }),
   };
 }
 
@@ -142,15 +157,19 @@ async function pendingApply(argv: string[]): Promise<number> {
     json: { type: "boolean" },
   });
   if (positional.length < 1) return usageError("brain pending apply requires an <id> argument");
-  const { vault } = brainVerbContext(flags);
+  const { vault, config: configPath } = brainVerbContext(flags);
   const dryRun = flags["dry-run"] === true;
+  const id = positional[0]!;
+  const { PendingSignalNotFoundError, applyPendingLane, laneOfId } = await (
+    await import("../../../core/brain/notes/index.ts")
+  )
+    .openNotes()
+    .pending();
   try {
-    const res = applyPendingLane(
-      vault,
-      positional[0]!,
-      defaultConfigSnapshotGate(),
-      await resolutionWrites(positional[0]!, dryRun),
-    );
+    const res = applyPendingLane(vault, id, defaultConfigSnapshotGate(), {
+      ...(await resolutionWrites(laneOfId, id, dryRun)),
+      ...(laneOfId(id) === REVIEW_LANE.notes ? { viewGuard: await viewGuard(configPath) } : {}),
+    });
     // `status` is the one field that distinguishes the preview from the
     // move, so a caller reading JSON cannot mistake one for the other.
     if (flags["json"]) {
@@ -185,9 +204,14 @@ async function pendingReject(argv: string[]): Promise<number> {
   if (reason === null) return usageError("brain pending reject requires --reason <text>");
   const { vault } = brainVerbContext(flags);
   const dryRun = flags["dry-run"] === true;
+  const { PendingSignalNotFoundError, laneOfId, rejectPendingLane } = await (
+    await import("../../../core/brain/notes/index.ts")
+  )
+    .openNotes()
+    .pending();
   try {
     const res = rejectPendingLane(vault, positional[0]!, reason, defaultConfigSnapshotGate(), {
-      ...(await resolutionWrites(positional[0]!, dryRun)),
+      ...(await resolutionWrites(laneOfId, positional[0]!, dryRun)),
       now: new Date(),
     });
     if (flags["json"]) {

@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bun
 import { defaultConfigPath } from "../src/core/config.ts";
+import { requirePolicyOperations, MissingOperationError } from "../src/core/paths/index.ts";
 /**
  * Stop hook: surfaces pending Brain hygiene findings as ONE line,
  * once per change, behind the opt-in `hygiene_digest_enabled` flag
@@ -71,7 +72,7 @@ import {
 import { asHookPayload, type HookPayloadBase, readHookInput } from "./lib/stdin.ts";
 import { stopAdvisoryHandsOver, writeStopAdvisoryHandover } from "./lib/stop-advisory-handover.ts";
 import { readTranscript } from "./lib/transcript.ts";
-import { resolveHookVault } from "./lib/hook-vault.ts";
+import { resolveHookVault, searchConfigOperations } from "./lib/hook-vault.ts";
 import { fitHostContextFor } from "./lib/host-context-ceiling.ts";
 import { armHookLockWait } from "./lib/lock-wait.ts";
 import { restrictToOwner } from "../src/core/runtime/owner-acl.ts";
@@ -164,14 +165,34 @@ async function computeDigest(payload: HookPayloadBase): Promise<HygieneDigest | 
 
   // Heavy imports, only past every gate: the detector sweep and the
   // search index are the whole cost of this hook.
+  // The scan comes from its own file: this hook has no room for the door
+  // and the opener of upkeep.
   const { runHygieneScan } = await import("../src/core/upkeep/hygiene/scan.ts");
-  const { resolveSearchConfig } = await import("../src/core/search/search-config.ts");
-  const { measureFromIndex } = await import("../src/core/search/link-ratchet.ts");
+  const operations = {
+    ...(await (await import("../src/core/rules/index.ts")).openRules().groups("upkeepScan")),
+    ...(await (await import("../src/core/claims/index.ts")).openClaims().groups("upkeepScan")),
+  };
+  const { resolveSearchConfig, SEARCH_CONFIG_MEMBERS } = await (
+    await import("../src/core/search/index.ts")
+  )
+    .openSearch()
+    .config();
+  const { measureFromIndex } = await (
+    await import("../src/core/search/index.ts")
+  )
+    .openSearch()
+    .ratchet();
   // The ledger is machine state: the vault before the switch, the
   // device-local state once store-only (nothing written into the vault).
   const { machineStateRoot } = await import("../src/core/state/machine-state.ts");
 
-  const report = runHygieneScan(vault, { now: new Date(), configPath: defaultConfigPath() });
+  const searchOperations = await searchConfigOperations(defaultConfigPath());
+  requirePolicyOperations(searchOperations, SEARCH_CONFIG_MEMBERS.always, "hygiene-digest");
+  const report = runHygieneScan(vault, {
+    now: new Date(),
+    configPath: defaultConfigPath(),
+    operations,
+  });
   // The dangling-link measurement must never fail the digest: resolving
   // the search config itself can throw (a bad `search_chunk_size` env or
   // config value), and an index that cannot be measured is unmeasured.
@@ -185,10 +206,12 @@ async function computeDigest(payload: HookPayloadBase): Promise<HygieneDigest | 
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         vault,
+        searchOperations,
       }),
     );
     danglingLinks = measurement.measurable ? measurement.dangling : null;
-  } catch {
+  } catch (e) {
+    if (e instanceof MissingOperationError) throw e;
     // Absorbed: the count is unmeasured, the findings still surface.
   }
 
@@ -201,6 +224,10 @@ async function computeDigest(payload: HookPayloadBase): Promise<HygieneDigest | 
   return { line, commit: () => writeHygieneDigestHash(stateRoot, hash) };
 }
 
-main().catch(() => {
-  // Never deadlock on a hook crash.
+main().catch((error: unknown) => {
+  // Never deadlock on a hook crash. An installation that lacks an operation
+  // is named, since silence reads as "nothing to report".
+  if (error instanceof MissingOperationError) {
+    process.stderr.write(`hygiene-digest: ${error.message}\n`);
+  }
 });

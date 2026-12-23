@@ -18,29 +18,24 @@
  * banner for a pass that did not happen.
  */
 
-import type { EmbeddingPriceSource } from "../../search/embeddings/pricing.ts";
-import { resolveMaintenanceEmbeddings } from "../../config.ts";
-import {
-  resolveSemanticCapability,
-  semanticCapabilityIsBlocked,
-} from "../../search/capability-tier.ts";
-import { indexVault } from "../../search/search-config.ts";
-import {
-  embeddingSpendOf,
-  estimatePendingEmbeddingSpend,
-  type EmbeddingSpendPreview,
-} from "../../search/indexer.ts";
-import type { ResolvedSearchConfig } from "../../search/types.ts";
+import type {
+  EmbeddingPriceSource,
+  EmbeddingSpendPreview,
+  ResolvedSearchConfig,
+  SearchGroupsOf,
+} from "../../search/index.ts";
 import { appendMetric } from "../../audit/metrics.ts";
 import type { ProgressSink } from "../../brain/progress.ts";
 import type { Safeguard } from "../../brain/policy/index.ts";
-import { isoSecond } from "../../brain/time.ts";
+import { isoSecondAt } from "../../paths/index.ts";
 import { MAINTENANCE_SPEND_METRIC, type MaintenanceSpendReceipt } from "./journal.ts";
 import { LANE_TASK, type MaintenanceTask, type MaintenanceTaskResult } from "./lane.ts";
 
 export interface LaneReindexOptions {
   readonly vault: string;
-  readonly configPath?: string;
+  readonly configPath: string;
+  /** Whether the operator lets the lane embed, read from the configuration it is handed. */
+  readonly maintenanceEmbeddings: (configPath: string) => boolean;
   readonly searchConfig: ResolvedSearchConfig;
   readonly now: Date;
   /** Bypass a positive embedding cost gate for this run (`--force-cost`). */
@@ -80,22 +75,49 @@ export interface LaneReindex {
 /** Whether the lane may run the embedding phase under this config. */
 export function laneEmbeddingsEnabled(
   searchConfig: ResolvedSearchConfig,
-  configPath?: string,
+  {
+    semanticCapabilityIsBlocked,
+    resolveSemanticCapability,
+  }: Pick<
+    SearchGroupsOf<"capability">,
+    "semanticCapabilityIsBlocked" | "resolveSemanticCapability"
+  >,
+  configPath: string,
+  maintenanceEmbeddings: LaneReindexOptions["maintenanceEmbeddings"],
 ): boolean {
   return (
-    resolveMaintenanceEmbeddings(configPath) &&
+    maintenanceEmbeddings(configPath) &&
     !semanticCapabilityIsBlocked(resolveSemanticCapability(searchConfig.semantic))
   );
 }
 
-export function createLaneReindex(opts: LaneReindexOptions): LaneReindex {
-  const embeddings = laneEmbeddingsEnabled(opts.searchConfig, opts.configPath);
+export function createLaneReindex(
+  opts: LaneReindexOptions,
+  {
+    semanticCapabilityIsBlocked,
+    resolveSemanticCapability,
+  }: Pick<
+    SearchGroupsOf<"capability">,
+    "semanticCapabilityIsBlocked" | "resolveSemanticCapability"
+  >,
+): LaneReindex {
+  const embeddings = laneEmbeddingsEnabled(
+    opts.searchConfig,
+    { semanticCapabilityIsBlocked, resolveSemanticCapability },
+    opts.configPath,
+    opts.maintenanceEmbeddings,
+  );
   let banner: EmbeddingSpendPreview | undefined;
   let metricError: string | undefined;
 
   const task: MaintenanceTask = {
     name: LANE_TASK.reindex,
     run: async () => {
+      const { estimatePendingEmbeddingSpend, indexVault, embeddingSpendOf } = await (
+        await import("../../search/index.ts")
+      )
+        .openSearch()
+        .index();
       // An estimate by position: the walk may still add chunks, so the
       // receipt below is the phase's own census, not this number.
       if (embeddings) {
@@ -119,7 +141,7 @@ export function createLaneReindex(opts: LaneReindexOptions): LaneReindex {
         try {
           appendMetric(opts.vault, {
             surface: MAINTENANCE_SPEND_METRIC,
-            runAt: isoSecond(opts.now),
+            runAt: isoSecondAt({ nowMs: opts.now.getTime() }),
             payload: {
               task: LANE_TASK.reindex,
               model: receipt.model,

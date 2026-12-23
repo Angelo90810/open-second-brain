@@ -7,50 +7,39 @@
  * called, within its limit; the result is recorded on the machine by the
  * command's hash. The throwaway store is removed by its exact paths.
  *
- * The canary operation `agent-check` is registered at module load, not
- * for the duration of the call as the design says: the session's server
- * is another process and knows only what production registers. It is
- * never produced outside a check's own store.
+ * The canary operation `agent-check` (`dream-session.ts`) is registered at
+ * module load, not for the duration of the call as the design says: the
+ * session's server is another process and knows only what production
+ * registers. It is never produced outside a check's own store.
  */
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
-import { discoverConfig, readDeviceId } from "../../config.ts";
-import { findProgram } from "../../runtime/run-program.ts";
+import type { OwnerProtection } from "../../paths/index.ts";
 import { initStore } from "../../store/store-init.ts";
 import { openStore } from "../../store/store-open.ts";
 import { claimDreamOwner, claimSettled, readDreamOwner } from "../owner/owner.ts";
+import { requireDreamPlace } from "../owner/gate.ts";
+import type { DreamAgentHost, DreamPlace } from "../place.ts";
 import { resolveDreamAgentConfig, type DreamAgentCommand } from "./agent-config.ts";
-import { runAgentSession, type AgentSessionRun } from "./agent-executor.ts";
+import { dreamRunFilePath } from "./run-file.ts";
+import { requireAgentHost, runAgentSession, type AgentSessionRun } from "./agent-executor.ts";
 import { dreamAgentStateDir, recordDreamAgentVerification } from "./agent-verified.ts";
-import { registerDreamWorkOperation } from "./operations.ts";
+import {
+  AGENT_CHECK_OPERATION,
+  CANARY_OPTIONS,
+  CANARY_WORD,
+  registerAgentCheckWork,
+} from "./dream-session.ts";
 import { dreamQueueOn, produceWork, readDreamWork } from "./queue.ts";
-import { DREAM_WORK_ANSWER, DREAM_WORK_FINISH, DREAM_WORK_TAKE } from "./dream-session.ts";
+import { DREAM_WORK_ANSWER, DREAM_WORK_FINISH, DREAM_WORK_TAKE } from "../../paths/index.ts";
 
-export const AGENT_CHECK_OPERATION = "agent-check";
 /** The longest a check waits for its session. */
 export const AGENT_CHECK_LIMIT_MS = 120_000;
-const CANARY_WORD = "canary";
-const CANARY_OPTIONS = ["red", "blue", "green"] as const;
-const CANARY_CHOICE = "blue";
 
-registerDreamWorkOperation({
-  name: AGENT_CHECK_OPERATION,
-  closedPredecessor: "release",
-  validate(answer, item) {
-    if (item.body.payload["kind"] === "closed") {
-      return answer.value === CANARY_CHOICE ? null : `the answer is ${CANARY_CHOICE}`;
-    }
-    return typeof answer.text === "string" && answer.text.toLowerCase().includes(CANARY_WORD)
-      ? null
-      : `the answer is the word ${CANARY_WORD}`;
-  },
-  currentInput: (item) => ({ input_hash: item.body.input_hash }),
-  apply: () => [],
-});
+registerAgentCheckWork();
 
 export type AgentCheckResult =
   | {
@@ -67,18 +56,6 @@ export type AgentCheckResult =
       readonly seen: ReadonlyArray<string>;
       readonly session: AgentSessionRun | null;
     };
-
-/** The program's version line (`<program> --version`, ten second cap), or `null`. */
-function programVersion(
-  program: string,
-  env: Readonly<Record<string, string | undefined>>,
-): string | null {
-  const path = findProgram(program, env);
-  if (path === null) return null;
-  const out = spawnSync(path, ["--version"], { timeout: 10_000, encoding: "utf8", shell: false });
-  const line = (out.stdout ?? "").split("\n")[0]?.trim();
-  return line !== undefined && line !== "" ? line : null;
-}
 
 /** What a session did, in words, from its run. */
 export function describeSession(session: AgentSessionRun): string[] {
@@ -104,21 +81,27 @@ export async function checkDreamAgent(
   options: {
     /** Builds this checkout's CLI argv prefix for the canary session server. */
     readonly o2bCommand: () => ReadonlyArray<string>;
-    readonly configPath?: string;
+    /** The host's owner restriction of the folder that holds the run's tokens and log. */
+    readonly protectToOwner: OwnerProtection;
+    readonly place: DreamPlace;
+    readonly agentHost: DreamAgentHost;
     readonly env?: Readonly<Record<string, string | undefined>>;
     readonly limitMs?: number;
     /** Fork (model routes): the model `{model}` is filled with. */
     readonly model?: string;
   },
 ): Promise<AgentCheckResult> {
-  const env = options.env ?? process.env;
-  const base = join(dreamAgentStateDir(), `check-${randomUUID()}`);
+  const place = requireDreamPlace(options.place, "checkDreamAgent");
+  requireAgentHost(options.agentHost, "checkDreamAgent");
+  const env = options.env ?? place.dirs().env;
+  const stateDir = dreamAgentStateDir(place.dirs());
+  const base = join(stateDir, `check-${randomUUID()}`);
   const root = join(base, "store");
   mkdirSync(base, { recursive: true, mode: 0o700 });
   let deviceStateDir: string | null = null;
   try {
     initStore({ root });
-    const device = readDeviceId(options.configPath) ?? "dream-check";
+    const device = place.readDeviceId() ?? "dream-check";
     const store = openStore({ root, device });
     deviceStateDir = store.deviceStateDir;
     const configPath = join(base, "config.yaml");
@@ -126,7 +109,7 @@ export async function checkDreamAgent(
     claimDreamOwner(store, command.label, { writer: "o2b", authority: "human" });
     claimSettled(store, readDreamOwner(store));
     const owner = readDreamOwner(store).owner!;
-    const queue = dreamQueueOn(store, { vault: null, writer: "o2b", configPath });
+    const queue = dreamQueueOn(store, { vault: null, writer: "o2b", place: place.at(configPath) });
     const canary = (kind: "closed" | "text") =>
       produceWork(queue, {
         operation: AGENT_CHECK_OPERATION,
@@ -155,10 +138,11 @@ export async function checkDreamAgent(
     // its item limit, as a production run's is. The check's own item
     // budget stays 4, so both canaries can be taken.
     const { batch, items } = resolveDreamAgentConfig({
-      config: discoverConfig(options.configPath).data,
+      config: place.config().data,
       env,
     });
     const session = await runAgentSession(queue, owner, command, {
+      protectToOwner: options.protectToOwner,
       budgetMs: options.limitMs ?? AGENT_CHECK_LIMIT_MS,
       o2bCommand: options.o2bCommand,
       operations: [AGENT_CHECK_OPERATION],
@@ -166,8 +150,10 @@ export async function checkDreamAgent(
       items: 4,
       batch: Math.min(batch, items),
       configPath,
+      agentHost: options.agentHost,
       env,
       ...(options.model !== undefined ? { model: options.model } : {}),
+      runFile: dreamRunFilePath(place.dirs()),
     });
     const seen = describeSession(session);
     const state = readDreamWork(store);
@@ -192,8 +178,13 @@ export async function checkDreamAgent(
       return { ok: false, reason: "the session did not end successfully", seen, session };
     }
     const model = session.models[0] ?? "unknown";
-    const version = programVersion(command.program, env);
-    recordDreamAgentVerification(command, { agent: command.label, model, programVersion: version });
+    const program = options.agentHost.findProgram(command.program, env);
+    const version = program === null ? null : options.agentHost.programVersion(program);
+    recordDreamAgentVerification(
+      command,
+      { agent: command.label, model, programVersion: version },
+      stateDir,
+    );
     return { ok: true, agent: command.label, model, programVersion: version, session };
   } finally {
     rmSync(base, { recursive: true, force: true });

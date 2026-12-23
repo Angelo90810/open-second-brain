@@ -28,7 +28,7 @@ import {
   makeFixture,
   type Fixture,
 } from "../helpers/rules-output-fixture.ts";
-import { traceCliRoute, traceMcpRoute } from "../helpers/route-load-trace.ts";
+import { traceCliRoute, traceMcpResource, traceMcpRoute } from "../helpers/route-load-trace.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -46,6 +46,8 @@ interface Route {
   readonly readsRules: boolean;
   /** The page a write-session submit commits: its session is opened first and named in the call. */
   readonly commits?: string;
+  /** Texts the call leaves in the store: a tool may answer a failed write as a partial success. */
+  readonly writes?: ReadonlyArray<string>;
   readonly pin: number;
   readonly base: number;
 }
@@ -57,7 +59,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { operation: "list" },
     answer: DONE,
     readsRules: false,
-    pin: 1653,
+    pin: 1357,
     base: 1684,
   },
   {
@@ -66,7 +68,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { operation: "history" },
     answer: DONE,
     readsRules: false,
-    pin: 1653,
+    pin: 1357,
     base: 1684,
   },
   {
@@ -76,7 +78,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { operation: "dismiss", id: "trg-absent" },
     answer: { isError: true, code: "trigger_transition_refused" },
     readsRules: false,
-    pin: 1653,
+    pin: 1357,
     base: 1684,
   },
   {
@@ -85,7 +87,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { operation: "scan" },
     answer: DONE,
     readsRules: true,
-    pin: 1663,
+    pin: 1389,
     base: 1684,
   },
   {
@@ -94,7 +96,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { mode: "archive_get", hash: HASH },
     answer: DONE,
     readsRules: false,
-    pin: 1653,
+    pin: 1357,
     base: 1684,
   },
   {
@@ -102,8 +104,8 @@ const ROUTES: ReadonlyArray<Route> = [
     name: "brain_hygiene",
     args: { mode: "scan" },
     answer: DONE,
-    readsRules: false,
-    pin: 1653,
+    readsRules: true,
+    pin: 1382,
     base: 1684,
   },
   {
@@ -111,8 +113,8 @@ const ROUTES: ReadonlyArray<Route> = [
     name: "brain_hygiene",
     args: { mode: "refresh", dry_run: true },
     answer: DONE,
-    readsRules: false,
-    pin: 1661,
+    readsRules: true,
+    pin: 1376,
     base: 1684,
   },
   {
@@ -121,7 +123,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { mode: "apply", ids: ["absent"], dry_run: true },
     answer: DONE,
     readsRules: true,
-    pin: 1663,
+    pin: 1393,
     base: 1684,
   },
   {
@@ -130,7 +132,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { action: "list" },
     answer: DONE,
     readsRules: false,
-    pin: 1653,
+    pin: 1358,
     base: 1660,
   },
   {
@@ -139,7 +141,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { action: "write", target: "Ghost", apply: true },
     answer: DONE,
     readsRules: true,
-    pin: 1664,
+    pin: 1379,
     base: 1684,
   },
   {
@@ -153,7 +155,7 @@ const ROUTES: ReadonlyArray<Route> = [
     },
     answer: DONE,
     readsRules: false,
-    pin: 1661,
+    pin: 1373,
     base: 1684,
   },
   {
@@ -162,7 +164,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: { file_path: "source.md" },
     answer: DONE,
     readsRules: true,
-    pin: 1673,
+    pin: 1444,
     base: 1677,
   },
   {
@@ -173,8 +175,136 @@ const ROUTES: ReadonlyArray<Route> = [
     answer: DONE,
     commits: SESSION_TARGET,
     readsRules: false,
-    pin: 1656,
+    pin: 1369,
     base: 1656,
+  },
+  {
+    label: "brain_distill_source",
+    name: "brain_distill_source",
+    args: { source_path: "source.md", claims: [{ text: "The sky is blue." }] },
+    answer: DONE,
+    readsRules: false,
+    pin: 1360,
+    base: 1618,
+  },
+  {
+    label: "brain_brief today",
+    name: "brain_brief",
+    args: { view: "today" },
+    answer: DONE,
+    readsRules: true,
+    pin: 1374,
+    base: 1629,
+  },
+  {
+    label: "brain_brief digest",
+    name: "brain_brief",
+    args: { view: "digest" },
+    answer: DONE,
+    readsRules: true,
+    pin: 1374,
+    base: 1626,
+  },
+  {
+    label: "brain_brief operator",
+    name: "brain_brief",
+    args: { view: "operator" },
+    answer: DONE,
+    readsRules: true,
+    pin: 1420,
+    base: 1628,
+  },
+  {
+    label: "brain_doctor",
+    name: "brain_doctor",
+    args: {},
+    answer: DONE,
+    readsRules: true,
+    pin: 1389,
+    base: 1628,
+  },
+  {
+    label: "brain_health",
+    name: "brain_health",
+    args: {},
+    answer: DONE,
+    readsRules: true,
+    pin: 1389,
+    base: 1612,
+  },
+  {
+    label: "brain_status",
+    name: "brain_status",
+    args: {},
+    answer: DONE,
+    readsRules: true,
+    pin: 1443,
+    base: 1612,
+  },
+  {
+    label: "brain_intake_entities",
+    name: "brain_intake_entities",
+    args: {
+      agent: AGENT,
+      source: "source.md",
+      entities: [{ category: "concept", name: "Route Pin" }],
+    },
+    answer: DONE,
+    readsRules: false,
+    pin: 1362,
+    base: 1597,
+  },
+  {
+    label: "brain_create_note",
+    name: "brain_create_note",
+    args: { path: "Notes/new.md", content: "see [[pref-none]]" },
+    answer: DONE,
+    readsRules: true,
+    pin: 1438,
+    base: 1613,
+  },
+  {
+    label: "brain_lifecycle correct",
+    name: "brain_lifecycle",
+    args: { action: "correct", target: "source.md", value: "x" },
+    answer: DONE,
+    readsRules: true,
+    pin: 1378,
+    base: 1634,
+  },
+  {
+    label: "brain_session_checkpoint",
+    name: "brain_session_checkpoint",
+    args: {
+      session_id: "route-pin",
+      request: "Pin the route.",
+      diary: "The route is pinned.",
+      signals: [{ topic: "route-pin", signal: "positive", principle: "Pin every route" }],
+    },
+    answer: DONE,
+    writes: ["The route is pinned.", "Pin every route"],
+    readsRules: false,
+    pin: 1367,
+    base: 1593,
+  },
+  {
+    // An id the fixture does not hold: the tool loads its reader and refuses the id by name.
+    label: "brain_idea_lineage",
+    name: "brain_idea_lineage",
+    args: { id: "pref-route-pin" },
+    answer: { isError: true, code: "invalid_params" },
+    readsRules: false,
+    pin: 1358,
+    base: 1585,
+  },
+  {
+    label: "brain_note_history",
+    name: "brain_note_history",
+    args: { path: "source.md" },
+    answer: DONE,
+    readsRules: false,
+    pin: 1358,
+    base: 1585,
   },
 ];
 
@@ -246,9 +376,77 @@ describe("the tools that hand operations to the notes files", () => {
       if (route.commits !== undefined) {
         expect(readFileSync(join(harness.vault, route.commits), "utf8")).toContain("# Route pin");
       }
+      if (route.writes !== undefined) {
+        const shards = [...new Bun.Glob("**/*.jsonl").scanSync({ cwd: f.storeRoot })];
+        const text = shards.map((rel) => readFileSync(join(f.storeRoot, rel), "utf8")).join("\n");
+        for (const written of route.writes) expect(text).toContain(written);
+      }
       expect(trace.files.includes(RULES_HANDLE)).toBe(route.readsRules);
       expect(trace.files.length).toBeLessThanOrEqual(route.pin);
       expect(trace.files.length).toBeLessThanOrEqual(route.base);
+    });
+  }
+});
+
+/** One traced resource read: whether it opens the notes door, and its figures. */
+interface ResourceRead {
+  readonly uri: string;
+  readonly opens: boolean;
+  readonly pin: number;
+  readonly base: number;
+}
+
+const RESOURCES: ReadonlyArray<ResourceRead> = [
+  { uri: "o2b://preferences/active", opens: false, pin: 1363, base: 1626 },
+  { uri: "o2b://lessons", opens: false, pin: 1363, base: 1626 },
+  { uri: "o2b://digest/latest", opens: true, pin: 1373, base: 1626 },
+  { uri: "o2b://status", opens: false, pin: 1363, base: 1626 },
+  { uri: "o2b://preference/pref-route-pin", opens: false, pin: 1366, base: 1626 },
+  { uri: "o2b://rule-topic/route-pin", opens: false, pin: 1366, base: 1626 },
+  { uri: "o2b://topic/route-pin", opens: false, pin: 1366, base: 1626 },
+  { uri: "o2b://log/2026-06-01", opens: false, pin: 1363, base: 1626 },
+  { uri: "o2b://backlinks/pref-route-pin", opens: false, pin: 1369, base: 1626 },
+];
+
+const NOTES_OPENER = "src/core/brain/notes/open.ts";
+
+const ROUTE_PREFERENCE = `---
+kind: brain-preference
+id: pref-route-pin
+created_at: 2026-01-01T00:00:00Z
+tags: [brain, brain/preference]
+topic: route-pin
+_status: confirmed
+principle: Pin the load of every route
+_evidenced_by: []
+_confidence: low
+_applied_count: 0
+_violated_count: 0
+_last_evidence_at: null
+unconfirmed_until: 2026-01-08T00:00:00Z
+pinned: false
+---
+`;
+
+describe("the resource reads", () => {
+  for (const read of RESOURCES) {
+    test(`${read.uri} loads within its figure`, () => {
+      const f = copyFixture(template);
+      fresh.push(f);
+      const preferences = join(f.vault, "Brain", "preferences");
+      mkdirSync(preferences, { recursive: true });
+      writeFileSync(join(preferences, "pref-route-pin.md"), ROUTE_PREFERENCE);
+      const logs = join(f.vault, "Brain", "log");
+      mkdirSync(logs, { recursive: true });
+      writeFileSync(join(logs, "2026-06-01.md"), "# Log\n");
+      const env = { ...(process.env as Record<string, string>), ...envFor(f) };
+      const trace = traceMcpResource(f.vault, f.configPath, read.uri, env, ROUTE_NOW_ISO);
+      console.log(`${read.uri} loads ${trace.files.length} src files (before ${read.base})`);
+      expect(trace.exitCode).toBe(0);
+      expect(JSON.parse(trace.stdout)).toEqual({ ...DONE, text: expect.any(String) });
+      expect(trace.files.includes(NOTES_OPENER)).toBe(read.opens);
+      expect(trace.files.length).toBeLessThanOrEqual(read.pin);
+      expect(read.pin).toBeLessThanOrEqual(read.base);
     });
   }
 });

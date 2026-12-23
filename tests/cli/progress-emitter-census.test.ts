@@ -96,7 +96,7 @@ import { join, relative, resolve } from "node:path";
 
 import { bootstrapBrain } from "../../src/core/install/init.ts";
 import { PROGRESS_KIND } from "../../src/core/brain/progress.ts";
-import { LANE_TASKS } from "../../src/core/upkeep/maintenance/lane.ts";
+import { LANE_TASKS } from "../../src/core/paths/index.ts";
 import { OPERATION, type Operation } from "../../src/core/brain/policy/safeguard.ts";
 import { writeSignal } from "../../src/core/rules/signal.ts";
 import { atomicWriteFileSync } from "../../src/core/fs-atomic.ts";
@@ -265,7 +265,7 @@ const EMITTERS: Readonly<Record<string, EmitterSite>> = Object.freeze({
     stage: "walk",
   },
   // reindexVault delegates to reindexVaultUnless, which owns the counter.
-  "core/search/indexer.ts#reindexVaultUnless": {
+  "core/search/indexer.ts#runReindex": {
     entryPoint: "o2b search reindex --progress",
     operation: OPERATION.reindex,
     stage: "lock",

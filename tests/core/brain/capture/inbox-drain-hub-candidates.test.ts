@@ -9,7 +9,7 @@ import { defaultConfigPath } from "../../../../src/core/config.ts";
  * record. No edge is ever written here: the store is the only artifact.
  */
 
-import { testRulePolicy } from "../../../helpers/rule-policy.ts";
+import { testMarkerGrammar, testRulePolicy } from "../../../helpers/rule-policy.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -34,7 +34,7 @@ import { BRAIN_INTERNAL_STATE_REL } from "../../../../src/core/brain/path-consta
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { createIdeaHubStager } from "../../../../src/core/brain/link-graph/hub-candidates.ts";
 import { CAPTURE_DRAIN_OBLIGATIONS } from "../../../../src/core/commitments/obligations.ts";
-import { evaluateIngestAdmission } from "../../../../src/core/upkeep/storage/gate.ts";
+import { admitIngest } from "../../../helpers/upkeep-ports.ts";
 import { linkGraphSettings } from "../../../helpers/policy-capabilities.ts";
 
 let vault: string;
@@ -83,6 +83,7 @@ describe("drainInbox hub candidates", () => {
   test("an apply-mode idea route stages a candidate for its unique hub", () => {
     writeHub("Brain/areas/ops.md", "Ops Hub");
     writeCaptureNote(vault, {
+      ...testMarkerGrammar,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       body: IDEA_BODY,
       provenance: prov(1),
@@ -91,7 +92,7 @@ describe("drainInbox hub candidates", () => {
       policy: testRulePolicy,
       stageIdeaHub: createIdeaHubStager(defaultConfigPath(), linkGraphSettings),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
-      admitIngest: evaluateIngestAdmission,
+      admitIngest,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
@@ -113,6 +114,7 @@ describe("drainInbox hub candidates", () => {
 
   test("zero hubs stages a skip-no-hub refusal and no candidate", () => {
     writeCaptureNote(vault, {
+      ...testMarkerGrammar,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       body: IDEA_BODY,
       provenance: prov(1),
@@ -121,7 +123,7 @@ describe("drainInbox hub candidates", () => {
       policy: testRulePolicy,
       stageIdeaHub: createIdeaHubStager(defaultConfigPath(), linkGraphSettings),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
-      admitIngest: evaluateIngestAdmission,
+      admitIngest,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
@@ -141,6 +143,7 @@ describe("drainInbox hub candidates", () => {
     writeHub("Brain/areas/alpha-hub.md", "Alpha Hub");
     writeHub("Brain/areas/beta-hub.md", "Beta Hub");
     writeCaptureNote(vault, {
+      ...testMarkerGrammar,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       body: IDEA_BODY,
       provenance: prov(1),
@@ -149,7 +152,7 @@ describe("drainInbox hub candidates", () => {
       policy: testRulePolicy,
       stageIdeaHub: createIdeaHubStager(defaultConfigPath(), linkGraphSettings),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
-      admitIngest: evaluateIngestAdmission,
+      admitIngest,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
@@ -171,6 +174,7 @@ describe("drainInbox hub candidates", () => {
     mkdirSync(dirname(storePath()), { recursive: true });
     writeFileSync(storePath(), "not json\n", "utf8");
     writeCaptureNote(vault, {
+      ...testMarkerGrammar,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       body: IDEA_BODY,
       provenance: prov(1),
@@ -179,7 +183,7 @@ describe("drainInbox hub candidates", () => {
       policy: testRulePolicy,
       stageIdeaHub: createIdeaHubStager(defaultConfigPath(), linkGraphSettings),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
-      admitIngest: evaluateIngestAdmission,
+      admitIngest,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
@@ -194,11 +198,13 @@ describe("drainInbox hub candidates", () => {
 
   test("obligation and source-reference routes stage nothing", () => {
     writeCaptureNote(vault, {
+      ...testMarkerGrammar,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       body: "https://example.com/article",
       provenance: prov(1),
     });
     writeCaptureNote(vault, {
+      ...testMarkerGrammar,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       body: `${CAPTURE_OBLIGATION_MARKER}:weekly review the backlog`,
       provenance: prov(2),
@@ -207,7 +213,7 @@ describe("drainInbox hub candidates", () => {
       policy: testRulePolicy,
       stageIdeaHub: createIdeaHubStager(defaultConfigPath(), linkGraphSettings),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
-      admitIngest: evaluateIngestAdmission,
+      admitIngest,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
@@ -222,6 +228,7 @@ describe("drainInbox hub candidates", () => {
   test("a dry-run drain stages nothing", () => {
     writeHub("Brain/areas/ops.md", "Ops Hub");
     writeCaptureNote(vault, {
+      ...testMarkerGrammar,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       body: IDEA_BODY,
       provenance: prov(1),
@@ -230,7 +237,7 @@ describe("drainInbox hub candidates", () => {
       policy: testRulePolicy,
       stageIdeaHub: createIdeaHubStager(defaultConfigPath(), linkGraphSettings),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
-      admitIngest: evaluateIngestAdmission,
+      admitIngest,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: false,
       agent: "tester",
@@ -245,6 +252,7 @@ describe("drainInbox hub candidates", () => {
   test("re-routing the same capture after a failed archive stages the record once", () => {
     writeHub("Brain/areas/ops.md", "Ops Hub");
     writeCaptureNote(vault, {
+      ...testMarkerGrammar,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       body: IDEA_BODY,
       provenance: prov(1),
@@ -257,7 +265,7 @@ describe("drainInbox hub candidates", () => {
       policy: testRulePolicy,
       stageIdeaHub: createIdeaHubStager(defaultConfigPath(), linkGraphSettings),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
-      admitIngest: evaluateIngestAdmission,
+      admitIngest,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",
@@ -273,7 +281,7 @@ describe("drainInbox hub candidates", () => {
       policy: testRulePolicy,
       stageIdeaHub: createIdeaHubStager(defaultConfigPath(), linkGraphSettings),
       obligations: CAPTURE_DRAIN_OBLIGATIONS,
-      admitIngest: evaluateIngestAdmission,
+      admitIngest,
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       apply: true,
       agent: "tester",

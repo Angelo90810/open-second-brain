@@ -9,20 +9,27 @@
  * (shingle / MinHash / semantic) is a follow-up.
  *
  * The merge writes a `merged_into:` pointer on the secondary via
- * {@link setMergedInto} and optionally rewrites any `[[<secondary>]]`
+ * `setMergedInto` and optionally rewrites any `[[<secondary>]]`
  * wikilinks across the vault to point at the canonical page.
  */
 
 import { statSync } from "node:fs";
 
 import { compositeScopeKey, scopeFromFrontmatter } from "../scope-key.ts";
-import { memoryFolderPages, type MemoryPage, type StoreMemoryPage } from "../rules/memory-pages.ts";
+import type { MemoryPage, StoreMemoryPage } from "../rules/index.ts";
+import type { PageDuplicatesPort } from "./ports.ts";
 import {
+  MissingOperationError,
   isMergeResolved,
   mergePointerLookup,
   readMergedInto,
-  setMergedInto,
-} from "../brain/notes/page-meta/page-id.ts";
+  requirePolicyOperations,
+} from "../paths/index.ts";
+import type {
+  NotesPageIdsGroup,
+  NotesRetargetGroup,
+  WikilinkRetargetPolicy,
+} from "../brain/notes/index.ts";
 import { normalizeForDedup } from "../text/index.ts";
 import { assertVaultIdentityForWrite } from "../brain/vault-identity.ts";
 
@@ -68,7 +75,7 @@ export interface DedupReport {
  * one ({@link memoryFolderPages}), so the dedup scan sees the same pages
  * in both modes.
  */
-function readPageRecords(vault: string): PageRecord[] {
+function readPageRecords(vault: string, { memoryFolderPages }: PageDuplicatesPort): PageRecord[] {
   const out: PageRecord[] = [];
   const sources: Array<{ folder: "preferences" | "retired"; prefix: string }> = [
     { folder: "preferences", prefix: "pref-" },
@@ -82,7 +89,8 @@ function readPageRecords(vault: string): PageRecord[] {
       let meta: Record<string, unknown>;
       try {
         [meta] = page.read();
-      } catch {
+      } catch (error) {
+        if (error instanceof MissingOperationError) throw error;
         continue;
       }
       const id = typeof meta["id"] === "string" ? meta["id"] : name.replace(/\.md$/, "");
@@ -135,8 +143,12 @@ function pageMtimeMs(page: MemoryPage): number {
  * (where the ordering falls back to an mtime the merge itself moved) the
  * second pass reversed the pair and wrote a cycle.
  */
-export function findDuplicateCandidates(vault: string): DedupReport {
-  const records = readPageRecords(vault);
+export function findDuplicateCandidates(
+  vault: string,
+  operations: PageDuplicatesPort,
+): DedupReport {
+  requirePolicyOperations(operations, ["memoryFolderPages"], "findDuplicateCandidates");
+  const records = readPageRecords(vault, operations);
   const pointerOf = mergePointerLookup(records.map((r) => [r.id, r.mergedInto] as const));
   const byKey = new Map<string, PageRecord[]>();
   for (const r of records) {
@@ -171,19 +183,32 @@ export function findDuplicateCandidates(vault: string): DedupReport {
   });
 }
 
-// The wikilink retarget is the note lifecycle's own pass as well; it lives
-// in `notes/wikilink-retarget.ts` and is re-exported here by name.
-export {
-  basenameCollides,
-  requireRetargetOperations,
-  retargetWikilinks,
-  type RetargetWikilinksOptions,
-  type WikilinkRetarget,
-  type WikilinkRetargetReport,
-  type WikilinkRewriteFailure,
-} from "../brain/notes/wikilink-retarget.ts";
-import { requireRetargetOperations, retargetWikilinks } from "../brain/notes/wikilink-retarget.ts";
-import type { WikilinkRetargetPolicy } from "../brain/notes/note-walk.ts";
+/** The link rewrite of the notes module and the operations it reads. */
+export type PatchWikilinksPolicy = WikilinkRetargetPolicy &
+  Pick<NotesRetargetGroup, "retargetWikilinks">;
+
+/** The operations a page merge reads from its caller. */
+export type PageMergePolicy = PatchWikilinksPolicy & Pick<NotesPageIdsGroup, "setMergedInto">;
+
+const PATCH_WIKILINKS_POLICY_MEMBERS = Object.freeze([
+  "retargetWikilinks",
+  "resolveVaultScopeAt",
+  "matchScope",
+  "mayDescend",
+  "pathCovers",
+  "rewriteStorePreference",
+  "storePreferencePages",
+] as const satisfies ReadonlyArray<keyof PatchWikilinksPolicy>);
+
+/**
+ * The members of {@link PageMergePolicy}, asked for by name before any
+ * write. A caller that collects the failures of a batch asks first, so a
+ * missing operation is never one more collected failure.
+ */
+export const PAGE_MERGE_POLICY_MEMBERS = Object.freeze([
+  ...PATCH_WIKILINKS_POLICY_MEMBERS,
+  "setMergedInto",
+] as const satisfies ReadonlyArray<keyof PageMergePolicy>);
 
 /**
  * A wikilink rewrite that gave up partway: `rewritten` files were
@@ -210,7 +235,7 @@ export class PatchWikilinksError extends Error {
  * Rewrite every `[[<oldTarget>]]` reference inside `<vault>/Brain/`
  * to `[[<newTarget>]]`. Returns the number of files touched.
  *
- * The page merge's spelling of {@link retargetWikilinks}: one id-shaped
+ * The page merge's spelling of `retargetWikilinks`: one id-shaped
  * target, the Brain root, applied. Kept as its own name because that IS
  * the merge's whole vocabulary - a page id is not a path and has no
  * basename spelling - and widening the merge's call site would have made
@@ -227,9 +252,9 @@ export function patchWikilinks(
   configPath: string,
   oldTarget: string,
   newTarget: string,
-  policy: WikilinkRetargetPolicy,
+  policy: PatchWikilinksPolicy,
 ): number {
-  requireRetargetOperations(policy, "patchWikilinks");
+  requirePolicyOperations(policy, PATCH_WIKILINKS_POLICY_MEMBERS, "patchWikilinks");
   if (oldTarget === newTarget) {
     // Vault-identity write guard (context-integrity-gates, Unit J):
     // asserted on the no-op path too, so a caller pointed at a foreign
@@ -237,7 +262,7 @@ export function patchWikilinks(
     assertVaultIdentityForWrite(vault);
     return 0;
   }
-  const report = retargetWikilinks(vault, configPath, [{ from: oldTarget, to: newTarget }], {
+  const report = policy.retargetWikilinks(vault, configPath, [{ from: oldTarget, to: newTarget }], {
     policy,
   });
   const first = report.failed[0];
@@ -275,11 +300,21 @@ export function mergePage(
   secondaryId: string,
   canonicalId: string,
   configPath: string,
-  policy: WikilinkRetargetPolicy,
+  policy: PageMergePolicy,
 ): MergePageResult {
   // Before the pointer lands: a policy value that cannot rewrite the links refuses the merge whole.
-  requireRetargetOperations(policy, "mergePage");
-  setMergedInto(vault, secondaryId, canonicalId);
+  requirePolicyOperations(policy, PAGE_MERGE_POLICY_MEMBERS, "mergePage");
+  // Also before it: a page that cannot be read may link to the secondary.
+  const [unread] = policy.retargetWikilinks(vault, configPath, [{ from: secondaryId }], {
+    policy,
+    apply: false,
+  }).unread;
+  if (unread !== undefined) {
+    throw new Error(
+      `nothing was merged, because ${unread.path} may link to ${secondaryId} and ${unread.reason}`,
+    );
+  }
+  policy.setMergedInto(vault, secondaryId, canonicalId);
   const touched = patchWikilinks(vault, configPath, secondaryId, canonicalId, policy);
   return Object.freeze({
     canonical: canonicalId,

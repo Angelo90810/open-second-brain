@@ -30,10 +30,11 @@
  */
 
 import { readFileSync } from "node:fs";
+import type { SearchConfigOperations } from "../search/index.ts";
 import { basename, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildBacklinkIndex, type BacklinkIndex } from "./link-graph/backlinks.ts";
+import type { BacklinkIndex, BacklinkIndexPort } from "./link-graph/index.ts";
 import {
   deniedReservationKey,
   PREFERENCE_DENY_REASON,
@@ -48,11 +49,15 @@ import {
   type BrainRetired,
 } from "./types.ts";
 import { collectExplorerConsole } from "./explorer-console.ts";
-import { buildOperatorSnapshot, type SnapshotDoctorPass } from "./temporal/operator-snapshot.ts";
+import {
+  buildOperatorSnapshot,
+  type SnapshotDoctorPass,
+  type SnapshotHygieneScan,
+} from "./temporal/operator-snapshot.ts";
 import { redactRawOutput } from "../redactor.ts";
 import { sortedDistinctLiterals } from "./secrets/secret-ref.ts";
 import type { OwnerProtection } from "./secrets/owner-protection.ts";
-import type { PlatformDirsEnv } from "../paths/index.ts";
+import { requirePolicyOperations, type PlatformDirsEnv } from "../paths/index.ts";
 
 export const EXPLORER_SCHEMA_VERSION = 1 as const;
 
@@ -116,6 +121,8 @@ export interface ExplorerGraph {
 }
 
 export interface CollectExplorerDataOptions {
+  /** The backlink index and the page view it reads. */
+  readonly policy: BacklinkIndexPort;
   /** Wall clock for `generated_at`. Defaults to `new Date()`. */
   readonly now?: Date;
   /**
@@ -178,10 +185,16 @@ export function collectExplorerData(
   vault: string,
   opts: CollectExplorerDataOptions,
 ): ExplorerGraph {
+  requirePolicyOperations(
+    opts?.policy,
+    ["buildBacklinkIndex", "storePagesIn"],
+    "collectExplorerData",
+  );
   // Build the backlink index first so node factories can stamp the
   // final count in one pass — avoids the prior write-then-overwrite
   // shape that left a transient `backlink_count: 0` on every node.
-  const backlinkIndex = buildBacklinkIndex(vault);
+  const { policy } = opts;
+  const backlinkIndex = policy.buildBacklinkIndex(vault, undefined, { policy });
   const countFor = (id: string): number => (backlinkIndex.get(id) ?? []).length;
 
   const nodes: ExplorerNode[] = [];
@@ -442,14 +455,22 @@ export interface LiveServerHandle {
  */
 export interface LiveServerOptions {
   /** The policy operations the module reads from its caller. */
-  readonly policy: import("../rules/index.ts").RuleCallerPort;
+  readonly policy: import("../rules/index.ts").RuleCallerPort & BacklinkIndexPort;
   readonly protectToOwner: OwnerProtection;
+  /**
+   * Composes what a resolution of the search configuration takes from its
+   * caller, once per snapshot: which operations it needs follows from the
+   * configuration file, and each GET reads that file again.
+   */
+  readonly searchOperations: () => Promise<SearchConfigOperations>;
   readonly platformDirsEnv: PlatformDirsEnv;
   /** The warning sink of the caller for the permissions document read. */
   readonly warn?: ((path: string, field: string, message: string) => void) | undefined;
   readonly configPath: string;
   /** The doctor pass of the snapshot route, bound by entry composition. */
   readonly doctorPass: SnapshotDoctorPass;
+  /** The hygiene scan of the snapshot route, bound by entry composition. */
+  readonly hygieneScan: SnapshotHygieneScan;
 }
 
 /**
@@ -484,6 +505,7 @@ export function buildLiveServer(
   const snapshotOptions = {
     policy: options.policy,
     doctorPass: options.doctorPass,
+    hygieneScan: options.hygieneScan,
     protectToOwner: options.protectToOwner,
     platformDirsEnv: options.platformDirsEnv,
     warn: options.warn,
@@ -544,7 +566,16 @@ export function buildLiveServer(
       }
       if (url.pathname === "/counts.json") {
         try {
-          const counts = collectExplorerConsole(vault, snapshotOptions);
+          const { summarizeRecallTelemetry } = await (
+            await import("../search/index.ts")
+          )
+            .openSearch()
+            .recallTelemetry();
+          const counts = collectExplorerConsole(
+            vault,
+            { summarizeRecallTelemetry },
+            snapshotOptions,
+          );
           return jsonResponse(JSON.stringify(counts));
         } catch (err) {
           return errorResponse("/counts.json", err);
@@ -552,7 +583,10 @@ export function buildLiveServer(
       }
       if (url.pathname === "/status.json") {
         try {
-          const snapshot = await buildOperatorSnapshot(vault, snapshotOptions);
+          const snapshot = await buildOperatorSnapshot(vault, {
+            ...snapshotOptions,
+            searchOperations: await options.searchOperations(),
+          });
           // The explorer serves browsers, so the store group answers the
           // way the MCP surface answers below local reach: the writer
           // lock PATH is withheld - it is a resolved host path the index

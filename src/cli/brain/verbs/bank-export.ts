@@ -1,12 +1,5 @@
 import { atomicWriteFileSync } from "../../../core/fs-atomic.ts";
-import {
-  exportBankBundleDetailed,
-  type BankBundleExportOptions,
-} from "../../../core/brain/portability/bundle.ts";
-import {
-  preferenceDenialNotice,
-  type PreferenceDenial,
-} from "../../../core/brain/portability/export.ts";
+import type { PreferenceDenial } from "../../../core/brain/portability/index.ts";
 import {
   isPromptDerivedPage,
   omittedPageReferenceMatcher,
@@ -19,7 +12,14 @@ import {
   egressContentClassSplit,
   redactForEgress,
 } from "../../../core/egress/guard.ts";
-import { brainVerbContext, fail, parse } from "../helpers.ts";
+import {
+  assertDestinationOutsideView,
+  bankExportOperations,
+  brainVerbContext,
+  fail,
+  parse,
+} from "../helpers.ts";
+import { viewPageOmissionNotice } from "../../helpers.ts";
 import { assertDestinationOutsideGatedVault } from "../../../core/migration-gate.ts";
 
 /**
@@ -103,7 +103,12 @@ export async function cmdBrainBankExport(argv: string[]): Promise<number> {
   const { vault } = brainVerbContext(flags);
   const classPolicy = { contentClass: { include: flags["include-prompt-derived"] === true } };
   const includeReserved = flags["include-reserved"] === true;
-  const bundleOpts: BankBundleExportOptions = { includeReserved };
+  const viewPages: string[] = [];
+  const { exportBankBundleDetailed, preferenceDenialNotice } = await (
+    await import("../../../core/brain/portability/index.ts")
+  )
+    .openPortability()
+    .groups("bank", "preferences");
 
   let json: string;
   let redacted: boolean;
@@ -112,7 +117,11 @@ export async function cmdBrainBankExport(argv: string[]): Promise<number> {
   let reservedCarried: ReadonlyArray<PreferenceDenial> = [];
   let droppedReferences = 0;
   try {
-    const { bundle, reserved } = exportBankBundleDetailed(vault, bundleOpts);
+    const { bundle, reserved } = exportBankBundleDetailed(vault, {
+      policy: await bankExportOperations(),
+      includeReserved,
+      onViewPage: (path) => viewPages.push(path),
+    });
     reservedCarried = includeReserved ? reserved : [];
     const nodeSplit = egressContentClassSplit(bundle.graph.nodes, classPolicy, {
       name: (node) => node.path,
@@ -175,6 +184,7 @@ export async function cmdBrainBankExport(argv: string[]): Promise<number> {
   try {
     if (typeof flags["out"] === "string") {
       assertDestinationOutsideGatedVault(flags["out"]);
+      await assertDestinationOutsideView(flags["out"]);
       atomicWriteFileSync(flags["out"], json);
       process.stdout.write(`wrote ${flags["out"]}\n`);
     } else {
@@ -198,6 +208,7 @@ export async function cmdBrainBankExport(argv: string[]): Promise<number> {
     if (omitted.length > 0) process.stderr.write(contentClassOmissionNotice(omitted));
     if (droppedReferences > 0) process.stderr.write(referenceOmissionNotice(droppedReferences));
   }
+  if (viewPages.length > 0) process.stderr.write(viewPageOmissionNotice(viewPages));
   if (redacted) process.stderr.write(EGRESS_REDACTION_NOTICE);
   return 0;
 }

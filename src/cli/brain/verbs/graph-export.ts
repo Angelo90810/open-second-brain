@@ -1,5 +1,4 @@
 import { atomicWriteFileSync } from "../../../core/fs-atomic.ts";
-import { exportVaultGraph } from "../../../core/brain/portability/graph.ts";
 import {
   isPromptDerivedPage,
   omittedPageReferenceMatcher,
@@ -12,7 +11,8 @@ import {
   egressContentClassSplit,
   redactForEgress,
 } from "../../../core/egress/guard.ts";
-import { brainVerbContext, fail, parse } from "../helpers.ts";
+import { assertDestinationOutsideView, brainVerbContext, fail, parse } from "../helpers.ts";
+import { viewPageOmissionNotice } from "../../helpers.ts";
 import { assertDestinationOutsideGatedVault } from "../../../core/migration-gate.ts";
 
 /**
@@ -61,8 +61,14 @@ export async function cmdBrainGraphExport(argv: string[]): Promise<number> {
   let redacted: boolean;
   let omitted: ReadonlyArray<string> = [];
   let droppedReferences = 0;
+  const viewPages: string[] = [];
   try {
-    const graph = exportVaultGraph(vault);
+    const { exportVaultGraph } = await (
+      await import("../../../core/brain/portability/index.ts")
+    )
+      .openPortability()
+      .groups("graph");
+    const graph = exportVaultGraph(vault, (path) => viewPages.push(path));
     const split = egressContentClassSplit(graph.nodes, classPolicy, {
       name: (node) => node.path,
       isPromptDerived: (node) => isPromptDerivedPage(vault, node.path),
@@ -95,6 +101,7 @@ export async function cmdBrainGraphExport(argv: string[]): Promise<number> {
   try {
     if (typeof flags["out"] === "string") {
       assertDestinationOutsideGatedVault(flags["out"]);
+      await assertDestinationOutsideView(flags["out"]);
       atomicWriteFileSync(flags["out"], json);
       process.stdout.write(`wrote ${flags["out"]}\n`);
     } else {
@@ -109,6 +116,7 @@ export async function cmdBrainGraphExport(argv: string[]): Promise<number> {
     if (omitted.length > 0) process.stderr.write(contentClassOmissionNotice(omitted));
     if (droppedReferences > 0) process.stderr.write(referenceOmissionNotice(droppedReferences));
   }
+  if (viewPages.length > 0) process.stderr.write(viewPageOmissionNotice(viewPages));
   if (redacted) process.stderr.write(EGRESS_REDACTION_NOTICE);
   return 0;
 }

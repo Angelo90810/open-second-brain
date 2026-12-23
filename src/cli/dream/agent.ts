@@ -12,30 +12,23 @@
  *    record the command as verified when it answered both and finished.
  */
 
+import { openDream, type DreamAgentCommand, type DreamAgentGroup } from "../../core/dream/index.ts";
+import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import { AGENT_PROGRAMS } from "../../core/runtime/run-program.ts";
 import {
   defaultConfigPath,
   discoverConfig,
   setConfigJsonValue,
   setConfigValue,
+  machinePlace,
 } from "../../core/config.ts";
-import {
-  DREAM_AGENT_COMMAND_KEY,
-  DREAM_AGENT_FALLBACKS_KEY,
-  dreamAgentEnvName,
-  parseDreamAgentCommand,
-  resolveDreamAgentConfig,
-  type DreamAgentCommand,
-} from "../../core/dream/queue/agent-config.ts";
-import { checkDreamAgent } from "../../core/dream/queue/agent-check.ts";
 import { o2bCommand } from "../../core/maintenance/o2b-command.ts";
+import { dreamAgentEnvName } from "../../core/dream/queue/agent-config.ts";
 import { DREAM_AGENT_ROUTES_KEY, parseDreamAgentRoutes } from "../../core/dream/queue/model-routes.ts";
 import { runOpenAiAgent } from "../../core/dream/queue/openai-agent.ts";
-import { dreamAgentPresetNames } from "../../core/dream/queue/agent-presets.ts";
-import {
-  dreamAgentVerification,
-  readDreamAgentLastRun,
-} from "../../core/dream/queue/agent-verified.ts";
-import { CliError, parseFlags } from "../argparse.ts";
+import { CliError, parseFlags, type ParsedArgs } from "../argparse.ts";
+import { withConfigFile } from "../../core/paths/index.ts";
+import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
 import { sortedReplacer } from "../helpers.ts";
 
 export const DREAM_AGENT_USAGE = [
@@ -57,7 +50,7 @@ function describe(command: DreamAgentCommand): string {
 }
 
 export async function cmdAgent(argv: ReadonlyArray<string>): Promise<number> {
-  const { flags, positional } = parseFlags(argv, {
+  const parsed = parseFlags(argv, {
     command: { type: "string" },
     fallback: { type: "string-array" },
     config: { type: "string" },
@@ -72,28 +65,36 @@ export async function cmdAgent(argv: ReadonlyArray<string>): Promise<number> {
     "session-header": { type: "string" },
     "max-turns": { type: "string" },
   });
+  // Every read and write below, the default ones too, is of this config's brain.
+  return withConfigFile(parsed.flags["config"] as string | undefined, () =>
+    agentUnderConfig(parsed),
+  );
+}
+
+async function agentUnderConfig({ flags, positional }: ParsedArgs): Promise<number> {
   const configPath = (flags["config"] as string | undefined) ?? defaultConfigPath();
   const json = flags["json"] === true;
   const verb = positional[0] ?? "show";
+  const dream = await openDream().agent();
   if (verb === "show") {
     if (positional.length > 1) throw new CliError(`unexpected argument: ${positional[1]}`);
-    return show(configPath, json);
+    return show(dream, configPath, json);
   }
   if (verb === "set") {
     const raw = positional[1];
     if (raw === undefined) throw new CliError("agent set needs a preset name or a JSON array");
     if (positional.length > 2) throw new CliError(`unexpected argument: ${positional[2]}`);
-    return set(configPath, raw, (flags["fallback"] as string[] | undefined) ?? []);
+    return set(dream, configPath, raw, (flags["fallback"] as string[] | undefined) ?? []);
   }
   if (verb === "check") {
     if (positional.length > 1) throw new CliError(`unexpected argument: ${positional[1]}`);
     const route = flags["route"] as string | undefined;
     if (route !== undefined) {
-      return await checkRoute(configPath, route, flags["model"] as string | undefined, json);
+      return await checkRoute(dream, configPath, route, flags["model"] as string | undefined, json);
     }
-    return await check(configPath, flags["command"] as string | undefined, json);
+    return await check(dream, configPath, flags["command"] as string | undefined, json);
   }
-  if (verb === "routes") return routesShow(configPath, json);
+  if (verb === "routes") return routesShow(dream, configPath, json);
   if (verb === "openai") {
     const need = (name: string): string => {
       const v = flags[name] as string | undefined;
@@ -115,13 +116,15 @@ export async function cmdAgent(argv: ReadonlyArray<string>): Promise<number> {
   throw new CliError(`unknown agent verb: ${verb}`);
 }
 
-function show(configPath: string, json: boolean): number {
-  const cfg = resolveDreamAgentConfig({
+function show(dream: DreamAgentGroup, configPath: string, json: boolean): number {
+  const cfg = dream.resolveDreamAgentConfig({
     config: discoverConfig(configPath).data,
     env: process.env,
   });
-  const verification = cfg.command === null ? null : dreamAgentVerification(cfg.command);
-  const last = readDreamAgentLastRun();
+  const stateDir = dream.dreamAgentStateDir(processDirsEnv());
+  const verification =
+    cfg.command === null ? null : dream.dreamAgentVerification(cfg.command, stateDir);
+  const last = dream.readDreamAgentLastRun(stateDir);
   if (json) {
     writeJson({
       command:
@@ -131,7 +134,7 @@ function show(configPath: string, json: boolean): number {
       fallbacks: cfg.fallbacks.map((c) => ({ label: c.label, program: c.program, args: c.args })),
       verified: verification,
       last_run: last,
-      presets: dreamAgentPresetNames(),
+      presets: dream.dreamAgentPresetNames(),
       errors: cfg.errors,
     });
     return EXIT.ok;
@@ -160,22 +163,28 @@ function show(configPath: string, json: boolean): number {
     );
   }
   for (const e of cfg.errors) lines.push(`error: ${e}`);
-  const presets = dreamAgentPresetNames();
+  const presets = dream.dreamAgentPresetNames();
   lines.push(`presets: ${presets.length === 0 ? "none" : presets.join(", ")}`);
   process.stdout.write(lines.join("\n") + "\n");
   return EXIT.ok;
 }
 
-function parseOrThrow(raw: string, key: string): DreamAgentCommand {
+function parseOrThrow(dream: DreamAgentGroup, raw: string, key: string): DreamAgentCommand {
   const errors: string[] = [];
-  const command = parseDreamAgentCommand(raw, key, errors);
+  const command = dream.parseDreamAgentCommand(raw, key, errors);
   if (command === null) throw new CliError(errors[0] ?? `${key} is invalid`);
   return command;
 }
 
-function set(configPath: string, raw: string, fallbacks: ReadonlyArray<string>): number {
-  const command = parseOrThrow(raw, DREAM_AGENT_COMMAND_KEY);
-  const parsedFallbacks = fallbacks.map((f) => parseOrThrow(f, DREAM_AGENT_FALLBACKS_KEY));
+function set(
+  dream: DreamAgentGroup,
+  configPath: string,
+  raw: string,
+  fallbacks: ReadonlyArray<string>,
+): number {
+  const { DREAM_AGENT_COMMAND_KEY, DREAM_AGENT_FALLBACKS_KEY } = dream;
+  const command = parseOrThrow(dream, raw, DREAM_AGENT_COMMAND_KEY);
+  const parsedFallbacks = fallbacks.map((f) => parseOrThrow(dream, f, DREAM_AGENT_FALLBACKS_KEY));
   if (command.preset !== null) setConfigValue(DREAM_AGENT_COMMAND_KEY, command.preset, configPath);
   else setConfigJsonValue(DREAM_AGENT_COMMAND_KEY, [command.program, ...command.args], configPath);
   if (parsedFallbacks.length > 0) {
@@ -191,11 +200,16 @@ function set(configPath: string, raw: string, fallbacks: ReadonlyArray<string>):
   return EXIT.ok;
 }
 
-async function check(configPath: string, raw: string | undefined, json: boolean): Promise<number> {
+async function check(
+  dream: DreamAgentGroup,
+  configPath: string,
+  raw: string | undefined,
+  json: boolean,
+): Promise<number> {
   let command: DreamAgentCommand | null;
-  if (raw !== undefined) command = parseOrThrow(raw, "--command");
+  if (raw !== undefined) command = parseOrThrow(dream, raw, "--command");
   else {
-    const cfg = resolveDreamAgentConfig({
+    const cfg = dream.resolveDreamAgentConfig({
       config: discoverConfig(configPath).data,
       env: process.env,
     });
@@ -204,7 +218,12 @@ async function check(configPath: string, raw: string | undefined, json: boolean)
   if (command === null) {
     throw new CliError("no dream agent is set: pass --command or run `o2b dream agent set`");
   }
-  const result = await checkDreamAgent(command, { o2bCommand, configPath });
+  const result = await dream.checkDreamAgent(command, {
+    o2bCommand,
+    place: machinePlace(configPath),
+    agentHost: AGENT_PROGRAMS,
+    protectToOwner: restrictToOwner,
+  });
   if (json) {
     writeJson(
       result.ok
@@ -234,7 +253,7 @@ async function check(configPath: string, raw: string | undefined, json: boolean)
 // Fork (Angelo90810): model routes
 // ---------------------------------------------------------------------------
 
-function readRoutes(configPath: string) {
+function readRoutes(dream: DreamAgentGroup, configPath: string) {
   const errors: string[] = [];
   const raw =
     process.env[dreamAgentEnvName(DREAM_AGENT_ROUTES_KEY)] ??
@@ -244,14 +263,15 @@ function readRoutes(configPath: string) {
   return { routes, errors };
 }
 
-function routesShow(configPath: string, json: boolean): number {
-  const { routes, errors } = readRoutes(configPath);
+function routesShow(dream: DreamAgentGroup, configPath: string, json: boolean): number {
+  const { routes, errors } = readRoutes(dream, configPath);
+  const stateDir = dream.dreamAgentStateDir(processDirsEnv());
   const rows = routes.map((r, i) => ({
     route: i,
     match: r.match,
     harness: r.harness,
     command: describe(r.command),
-    verified: dreamAgentVerification(r.command) !== null,
+    verified: dream.dreamAgentVerification(r.command, stateDir) !== null,
   }));
   if (json) {
     writeJson({ routes: rows, errors });
@@ -267,12 +287,24 @@ function routesShow(configPath: string, json: boolean): number {
   return errors.length === 0 ? EXIT.ok : EXIT.failed;
 }
 
-async function checkRoute(configPath: string, route: string, model: string | undefined, json: boolean): Promise<number> {
-  const { routes } = readRoutes(configPath);
+async function checkRoute(
+  dream: DreamAgentGroup,
+  configPath: string,
+  route: string,
+  model: string | undefined,
+  json: boolean,
+): Promise<number> {
+  const { routes } = readRoutes(dream, configPath);
   const r = routes[Number(route)];
   if (r === undefined) throw new CliError(`no dream agent route ${route}`);
   if (model === undefined) throw new CliError("check --route needs --model <id> to fill {model}");
-  const result = await checkDreamAgent(r.command, { o2bCommand, configPath, model });
+  const result = await dream.checkDreamAgent(r.command, {
+    o2bCommand,
+    place: machinePlace(configPath),
+    agentHost: AGENT_PROGRAMS,
+    protectToOwner: restrictToOwner,
+    model,
+  });
   if (json) {
     writeJson(result.ok ? { ok: true, route: Number(route), model: result.model } : { ok: false, reason: result.reason, seen: result.seen });
   } else if (result.ok) {

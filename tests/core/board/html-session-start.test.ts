@@ -23,6 +23,7 @@ import { StoreRootInsideVaultError } from "../../../src/core/store/store-paths.t
 import { dreamPassHostAtStart } from "../../../src/core/upkeep/maintenance/dream-pass-steps.ts";
 import { LANE_TASK } from "../../../src/core/upkeep/maintenance/lane.ts";
 import { BOARD_HOST } from "../../../src/core/install/board-host.ts";
+import { collectBetweenSteps } from "../../../src/core/runtime/collect-garbage.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { resolveSearchConfig } from "../../../src/core/search/search-config.ts";
@@ -30,6 +31,7 @@ import { buildLaneTasks } from "../../helpers/dream-assembly.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
 import { handle, pagePaths, stampAt, writeAlways } from "./fixtures/html-publish.ts";
 import { card, writeSource } from "./fixtures/projection.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
 
@@ -148,6 +150,7 @@ describe("the maintenance lane's board page step", () => {
       vault: e.vault,
       configPath: e.configPath,
       searchConfig: resolveSearchConfig({
+        searchOperations,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         vault: e.vault,
@@ -156,7 +159,12 @@ describe("the maintenance lane's board page step", () => {
       now: new Date(),
       forceCost: false,
       safeguardFor: () => ({ operation: "dream", timeoutMs: 60_000, checkpoint: () => {} }),
-      dreamHost: dreamPassHostAtStart(BOARD_HOST, PULSE_VIEW_OPERATIONS, e.configPath),
+      dreamHost: dreamPassHostAtStart(
+        BOARD_HOST,
+        PULSE_VIEW_OPERATIONS,
+        e.configPath,
+        collectBetweenSteps,
+      ),
     });
     publishBoardHtml(
       handle(e.storeRoot),

@@ -25,13 +25,16 @@ import { normalizeAgentArgument } from "../../core/agent-identity.ts";
 import { BRAIN_ROLES } from "../../core/rules/trust/role.ts";
 import type { BrainApplyOutcome, BrainApplyResult } from "../../core/brain/types.ts";
 import {
-  applyWriteBatch,
   MAX_BATCH_OPERATIONS,
   WRITE_BATCH_RECEIPT_STATUS,
-  type WriteBatchReceipt,
-  type WriteBatchResult,
-  type WriteOperation,
-} from "../../core/brain/notes/write-batch.ts";
+  PENDING_STAGED_DIAGNOSTIC_CODE,
+  WRITE_PATH_ADVISORY_KEY,
+} from "../../core/paths/index.ts";
+import type {
+  WriteBatchReceipt,
+  WriteBatchResult,
+  WriteOperation,
+} from "../../core/brain/notes/index.ts";
 import {
   IdempotencyKeyError,
   IdempotencyPayloadMismatchError,
@@ -39,14 +42,17 @@ import {
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
 import type { ServerContext, ToolDefinition } from "../tool-contract.ts";
-import { noteWriteResult, parseFrontmatterArg, writeBatchErrorToMcp } from "./notes-tools.ts";
+import {
+  loadWriteLint,
+  noteWriteResult,
+  parseFrontmatterArg,
+  writeBatchErrorToMcp,
+} from "./notes-tools.ts";
 import { refuseAgentClaim, tokenAgent } from "./agent-claim.ts";
 import { readableAtContextReach } from "./reach-readable.ts";
 import { toolPath } from "./device-path.ts";
 import { unknownOperationError } from "../coerce.ts";
-import { PENDING_STAGED_DIAGNOSTIC_CODE } from "../../core/brain/notes/pending/pending-lanes.ts";
 import { nextCommandField } from "../../core/brain/next-step.ts";
-import { WRITE_PATH_ADVISORY_KEY } from "../../core/brain/notes/write-path-advisory.ts";
 
 /** Recognised batch operation discriminators. */
 const OP_KINDS = [
@@ -277,6 +283,13 @@ async function toolBrainWriteBatch(
     configPath: ctx.configPath ?? defaultConfigPath(),
     ...(ctx.requestIdentity !== undefined ? { subject: ctx.requestIdentity } : {}),
   };
+  const { applyWriteBatch } = await (
+    await import("../../core/brain/notes/index.ts")
+  )
+    .openNotes()
+    .batch();
+  // Loaded before the write: a failed load leaves nothing written.
+  const lint = await loadWriteLint();
   let batch: WriteBatchResult;
   // Set exactly when a request ID was supplied: the core's receipted
   // overload always carries the status, so nothing here invents one.
@@ -312,7 +325,7 @@ async function toolBrainWriteBatch(
     receipt?.status === WRITE_BATCH_RECEIPT_STATUS.duplicate
       ? []
       : batch.results.filter(committedNotePage).map((r) => r.path);
-  return noteWriteResult(ctx, writtenPages, {
+  return noteWriteResult(ctx, lint, writtenPages, {
     applied: batch.applied,
     results: batch.results.map((r) => serializeResult(ctx, r)),
     done: true,

@@ -4,6 +4,7 @@
  * there is not interrupted: while the pass lock is held the release is
  * left to the next look.
  */
+import { testPlace } from "../../../helpers/dream-place.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +25,7 @@ import { initStore } from "../../../../src/core/store/store-init.ts";
 import { openStore } from "../../../../src/core/store/store-open.ts";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
+import { searchOperations } from "../../../helpers/search-ports.ts";
 
 let tmp: string;
 let vault: string;
@@ -67,6 +69,7 @@ const ownerDevice = () =>
 describe("release points", () => {
   test("the background maintenance on the owner's device releases a pending request", async () => {
     const result = await ensureVaultCurrent(vault, {
+      searchOperations,
       platformDirsEnv: processDirsEnv(),
       protectToOwner: restrictToOwner,
       background: false,
@@ -79,16 +82,16 @@ describe("release points", () => {
   test("a pass in progress is not interrupted: the release waits for the pass lock", () => {
     const a = openStore({ root: storeRoot, device: "dev-a" });
     withDreamPassLock(a, () => {
-      expect(maintainDreamOwner(vault, configPath)).toBeNull();
+      expect(maintainDreamOwner(vault, testPlace(configPath))).toBeNull();
       expect(ownerDevice()).toBe("dev-a");
     });
-    expect(maintainDreamOwner(vault, configPath)).toBe("dev-b");
+    expect(maintainDreamOwner(vault, testPlace(configPath))).toBe("dev-b");
     expect(ownerDevice()).toBe("dev-b");
   });
 
   test("another device's maintenance releases nothing", () => {
     process.env["O2B_DEVICE_ID"] = "dev-c";
-    expect(maintainDreamOwner(vault, configPath)).toBeNull();
+    expect(maintainDreamOwner(vault, testPlace(configPath))).toBeNull();
     expect(ownerDevice()).toBe("dev-a");
   });
 });

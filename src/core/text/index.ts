@@ -1,6 +1,6 @@
 export { normalizeCitationName, parseCitations } from "./citation-markers.ts";
 export type { CitationMarker, CitationParseResult, MalformedCitation } from "./citation-markers.ts";
-export { fencedLineMask } from "./fenced-lines.ts";
+export { closedFencedSpans, endsInsideOpenFence, fencedLineMask } from "./fenced-lines.ts";
 export type { FrontmatterMap, FrontmatterValue } from "./frontmatter.ts";
 export { nearestName } from "./nearest-name.ts";
 export {
@@ -27,13 +27,16 @@ export {
   CODEC_ESC,
   CODEC_ESC_LITERAL,
   CODEC_VERSION,
+  HYGIENE_ALLOW_MARKER,
   WIKI_LINK_FORMATS,
   compress,
   expand,
   isWikiLinkFormat,
   plainText,
+  scanHardcodedPaths,
+  describe,
 } from "./plain-text.ts";
-export type { WikiLinkFormat } from "./plain-text.ts";
+export type { HardcodedPathDetector, HardcodedPathFinding, WikiLinkFormat } from "./plain-text.ts";
 export {
   CLAUDE_CODE_SESSION_ENV,
   KNOWLEDGE_PACK_FIELD,
@@ -72,8 +75,16 @@ export {
   provenanceLevelOf,
   provenanceTrustRank,
   sortByProvenanceTrust,
+  CONTEXT_GUARD_PLACEHOLDER,
+  maskPromptInjection,
 } from "./untrusted-source.ts";
-export type { IntakeTrust, ProvenanceLevel } from "./untrusted-source.ts";
+export type {
+  ContextGuardSource,
+  ContextSafetyReason,
+  ContextSafetyReasonCode,
+  IntakeTrust,
+  ProvenanceLevel,
+} from "./untrusted-source.ts";
 export { normalizeSchemaToken, splitCompoundSchemaKey } from "./schema-token.ts";
 export { brainSettingKey } from "./setting-key.ts";
 export { ENTITY_QUOTE_VARIANT_COLLISION_COMMAND } from "./entity-commands.ts";

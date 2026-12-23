@@ -4,8 +4,9 @@
  * fix per finding.
  */
 
-import { lintConsolidate } from "../../../core/upkeep/lint-consolidate.ts";
-import { brainVerbContext, fail, okJson, parse } from "../helpers.ts";
+import { describeErrorChain } from "../../output.ts";
+import type { UpkeepConsolidateGroup } from "../../../core/upkeep/index.ts";
+import { brainVerbContext, fail, mergedLinkOperations, okJson, parse } from "../helpers.ts";
 
 export async function cmdBrainLint(argv: string[]): Promise<number> {
   const { flags } = parse(argv, {
@@ -26,7 +27,18 @@ export async function cmdBrainLint(argv: string[]): Promise<number> {
     return fail("brain lint --apply requires --yes in non-interactive mode");
   }
 
-  const report = lintConsolidate(vault, { apply });
+  const policy = await mergedLinkOperations();
+  let report: ReturnType<UpkeepConsolidateGroup["lintConsolidate"]>;
+  try {
+    const { lintConsolidate } = await (
+      await import("../../../core/upkeep/index.ts")
+    )
+      .openUpkeep()
+      .consolidate();
+    report = lintConsolidate(vault, { apply, policy });
+  } catch (err) {
+    return fail(`brain lint failed: ${describeErrorChain(err)}`);
+  }
 
   if (flags["json"]) {
     okJson({

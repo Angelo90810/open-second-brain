@@ -18,7 +18,7 @@
  * The crash at every relocation boundary is `store-relocation.test.ts`;
  * the command's refusals are `move-into-vault.test.ts`.
  */
-import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -37,19 +37,18 @@ import { deviceSwitchedHere } from "../../../src/core/store/store-only.ts";
 import { inspectStore } from "../../../src/core/store/store-open.ts";
 import { AUTO_MIGRATION_OUTCOME, runAutoStoreMigration } from "./fixtures/auto-worker.ts";
 import { readAutoMigrationWaiting } from "../../../src/core/store-migration/auto-state.ts";
-import { migrateStore } from "./fixtures/outcome.ts";
+import { migrateStore, runAutoLegacyRemoval } from "./fixtures/outcome.ts";
 import { cohortRecordsInFlight } from "../../../src/core/store-migration/cohort-in-flight.ts";
-import {
-  runAutoLegacyRemoval,
-  takeAutoRemovalNotice,
-} from "../../../src/core/store-migration/auto-removal.ts";
+import { takeAutoRemovalNotice } from "../../../src/core/store-migration/auto-removal.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
 import { moveStoreIntoVault } from "../../../src/core/store-migration/move-into-vault.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
 import { makeVaultFleet, type VaultFleet, type VaultMachine } from "./fixtures/vault-fleet.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
-import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
+import { searchMembers } from "../../helpers/search-members.ts";
 
 // Whole migrations run here; see tests/helpers/cli-timeout.ts.
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
@@ -328,11 +327,13 @@ describe("a transport that drops hidden folders", () => {
     const first = collectRuntimeNotices(
       b.vault,
       {
+        searchOperations,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         oneTime: true,
       },
       defaultConfigPath(),
+      searchMembers,
     );
     const line = first.find((n) => n.code === "store_migration_waiting");
     expect(line?.message).toContain(STORE_VAULT_DIR);
@@ -342,25 +343,29 @@ describe("a transport that drops hidden folders", () => {
     const second = collectRuntimeNotices(
       b.vault,
       {
+        searchOperations,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         oneTime: true,
       },
       defaultConfigPath(),
+      searchMembers,
     );
     expect(second.some((n) => n.code === "store_migration_waiting")).toBe(false);
     // The status block and the doctor say it every time.
     const status = JSON.stringify(
       buildStoreStatusBlock(
         { vault: b.vault, configPath: null },
-        { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
+        { searchOperations, protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
         defaultConfigPath(),
+        searchMembers,
       ),
     );
     expect(status).toContain("hidden folders");
     const report = await runDoctor(
       b.vault,
       {
+        searchOperations,
         policy: testRulePolicy,
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),

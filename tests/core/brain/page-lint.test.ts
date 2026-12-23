@@ -31,7 +31,7 @@ import {
   type LintContext,
   type NearDuplicateCandidate,
 } from "../../../src/core/upkeep/page-lint.ts";
-import { LINT_CONSOLIDATE_KIND } from "../../../src/core/brain/policy/signals/lint-kinds.ts";
+import { LINT_CONSOLIDATE_KIND } from "../../../src/core/paths/index.ts";
 import {
   NEAR_DUPLICATE_MIN_TOKENS,
   NEAR_DUPLICATE_THRESHOLDS,
@@ -390,6 +390,7 @@ describe("lintWrittenPages - nothing of the operator's filesystem crosses the wi
 describe("lintPagesWithContext - one page's failure is not the report's", () => {
   function throwingContext(reason: Error): LintContext {
     return {
+      notes: testRulePolicy,
       basenames: new Set<string>(),
       vocabulary: loadSchemaPack(vault).vocabulary,
       nearDuplicateCandidates: new Map<string, ReadonlyArray<NearDuplicateCandidate>>(),
@@ -939,6 +940,7 @@ describe("lintPagesWithContext - caller-supplied near-duplicate candidates", () 
       },
     ];
     const ctx: LintContext = {
+      notes: testRulePolicy,
       basenames: new Set<string>(),
       vocabulary: loadSchemaPack(vault).vocabulary,
       nearDuplicateCandidates: new Map([["Notes", candidates]]),
@@ -964,6 +966,7 @@ describe("lintPagesWithContext - caller-supplied near-duplicate candidates", () 
       },
     ];
     const ctx: LintContext = {
+      notes: testRulePolicy,
       basenames: new Set<string>(),
       vocabulary: loadSchemaPack(vault).vocabulary,
       nearDuplicateCandidates: new Map([["Notes", candidates]]),

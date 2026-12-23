@@ -12,25 +12,13 @@ import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings
 import { PULSE_VIEW_OPERATIONS } from "../../core/maintenance/pulse-operations.ts";
 import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
 import { resolveAgentName } from "../../core/config.ts";
-import { resolveSearchConfig } from "../../core/search/search-config.ts";
 import type { ProgressSink } from "../../core/brain/progress.ts";
 import { toolSafeguard } from "./shared.ts";
 import { pageSlice } from "../../core/brain/offset-cursor.ts";
 import { cursorOffsetArg, CURSOR_SCHEMA } from "./pagination.ts";
-import { currentLease } from "../../core/upkeep/maintenance/lease.ts";
-import {
-  journalEntryWithoutCapacityReading,
-  listJournal,
-  MAINTENANCE_JOURNAL_CAP,
-} from "../../core/upkeep/maintenance/journal.ts";
-import {
-  CUSTOM_TASK_MAX,
-  customTasksOffNotice,
-  resolveCustomTasks,
-} from "../../core/upkeep/maintenance/custom-tasks.ts";
-import { buildLaneTasks } from "../../core/upkeep/maintenance/lane-tasks.ts";
-import { dreamPassHostAtStart } from "../../core/upkeep/maintenance/dream-pass-steps.ts";
+import type { DailyWindow, LaneTaskId } from "../../core/upkeep/index.ts";
 import { BOARD_HOST } from "../../core/install/board-host.ts";
+import { collectBetweenSteps } from "../../core/runtime/collect-garbage.ts";
 import { o2bCommand } from "../../core/maintenance/o2b-command.ts";
 import {
   LANE_TASKS,
@@ -38,11 +26,10 @@ import {
   MAINTENANCE_BUSY_MINUTES_MAX,
   MAINTENANCE_BUSY_THRESHOLD,
   MAINTENANCE_BUSY_THRESHOLD_MAX,
-  runMaintenance,
-  type DailyWindow,
-  type LaneTask,
-  type LaneTaskId,
-} from "../../core/upkeep/maintenance/lane.ts";
+  MAINTENANCE_JOURNAL_CAP,
+  CUSTOM_TASK_MAX,
+} from "../../core/paths/index.ts";
+import type { LaneTask } from "../../core/paths/index.ts";
 import { normalizeAgentArgument } from "../../core/agent-identity.ts";
 import { coerceInt, coerceStrList, unknownOperationError } from "../coerce.ts";
 import { MCPError } from "../protocol.ts";
@@ -54,6 +41,12 @@ import { toolBrainLabels, toolBrainSecrets, toolBrainTiers } from "./admin-polic
 import { callerEnv } from "../../core/runtime/connection-context.ts";
 import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import {
+  customTaskSettings,
+  laneTaskOperations,
+  policyGroups,
+  searchConfigOperations,
+} from "../rule-claims-operations.ts";
 
 // ----- brain_maintenance (t_166d1226) ------------------------------------------
 
@@ -107,7 +100,15 @@ async function toolBrainMaintenance(
     throw unknownOperationError("brain_maintenance: operation must be run|status");
   }
   const now = new Date();
+  const upkeep = (await import("../../core/upkeep/index.ts")).openUpkeep();
   if (op === "status") {
+    const {
+      customTasksOffNotice,
+      resolveCustomTasks,
+      listJournal,
+      currentLease,
+      journalEntryWithoutCapacityReading,
+    } = await upkeep.laneState();
     // The journal depth is the caller's, as it is on the CLI. It was
     // hardcoded at ten here, so an agent reading a lane that had refused
     // a task days ago could not see far enough back to find the failures
@@ -119,7 +120,9 @@ async function toolBrainMaintenance(
     // read and one offset window is cut, so `journal_total` counts every
     // journaled row across pages and `next_cursor` continues the walk.
     const local = contextReach(ctx) === TRANSPORT_REACH.local;
-    const notice = customTasksOffNotice(resolveCustomTasks(ctx.configPath ?? undefined));
+    const notice = customTasksOffNotice(
+      resolveCustomTasks(ctx.configPath ?? defaultConfigPath(), customTaskSettings),
+    );
     const journal = listJournal(ctx.vault, MAINTENANCE_JOURNAL_CAP);
     const page = pageSlice(
       journal,
@@ -146,6 +149,10 @@ async function toolBrainMaintenance(
   if (contextReach(ctx) !== TRANSPORT_REACH.local) {
     throw new MCPError(INVALID_PARAMS, MAINTENANCE_RUN_LOCAL_ONLY);
   }
+  const { buildLaneTasks, dreamPassHostAtStart, runMaintenance } = await upkeep.groups(
+    "dreamSteps",
+    "lane",
+  );
   let window: DailyWindow | undefined;
   const startHour = args["window_start_hour"];
   const endHour = args["window_end_hour"];
@@ -191,17 +198,28 @@ async function toolBrainMaintenance(
   const agent =
     normalizeAgentArgument(typeof agentArg === "string" ? agentArg : null) ??
     resolveAgentName(ctx.configPath ?? undefined);
+  const { resolveSearchConfig } = await (
+    await import("../../core/search/index.ts")
+  )
+    .openSearch()
+    .config();
   const searchConfig = resolveSearchConfig({
     protectToOwner: restrictToOwner,
     platformDirsEnv: processDirsEnv(),
     vault: ctx.vault,
     configPath: ctx.configPath ?? defaultConfigPath(),
+    searchOperations: await searchConfigOperations(ctx.configPath ?? defaultConfigPath()),
   });
   // Same per-task deadlines as the CLI lane (t_06784b8d): one fresh
   // cooperative safeguard per task, budget resolved per-op -> global
   // -> default. A lane task IS one of the guarded operations, so the task
   // name is the budget key.
   const laneSafeguard = (operation: LaneTask) => toolSafeguard(ctx, operation);
+  const { semanticCapabilityIsBlocked, resolveSemanticCapability } = await (
+    await import("../../core/search/index.ts")
+  )
+    .openSearch()
+    .capability();
   // The lane is a dispatcher over its tasks, not one more operation, so
   // it forwards the caller's sink to each task rather than counting tasks
   // itself: every event names the operation that emitted it.
@@ -211,32 +229,37 @@ async function toolBrainMaintenance(
   // opt-in, the preview computed inside the task so a gated-out run reports
   // no banner, `force_cost` recorded on the receipt - cannot drift between
   // the two surfaces. Declared custom tasks ride after the built-ins.
-  const lane = buildLaneTasks({
-    policy: await openRulePolicy(),
-    env: callerEnv(),
-    o2bCommand,
-    boardHost: BOARD_HOST,
-    dreamHost: dreamPassHostAtStart(
-      BOARD_HOST,
-      PULSE_VIEW_OPERATIONS,
-      ctx.configPath ?? defaultConfigPath(),
-    ),
-    vault: ctx.vault,
-    configPath: ctx.configPath ?? defaultConfigPath(),
-    warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
-    searchConfig,
-    protectToOwner: searchConfig.ownerProtection,
-    platformDirsEnv: searchConfig.platformDirsEnv,
-    now,
-    // One boolean rule per call: force_cost rides the same coercion
-    // relink_apply does, so the string spelling applies and a junk value
-    // is refused by name instead of silently spending the caller's
-    // default.
-    forceCost: coerceOptionalBool(args, "force_cost") === true,
-    relinkApply: coerceOptionalBool(args, "relink_apply") === true,
-    safeguardFor: laneSafeguard,
-    ...(onProgress ? { onProgress } : {}),
-  });
+  const lane = buildLaneTasks(
+    {
+      ...(await laneTaskOperations(ctx.configPath ?? defaultConfigPath())),
+      policy: await openRulePolicy(),
+      env: callerEnv(),
+      o2bCommand,
+      boardHost: BOARD_HOST,
+      dreamHost: dreamPassHostAtStart(
+        BOARD_HOST,
+        PULSE_VIEW_OPERATIONS,
+        ctx.configPath ?? defaultConfigPath(),
+        collectBetweenSteps,
+      ),
+      vault: ctx.vault,
+      configPath: ctx.configPath ?? defaultConfigPath(),
+      warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
+      searchConfig,
+      protectToOwner: searchConfig.ownerProtection,
+      platformDirsEnv: searchConfig.platformDirsEnv,
+      now,
+      // One boolean rule per call: force_cost rides the same coercion
+      // relink_apply does, so the string spelling applies and a junk value
+      // is refused by name instead of silently spending the caller's
+      // default.
+      forceCost: coerceOptionalBool(args, "force_cost") === true,
+      relinkApply: coerceOptionalBool(args, "relink_apply") === true,
+      safeguardFor: laneSafeguard,
+      ...(onProgress ? { onProgress } : {}),
+    },
+    { semanticCapabilityIsBlocked, resolveSemanticCapability },
+  );
   // Refused BY NAME, exactly as the CLI refuses a `--retry` typo: a name
   // this lane does not dispatch retries nothing, and silently accepting
   // it would leave the caller reading a refusal it believed it had just
@@ -264,6 +287,8 @@ async function toolBrainMaintenance(
       ...(retryTasks.length > 0 ? { retryTasks } : {}),
       ...(window !== undefined ? { window } : {}),
       tasks: lane.tasks,
+      settings: await policyGroups("upkeepSettings"),
+      platformDirsEnv: searchConfig.platformDirsEnv,
     },
     // The server's own config file, so the capacity gate measures the
     // store a search_db_path in it names.

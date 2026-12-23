@@ -7,7 +7,7 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * vault content cannot be retroactively refused at a composer, so this
  * detector audits the frontmatter `tags:` field - the one place the
  * inline-tags detector explicitly scopes OUT - against the ONE shared
- * tag rule (`src/core/tags.ts`, `isObsidianTagValue`). Findings are
+ * tag rule (`src/core/text/tags.ts`, `isObsidianTagValue`). Findings are
  * informational, review-actioned, and never auto-fixed. The detector is
  * opt-in: registered but excluded from `DEFAULT_SCAN_IDS`, exactly like
  * the inline `tags` detector.
@@ -18,7 +18,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { isObsidianTagValue } from "../../../src/core/tags.ts";
+import { isObsidianTagValue } from "../../../src/core/text/index.ts";
 import { runHygieneScan } from "../../../src/core/upkeep/hygiene/scan.ts";
 import { hygieneFindingId } from "../../../src/core/upkeep/hygiene/detectors/id.ts";
 import {
@@ -27,6 +27,7 @@ import {
 } from "../../../src/core/upkeep/hygiene/detectors/frontmatter-tags.ts";
 import type { HygieneFinding } from "../../../src/core/upkeep/hygiene/types.ts";
 import { treeEntries } from "../../helpers/vault-digest.ts";
+import { hygieneScanPort } from "../../helpers/upkeep-ports.ts";
 
 let vault: string;
 
@@ -146,6 +147,7 @@ describe("frontmatter-tags detector - read-only and shared rule", () => {
     const before = treeEntries(vault);
     findings();
     runHygieneScan(vault, {
+      operations: hygieneScanPort,
       detectors: ["frontmatter-tags"],
       now: NOW,
       configPath: defaultConfigPath(),
@@ -158,7 +160,7 @@ describe("frontmatter-tags detector - read-only and shared rule", () => {
       join(import.meta.dir, "../../../src/core/upkeep/hygiene/detectors/frontmatter-tags.ts"),
       "utf8",
     );
-    expect(source).toMatch(/from "\.\.\/\.\.\/\.\.\/tags\.ts"/);
+    expect(source).toMatch(/from "\.\.\/\.\.\/\.\.\/text\/index\.ts"/);
     expect(source).toContain("isObsidianTagValue");
     // A local redefinition would need a regex construction or the rule's
     // own onset charset; neither may appear in the detector.
@@ -176,7 +178,11 @@ describe("frontmatter-tags detector - read-only and shared rule", () => {
 describe("frontmatter-tags scan integration", () => {
   test("the default sweep skips the detector (opt-in like tags)", () => {
     writeNote("Brain/notes/a.md", "tags: [bad tag]");
-    const report = runHygieneScan(vault, { now: NOW, configPath: defaultConfigPath() });
+    const report = runHygieneScan(vault, {
+      operations: hygieneScanPort,
+      now: NOW,
+      configPath: defaultConfigPath(),
+    });
     expect(report.detectors_run).not.toContain("frontmatter-tags");
     expect(report.counts["frontmatter-tags"]).toBeUndefined();
     expect(report.findings.find((f) => f.detector === "frontmatter-tags")).toBeUndefined();
@@ -185,6 +191,7 @@ describe("frontmatter-tags scan integration", () => {
   test("an explicit subset runs the detector alone", () => {
     writeNote("Brain/notes/a.md", "tags: [bad tag]");
     const report = runHygieneScan(vault, {
+      operations: hygieneScanPort,
       detectors: ["frontmatter-tags"],
       now: NOW,
       configPath: defaultConfigPath(),

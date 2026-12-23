@@ -40,21 +40,28 @@
  */
 
 import { acquireLockSync } from "../sync-lockfile.ts";
-import { parseFrontmatter, writeFrontmatterAtomic } from "../../vault.ts";
-import type { FrontmatterMap } from "../../types.ts";
+import {
+  editFrontmatterText,
+  FrontmatterEditError,
+  parseFrontmatterText,
+  readPageForEdit,
+  writeEditedPage,
+} from "../../vault.ts";
 import { vaultRelative } from "../../path-safety.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
-import { routeSignalState } from "../../rules/signal-state.ts";
+import type { RulesSignalsGroup } from "../../rules/index.ts";
 import {
   collectKnownSessionIds,
   ORPHAN_SESSION_CONSEQUENCE,
   ORPHAN_SESSION_SITE,
   scanOrphanedSessionRefs,
+  SESSION_REF_MEMBERS,
   signalFoldGap,
   type SessionLogSnapshot,
+  type SessionRefPolicy,
 } from "./session-refs.ts";
-import { readLogSnapshot } from "../notes/record-reads.ts";
-import { isoDateAt } from "../../paths/index.ts";
+import type { NotesRecordReadsGroup } from "../notes/index.ts";
+import { isoDateAt, requirePolicyOperations } from "../../paths/index.ts";
 import { readStoreEntities } from "../../store/read/store-entities.ts";
 import type { SweptPath, UncertainEntry } from "../../integrity/index.ts";
 
@@ -93,7 +100,9 @@ export type OrphanRepairAction =
   | "skip-cap"
   | "skip-changed"
   | "skip-locked"
-  | "skip-incomplete";
+  | "skip-incomplete"
+  /** The page cannot be read or changed without losing something; it is left as it is. */
+  | "skip-unsafe";
 
 export interface OrphanRepairDecision {
   /** Vault-relative path of the signal file. */
@@ -110,7 +119,24 @@ export interface OrphanRepairReport {
   readonly decisions: readonly OrphanRepairDecision[];
 }
 
+/** The writer of a signal lifecycle record a store detach takes from its caller. */
+export type SignalStatePolicy = Pick<RulesSignalsGroup, "routeSignalState">;
+
+/** What the lane reads and writes through its caller's operations. */
+export type OrphanRepairPolicy = SessionRefPolicy &
+  SignalStatePolicy &
+  Pick<NotesRecordReadsGroup, "readLogSnapshot">;
+
+/** The members of {@link OrphanRepairPolicy}, asserted before any read or write. */
+export const ORPHAN_REPAIR_MEMBERS = Object.freeze([
+  ...SESSION_REF_MEMBERS,
+  "routeSignalState",
+  "readLogSnapshot",
+] as const satisfies ReadonlyArray<keyof OrphanRepairPolicy>);
+
 export interface OrphanRepairOptions {
+  /** The log and signal operations the lane takes from its caller. */
+  readonly policy: OrphanRepairPolicy;
   /** Observation instant in Unix milliseconds. */
   readonly nowMs: number;
   /** Apply the writes. Default false (dry-run). */
@@ -121,8 +147,12 @@ export interface OrphanRepairOptions {
   readonly writeCap?: number;
 }
 
-function readLogEntries(vault: string, swept: SweptPath): SessionLogSnapshot {
-  const snapshot = readLogSnapshot(vault, swept);
+function readLogEntries(
+  vault: string,
+  swept: SweptPath,
+  policy: Pick<OrphanRepairPolicy, "readLogSnapshot">,
+): SessionLogSnapshot {
+  const snapshot = policy.readLogSnapshot(vault, swept);
   return {
     entries: snapshot.records.flatMap((record) => record.entries),
     unreadableDays: snapshot.unreadableDays,
@@ -139,6 +169,8 @@ const REPAIR_SITE = "brain.orphan-repair";
  * until the cap stops the run.
  */
 export function runOrphanRepair(vault: string, opts: OrphanRepairOptions): OrphanRepairReport {
+  requirePolicyOperations(opts?.policy, ORPHAN_REPAIR_MEMBERS, "runOrphanRepair");
+  const { policy } = opts;
   const apply = opts.apply === true;
   if (apply && opts.confirm !== ORPHAN_REPAIR_CONFIRM_PHRASE) {
     throw new OrphanRepairConfirmationError();
@@ -155,7 +187,7 @@ export function runOrphanRepair(vault: string, opts: OrphanRepairOptions): Orpha
     consequence: ORPHAN_SESSION_CONSEQUENCE,
     uncertain: logUncertain,
   };
-  const logSnapshot = readLogEntries(vault, logSwept);
+  const logSnapshot = readLogEntries(vault, logSwept, policy);
   const universe = collectKnownSessionIds(vault, logSnapshot, opts.nowMs);
   if (!universe.complete) {
     throw new OrphanRepairStoreUnreadableError(
@@ -172,7 +204,7 @@ export function runOrphanRepair(vault: string, opts: OrphanRepairOptions): Orpha
       "of them will be detached this run",
     uncertain,
   };
-  const findings = [...scanOrphanedSessionRefs(vault, universe, swept)].toSorted((a, b) =>
+  const findings = [...scanOrphanedSessionRefs(vault, universe, swept, policy)].toSorted((a, b) =>
     a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   );
   if (uncertain.length > 0) {
@@ -193,11 +225,14 @@ export function runOrphanRepair(vault: string, opts: OrphanRepairOptions): Orpha
       decisions.push({ ...decision, action: "skip-cap" });
       continue;
     }
-    const outcome = !apply
-      ? "detached"
-      : finding.id !== undefined
-        ? detachStoreSessionRef(vault, finding.id, finding.session_ref)
-        : detachSessionRef(finding.path, finding.session_ref);
+    const outcome =
+      finding.id === undefined
+        ? apply
+          ? detachSessionRef(finding.path, finding.session_ref)
+          : planDetach(finding.path, finding.session_ref)
+        : apply
+          ? detachStoreSessionRef(vault, finding.id, finding.session_ref, policy)
+          : "detached";
     if (outcome !== "detached") {
       decisions.push({ ...decision, action: outcome });
       continue;
@@ -227,7 +262,7 @@ export function runOrphanRepair(vault: string, opts: OrphanRepairOptions): Orpha
 export function detachSessionRef(
   absPath: string,
   expected: string,
-): "detached" | "skip-changed" | "skip-locked" {
+): "detached" | "skip-changed" | "skip-locked" | "skip-unsafe" {
   let handle: ReturnType<typeof acquireLockSync>;
   try {
     handle = acquireLockSync(absPath);
@@ -235,16 +270,30 @@ export function detachSessionRef(
     return "skip-locked";
   }
   try {
-    const [meta, body] = parseFrontmatter(absPath);
-    const current = meta["session_ref"];
-    if (current === undefined) return "detached";
-    if (current !== expected) return "skip-changed";
-    const next: FrontmatterMap = { ...meta };
-    delete next["session_ref"];
-    writeFrontmatterAtomic(absPath, next, body, { overwrite: true });
-    return "detached";
+    return planDetach(absPath, expected, (raw, next) => writeEditedPage(absPath, raw, next));
   } finally {
     handle.release();
+  }
+}
+
+/** What a detach of the page at `absPath` comes to; `write` gets the page as read and as changed. */
+function planDetach(
+  absPath: string,
+  expected: string,
+  write?: (raw: string, next: string) => void,
+): "detached" | "skip-changed" | "skip-unsafe" {
+  try {
+    const raw = readPageForEdit(absPath);
+    const current = parseFrontmatterText(raw)[0]["session_ref"];
+    if (current === undefined) return "detached";
+    if (current !== expected) return "skip-changed";
+    const next = editFrontmatterText(raw, { session_ref: null });
+    write?.(raw, next);
+    return "detached";
+  } catch (err) {
+    // The page cannot be changed without losing something: left as it is.
+    if (err instanceof FrontmatterEditError) return "skip-unsafe";
+    throw err;
   }
 }
 
@@ -265,13 +314,15 @@ export function detachStoreSessionRef(
   vault: string,
   id: string,
   expected: string,
+  policy: SignalStatePolicy,
 ): "detached" | "skip-changed" | "skip-incomplete" {
+  requirePolicyOperations(policy, ["routeSignalState"], "detachStoreSessionRef");
   const entities = readStoreEntities();
   if (entities === null || signalFoldGap(entities) !== null) return "skip-incomplete";
   const current = entities.signals.get(id)?.frontmatter["session_ref"];
   if (current === undefined) return "detached";
   if (typeof current !== "string" || current.trim() !== expected) return "skip-changed";
-  routeSignalState({
+  policy.routeSignalState({
     vault,
     id,
     fields: { session_ref: null },

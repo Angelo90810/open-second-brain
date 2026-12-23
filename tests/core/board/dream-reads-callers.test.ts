@@ -15,6 +15,7 @@
  * Each test has one store environment, switched, whose home folder holds
  * the host roots (`fixtures/dream.ts`).
  */
+import { testPlace } from "../../helpers/dream-place.ts";
 import { testRulePolicy } from "../../helpers/rule-policy.ts";
 import {
   afterEach,
@@ -57,6 +58,7 @@ import { writeSource } from "./fixtures/projection.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { BOARD_HOST } from "../../../src/core/install/board-host.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -176,6 +178,7 @@ const CALLERS: ReadonlyArray<readonly [string, (d: DreamEnv) => Promise<unknown>
         vault: d.e.vault,
         configPath: d.e.configPath,
         searchConfig: resolveSearchConfig({
+          searchOperations,
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
           vault: d.e.vault,
@@ -219,7 +222,7 @@ describe("the reads stay out of the front door and never fail the pass (14.0)", 
     await prepareClosedQuestions(d.e.vault, {
       platformDirsEnv: processDirsEnv(),
       protectToOwner: restrictToOwner,
-      configPath: d.e.configPath,
+      place: testPlace(d.e.configPath),
     });
     expect([enumerate.mock.calls.length, turns.mock.calls.length]).toEqual([0, 0]);
   });

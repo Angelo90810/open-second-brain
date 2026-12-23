@@ -6,7 +6,7 @@
  *
  *   - A target that contains a `/` is treated as a vault-relative
  *     path: a missing `.md` suffix is appended, containment and
- *     existence are checked via {@link resolveNotePath} - a
+ *     existence are checked via {@link resolveVaultNotePath} - a
  *     nonexistent or out-of-vault path is a typed error, never a
  *     guess.
  *   - Otherwise the target is resolved Obsidian-style: normalized via
@@ -28,10 +28,12 @@
 
 import {
   requirePolicyOperations,
-  resolveNotePath,
+  resolveNotePathIn,
+  type ResolveNotePathOptions,
   type PlatformDirsEnv,
+  NoteTitleResolutionError,
 } from "../../paths/index.ts";
-import { sep } from "node:path";
+import { sep, win32 } from "node:path";
 
 import { ANCHORED_WIKILINK_RE, normaliseWikilinkTarget } from "../wikilink.ts";
 import {
@@ -42,29 +44,7 @@ import {
   type NoteWalkPolicy,
 } from "./note-walk.ts";
 
-/** Machine-readable reason a {@link resolveNoteTarget} call was refused. */
-export type NoteTitleResolutionErrorCode =
-  | "empty_target"
-  | "path_not_found"
-  | "not_found"
-  | "ambiguous";
-
-export class NoteTitleResolutionError extends Error {
-  readonly code: NoteTitleResolutionErrorCode;
-  /** Vault-relative candidate paths, populated only for `ambiguous`. */
-  readonly candidates: ReadonlyArray<string>;
-
-  constructor(
-    code: NoteTitleResolutionErrorCode,
-    message: string,
-    candidates: ReadonlyArray<string> = [],
-  ) {
-    super(message);
-    this.name = "NoteTitleResolutionError";
-    this.code = code;
-    this.candidates = Object.freeze([...candidates]);
-  }
-}
+export { NoteTitleResolutionError } from "../../paths/index.ts";
 
 /**
  * Resolve a marker target (bare text or `[[wikilink]]`-wrapped) to
@@ -86,6 +66,10 @@ export function resolveNoteTarget(
     throw new NoteTitleResolutionError("empty_target", "note target must not be empty");
   }
 
+  // A root the paths door refuses is the caller's fault, never a missing
+  // note: judged once, before either branch reads a folder. An absolute
+  // root that does not exist holds no note, which each branch reports.
+  resolveVaultNotePath(vault, ".", { mustExist: false });
   if (body.includes("/")) {
     return resolveByPath(vault, body);
   }
@@ -117,6 +101,48 @@ function extractTargetBody(raw: string): string {
   return s;
 }
 
+/** A Windows path that depends on the current directory of a drive, such as `C:note.md`. */
+const DRIVE_RELATIVE_RE = /^([A-Za-z]:)(?![\\/])/;
+
+/** The platform whose paths may carry a drive prefix. */
+const WINDOWS_PLATFORM = "win32";
+
+/** `relPath` with a same-drive Windows prefix removed; other platforms leave it as is. */
+function vaultRelativePath(vault: string, relPath: string): string {
+  return process.platform === WINDOWS_PLATFORM ? withoutVaultDrive(vault, relPath) : relPath;
+}
+
+/**
+ * `relPath` without a drive prefix that names the drive of `vaultRoot`:
+ * such a path resolves inside the vault, as a path without the prefix. A
+ * prefix that names another drive leaves the vault and is refused.
+ */
+export function withoutVaultDrive(vaultRoot: string, relPath: string): string {
+  const drive = DRIVE_RELATIVE_RE.exec(relPath)?.[1];
+  if (drive === undefined) return relPath;
+  if (win32.parse(vaultRoot).root.slice(0, 2).toLowerCase() !== drive.toLowerCase()) {
+    throw new Error(`note path resolves outside the vault: ${relPath}`);
+  }
+  return relPath.slice(drive.length);
+}
+
+/**
+ * The note path of a marker or a target under `vault`, through the
+ * explicit-context form of the paths door. A path read from the text of a
+ * note can be drive-relative on Windows, which that form refuses, so the
+ * prefix is judged here first. The vault root is the caller's absolute one:
+ * that form refuses a blank or relative root, which is never read against
+ * the working folder of the process.
+ */
+export function resolveVaultNotePath(
+  vault: string,
+  relPath: string,
+  options?: ResolveNotePathOptions,
+): string {
+  const inVault = vaultRelativePath(vault, relPath);
+  return resolveNotePathIn({ vaultRoot: vault }, inVault, options);
+}
+
 function resolveByPath(vault: string, body: string): string {
   let relPath = body
     .split(sep)
@@ -125,12 +151,14 @@ function resolveByPath(vault: string, body: string): string {
   if (!relPath.toLowerCase().endsWith(".md")) {
     relPath = `${relPath}.md`;
   }
+  let inVault: string;
   try {
-    resolveNotePath(vault, relPath, { mustExist: true });
+    inVault = vaultRelativePath(vault, relPath);
+    resolveNotePathIn({ vaultRoot: vault }, inVault, { mustExist: true });
   } catch {
     throw new NoteTitleResolutionError("path_not_found", `note not found at path: ${relPath}`);
   }
-  return relPath;
+  return inVault;
 }
 
 function resolveByTitle(

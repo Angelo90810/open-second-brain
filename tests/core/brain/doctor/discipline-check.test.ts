@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../../helpers/host-inputs.ts";
+import { testRulePolicy } from "../../../helpers/rule-policy.ts";
 
 let tmp: string;
 
@@ -134,6 +135,7 @@ describe("legacy discipline jobs check", () => {
           {
             platformDirsEnv: processDirsEnv(),
             readIndexStamp: attestationIndexStamp,
+            policy: testRulePolicy,
             protectToOwner: restrictToOwner,
             vault: tmp,
             now: new Date(),

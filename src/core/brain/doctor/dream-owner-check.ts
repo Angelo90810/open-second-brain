@@ -15,7 +15,8 @@
  *    normal state of all but one machine, and a finding there would keep
  *    every second machine's doctor from ever being clean.
  *  - `dream-owner-pending`: a transfer waits for the owner's device; on
- *    the owner's device it says this device must release it.
+ *    the owner's device it says this device must release it, or why it
+ *    cannot.
  *  - `dream-owner-agent-differs`: the declared `primary_agent` is not the
  *    owner's agent.
  *
@@ -23,8 +24,13 @@
  * in the legacy tree, a machine with no store or no device id.
  */
 
+import { machinePlace } from "../../config.ts";
 import { DREAM_OWNER_COMMAND, DREAM_OWNER_HERE_COMMAND } from "../../dream/owner/constants.ts";
-import { configuredAgentName, dreamOwnerStatus } from "../../dream/owner/status.ts";
+import {
+  configuredAgentName,
+  dreamOwnerStatus,
+  type DreamOwnerStatus,
+} from "../../dream/owner/status.ts";
 import type { DoctorFindings, StoreSideCheckContext, StoreSideDoctorCheck } from "./check.ts";
 
 export const DREAM_OWNER_UNBOUND_CODE = "dream-owner-unbound";
@@ -32,10 +38,23 @@ export const DREAM_OWNER_ELSEWHERE_CODE = "dream-owner-elsewhere";
 export const DREAM_OWNER_PENDING_CODE = "dream-owner-pending";
 export const DREAM_OWNER_AGENT_DIFFERS_CODE = "dream-owner-agent-differs";
 
+/** What a pending transfer waits for. */
+function pendingNextStep(status: DreamOwnerStatus, ownerDevice: string): string {
+  if (status.releaseBlocked !== null) return `It stays pending: ${status.releaseBlocked}.`;
+  if (status.isOwner) {
+    return `This device must release it: run \`${DREAM_OWNER_COMMAND}\` here, or start a session.`;
+  }
+  return `It completes when ${ownerDevice} next looks at the role.`;
+}
+
 export const dreamOwnerCheck: StoreSideDoctorCheck = {
   failSoft: true,
   run(ctx: StoreSideCheckContext, out: DoctorFindings): void {
-    const status = dreamOwnerStatus(ctx.vault, { look: false }, ctx.configPath);
+    const status = dreamOwnerStatus(
+      ctx.vault,
+      { look: false, settings: ctx.policy },
+      machinePlace(ctx.configPath),
+    );
     if (!status.enforced) return;
     const owner = status.owner;
     if (owner === null) {
@@ -50,7 +69,7 @@ export const dreamOwnerCheck: StoreSideDoctorCheck = {
       });
       return;
     }
-    const here = configuredAgentName(ctx.configPath);
+    const here = configuredAgentName(machinePlace(ctx.configPath));
     if (!status.isOwner && here !== null && status.declaredPrimaryAgent === here) {
       out.uncertain.push({
         code: DREAM_OWNER_ELSEWHERE_CODE,
@@ -66,9 +85,7 @@ export const dreamOwnerCheck: StoreSideDoctorCheck = {
         message:
           `A transfer of the dream owner role to ${status.pending.device} (agent ` +
           `${status.pending.agent}) is pending. ` +
-          (status.isOwner
-            ? `This device must release it: run \`${DREAM_OWNER_COMMAND}\` here, or start a session.`
-            : `It completes when ${owner.device} next looks at the role.`),
+          pendingNextStep(status, owner.device),
       });
     }
     if (status.declaredPrimaryAgent !== null && status.declaredPrimaryAgent !== owner.agent) {

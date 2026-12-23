@@ -23,6 +23,8 @@ import {
 } from "../../../src/core/upkeep/hygiene/detectors/dedup.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
+import { hygieneScanPort } from "../../helpers/upkeep-ports.ts";
 
 let vault: string;
 
@@ -75,6 +77,8 @@ describe("detectSemanticDedup", () => {
     const result = await detectSemanticDedup(
       vault,
       {
+        operations: hygieneScanPort,
+        searchOperations,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         provider,
@@ -103,6 +107,8 @@ describe("detectSemanticDedup", () => {
     const result = await detectSemanticDedup(
       vault,
       {
+        operations: hygieneScanPort,
+        searchOperations,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         provider: broken,
@@ -118,6 +124,8 @@ describe("detectSemanticDedup", () => {
     const result = await detectSemanticDedup(
       vault,
       {
+        operations: hygieneScanPort,
+        searchOperations,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         provider: null,
@@ -142,6 +150,8 @@ describe("detectSemanticDedup", () => {
     const result = await detectSemanticDedup(
       vault,
       {
+        operations: hygieneScanPort,
+        searchOperations,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         provider,
@@ -156,7 +166,11 @@ describe("detectDedup", () => {
   test("nominates a near-duplicate pair", () => {
     writePref("x", "same-topic", "Collect the metrics before optimizing the code");
     writePref("y", "same-topic", "Collect the metrics before optimizing the code base");
-    const findings = detectDedup(vault, { now: new Date(0), configPath: defaultConfigPath() });
+    const findings = detectDedup(vault, {
+      operations: hygieneScanPort,
+      now: new Date(0),
+      configPath: defaultConfigPath(),
+    });
     expect(findings).toHaveLength(1);
     expect(findings[0]!.targets).toEqual(["pref-x", "pref-y"]);
   });
@@ -164,8 +178,12 @@ describe("detectDedup", () => {
   test("a preference the merge already resolved is not nominated again", () => {
     writePref("x", "same-topic", "Collect the metrics before optimizing the code");
     writePref("y", "same-topic", "Collect the metrics before optimizing the code base", "pref-x");
-    expect(detectDedup(vault, { now: new Date(0), configPath: defaultConfigPath() })).toHaveLength(
-      0,
-    );
+    expect(
+      detectDedup(vault, {
+        operations: hygieneScanPort,
+        now: new Date(0),
+        configPath: defaultConfigPath(),
+      }),
+    ).toHaveLength(0);
   });
 });

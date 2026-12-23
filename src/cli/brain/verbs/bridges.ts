@@ -12,18 +12,9 @@
  */
 
 import { defaultConfigPath } from "../../../core/config.ts";
+import { searchConfigOperations } from "../../helpers.ts";
 import { join } from "node:path";
 
-import {
-  acceptBridge,
-  bridgePairKey,
-  discoverBridges,
-  dismissBridge,
-  readDismissedBridges,
-  writeBridgeProposals,
-  BRIDGE_DEFAULT_MAX_PROPOSALS,
-  BRIDGE_DEFAULT_MIN_SIMILARITY,
-} from "../../../core/brain/link-graph/bridge-discovery.ts";
 import { appendMetric } from "../../../core/audit/metrics.ts";
 import {
   createSafeguard,
@@ -32,9 +23,7 @@ import {
   SafeguardTimeoutError,
 } from "../../../core/brain/policy/index.ts";
 import { isoSecond } from "../../../core/brain/time.ts";
-import { resolveSearchConfig } from "../../../core/search/search-config.ts";
-import { Store } from "../../../core/search/store.ts";
-import { SearchError } from "../../../core/search/types.ts";
+import { SearchError, type Store } from "../../../core/search/index.ts";
 import { emitNextStep, type AdvisoryStream } from "../../advisory-rail.ts";
 import { attachProgress, reportProgressRefusal } from "../../progress-rail.ts";
 import { nextCommandField } from "../../../core/brain/next-step.ts";
@@ -75,6 +64,11 @@ export async function cmdBrainBridges(argv: string[]): Promise<number> {
 
   try {
     if (action === "accept") {
+      const { acceptBridge } = await (
+        await import("../../../core/brain/link-graph/index.ts")
+      )
+        .openLinkGraph()
+        .bridges();
       const claims = await (
         await import("../../../core/claims/index.ts")
       )
@@ -104,6 +98,11 @@ export async function cmdBrainBridges(argv: string[]): Promise<number> {
     }
 
     if (action === "dismiss") {
+      const { bridgePairKey, dismissBridge } = await (
+        await import("../../../core/brain/link-graph/index.ts")
+      )
+        .openLinkGraph()
+        .bridges();
       const added = dismissBridge(vault, positional[1]!, positional[2]!);
       if (asJson) {
         okJson({ dismissed: bridgePairKey(positional[1]!, positional[2]!), added });
@@ -145,11 +144,17 @@ export async function cmdBrainBridges(argv: string[]): Promise<number> {
       return 2;
     }
 
+    const { resolveSearchConfig, Store } = await (
+      await import("../../../core/search/index.ts")
+    )
+      .openSearch()
+      .groups("config", "store");
     const searchConfig = resolveSearchConfig({
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
       vault,
       configPath: config ?? defaultConfigPath(),
+      searchOperations: await searchConfigOperations(config ?? defaultConfigPath()),
     });
     let store: Store;
     try {
@@ -190,6 +195,13 @@ export async function cmdBrainBridges(argv: string[]): Promise<number> {
     // way this scan can actually be stopped. Proposals are written in one
     // atomic write after the scan, so a killed run leaves no half file.
     try {
+      const {
+        BRIDGE_DEFAULT_MAX_PROPOSALS,
+        BRIDGE_DEFAULT_MIN_SIMILARITY,
+        discoverBridges,
+        readDismissedBridges,
+        writeBridgeProposals,
+      } = await (await import("../../../core/brain/link-graph/index.ts")).openLinkGraph().bridges();
       const dismissed = readDismissedBridges(vault);
       const report = discoverBridges(store, {
         ...(max !== undefined ? { maxProposals: max } : {}),

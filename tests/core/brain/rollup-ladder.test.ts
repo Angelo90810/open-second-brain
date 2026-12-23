@@ -8,12 +8,14 @@ import { expect, test } from "bun:test";
 import {
   DEFAULT_FACT_ROLLUP_THRESHOLD,
   DEFAULT_ROLLUP_IDENTITY_THRESHOLD,
+} from "../../../src/core/paths/index.ts";
+import {
   planRollupLadder,
   resolveRollupThresholds,
   ROLLUP_TIER,
   type RollupThresholds,
 } from "../../../src/core/dream/rollup-ladder.ts";
-import type { LinkCandidateManifest } from "../../../src/core/brain/notes/link-candidates.ts";
+import type { LinkCandidateManifest } from "../../../src/core/vault.ts";
 import { DEFAULT_BRAIN_CONFIG } from "../../../src/core/brain/policy/config-exports.ts";
 
 const THRESHOLDS: RollupThresholds = { fact: 5, identity: 2 };

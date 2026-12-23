@@ -5,7 +5,7 @@
  * handle, nor `store init` uses either root while it stays unreadable.
  * And a relocation lock whose holder cannot be examined counts as held.
  */
-import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runDoctor } from "../../../src/core/brain/doctor/run.ts";
-import { ensureBrainStore } from "../../../src/core/upkeep/init-store.ts";
+import { ensureBrainStore } from "../../../src/core/install/init-store.ts";
 import { collectRuntimeNotices } from "../../../src/core/brain/runtime-notices.ts";
 import { buildStoreStatusBlock } from "../../../src/core/delivery/store-status.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
@@ -36,7 +36,9 @@ import {
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { searchOperations } from "../../helpers/search-ports.ts";
+import { searchMembers } from "../../helpers/search-members.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -102,19 +104,22 @@ describe("a moved root whose relocation marker cannot be read", () => {
     const line = collectRuntimeNotices(
       a.vault,
       {
+        searchOperations,
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         oneTime: true,
       },
       defaultConfigPath(),
+      searchMembers,
     ).find((n) => n.code === "store_relocation_unreadable");
     expect(line?.message).toContain(marker);
     expect(
       JSON.stringify(
         buildStoreStatusBlock(
           { vault: a.vault, configPath: null },
-          { protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
+          { searchOperations, protectToOwner: restrictToOwner, platformDirsEnv: processDirsEnv() },
           defaultConfigPath(),
+          searchMembers,
         ),
       ),
     ).toContain(STORE_RELOCATED_FILE);
@@ -123,6 +128,7 @@ describe("a moved root whose relocation marker cannot be read", () => {
         await runDoctor(
           a.vault,
           {
+            searchOperations,
             policy: testRulePolicy,
             protectToOwner: restrictToOwner,
             platformDirsEnv: processDirsEnv(),

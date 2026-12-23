@@ -1,7 +1,16 @@
 import { OWNER_SCOPE_DELIVERY_POLICY } from "../owner-scope-refusal.ts";
+import {
+  MissingOperationError,
+  DEFAULT_SCAN_IDS,
+  HYGIENE_DETECTOR_IDS,
+  isHygieneDetectorId,
+} from "../../core/paths/index.ts";
 import { decisionThresholdsPathFor } from "../../core/decision-model/config.ts";
 import { resolveConfiguredSecret } from "../../core/config.ts";
-import { defaultConfigSnapshotGate } from "../../core/snapshots/snapshot-gate.ts";
+import {
+  defaultConfigSnapshotGate,
+  oneRecoveryPointGate,
+} from "../../core/snapshots/snapshot-gate.ts";
 import { contextVault, openRulePolicy } from "../tool-contract.ts";
 import { defaultConfigPath } from "../../core/config.ts";
 import { callerEnv } from "../../core/runtime/connection-context.ts";
@@ -41,35 +50,26 @@ import { everyArtifactRefView } from "../../core/brain/artifact-ref-view.ts";
 import { reachView } from "../../core/brain/reach-view.ts";
 import { contextReach } from "../tool-contract.ts";
 import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
-import { applyHygienePlan } from "../../core/upkeep/hygiene/apply.ts";
-import { assertRecompileEntryAtReach } from "../../core/upkeep/hygiene/members-at-reach.ts";
-import { annotateDedupFindings } from "../../core/upkeep/hygiene/dedup-verdicts.ts";
+import type {
+  HygieneFinding,
+  HygieneScanReport,
+  HygieneScanPort,
+  UpkeepHygieneScanGroup,
+} from "../../core/upkeep/index.ts";
 import { verdictFields } from "../../core/decision-model/pair-verdict.ts";
-import { buildHygienePlan } from "../../core/upkeep/hygiene/plan.ts";
-import { resolveConflictFindings } from "../../core/upkeep/hygiene/resolve-conflicts.ts";
-import { runHygieneScan } from "../../core/upkeep/hygiene/scan.ts";
-import {
-  DEFAULT_SCAN_IDS,
-  HYGIENE_DETECTOR_IDS,
-  isHygieneDetectorId,
-  type HygieneDetectorId,
-  type HygieneFinding,
-  type HygieneScanReport,
-} from "../../core/upkeep/hygiene/types.ts";
+import type { HygieneDetectorId } from "../../core/paths/index.ts";
+import { runJsonCommandBridge } from "../../core/reliability/command-bridge.ts";
 import { executeRecompile, planRecompile } from "../../core/brain/recompile.ts";
-import { resolveSearchConfig } from "../../core/search/search-config.ts";
+import type {
+  LinkRatchetMeasurement,
+  LinkRatchetUnmeasurableReason,
+} from "../../core/search/index.ts";
 import {
   ARCHIVE_VERIFICATION,
   isArchiveHash,
   readSourceArchiveEntry,
   sourceArchiveCitingPages,
 } from "../../core/sources/provenance/source-archive.ts";
-import {
-  DANGLING_LINK_DEFINITION,
-  measureFromIndex,
-  type LinkRatchetMeasurement,
-  type LinkRatchetUnmeasurableReason,
-} from "../../core/search/link-ratchet.ts";
 import { coerceBool, coerceStr } from "../coerce.ts";
 import { redactErrorForCaller } from "../error-redaction.ts";
 import { MCPError } from "../protocol.ts";
@@ -81,6 +81,13 @@ import { toolPath } from "./device-path.ts";
 import { readableAtContextReach, readableAtContextReachOrUndefined } from "./reach-readable.ts";
 import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import {
+  dedupVerdictOperations,
+  hygieneApplyOperations,
+  hygieneScanOperations,
+  retargetOperations,
+  searchConfigOperations,
+} from "../rule-claims-operations.ts";
 
 /**
  * The prose of one error row in a scan, refresh or apply payload, stated
@@ -119,11 +126,14 @@ function scanWithResolver(
   ctx: ServerContext,
   detectors: HygieneDetectorId[] | undefined,
   now: Date,
+  operations: HygieneScanPort,
+  { runHygieneScan, resolveConflictFindings }: UpkeepHygieneScanGroup,
 ): HygieneScanReport {
   const vault = ctx.vault;
   const report = runHygieneScan(vault, {
     ...(detectors !== undefined && detectors.length > 0 ? { detectors } : {}),
     now,
+    operations,
     // A cited page the caller may not read at its reach answers as an absent one.
     readable: readableAtContextReach(ctx),
     configPath: ctx.configPath ?? defaultConfigPath(),
@@ -132,7 +142,10 @@ function scanWithResolver(
   if (resolverCmd === undefined) return report;
   return Object.freeze({
     ...report,
-    findings: resolveConflictFindings(vault, report.findings, { resolverCmd }),
+    findings: resolveConflictFindings(vault, report.findings, {
+      resolverCmd,
+      resolveConflict: runJsonCommandBridge,
+    }),
   });
 }
 
@@ -202,6 +215,11 @@ async function linkIntegrityView(ctx: ServerContext): Promise<Record<string, unk
   // included, so its counts would move when a page the caller may not
   // read appears or goes. Below local reach the number is not taken at
   // all, which is the same answer whether such a page exists or not.
+  const { DANGLING_LINK_DEFINITION, measureFromIndex } = await (
+    await import("../../core/search/index.ts")
+  )
+    .openSearch()
+    .ratchet();
   if (contextReach(ctx) !== TRANSPORT_REACH.local) {
     return {
       definition: DANGLING_LINK_DEFINITION,
@@ -212,15 +230,22 @@ async function linkIntegrityView(ctx: ServerContext): Promise<Record<string, unk
   }
   let measurement: LinkRatchetMeasurement;
   try {
+    const { resolveSearchConfig } = await (
+      await import("../../core/search/index.ts")
+    )
+      .openSearch()
+      .config();
     measurement = await measureFromIndex(
       resolveSearchConfig({
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         vault: ctx.vault,
         configPath: ctx.configPath ?? defaultConfigPath(),
+        searchOperations: await searchConfigOperations(ctx.configPath ?? defaultConfigPath()),
       }),
     );
   } catch (e) {
+    if (e instanceof MissingOperationError) throw e;
     // A read-only scan is never failed by the reporting layer.
     return {
       definition: DANGLING_LINK_DEFINITION,
@@ -314,8 +339,11 @@ async function toolBrainHygiene(
   const now = new Date();
   const dryRun = coerceBool(args, "dry_run") === true;
 
+  const upkeep = (await import("../../core/upkeep/index.ts")).openUpkeep();
   if (mode === "refresh") {
-    const policy = await openRulePolicy();
+    const { assertRecompileEntryAtReach } = await upkeep.hygieneApply();
+    const { storePreferenceEntry } = await hygieneApplyOperations();
+    const policy = { ...(await openRulePolicy()), storePreferenceEntry };
     // A derived page the caller cannot read at its reach is treated as
     // absent: it is neither planned, named nor re-derived or archived, so
     // the plan and the result read as in a vault without it.
@@ -393,7 +421,12 @@ async function toolBrainHygiene(
       `'detectors' entries must be: ${HYGIENE_DETECTOR_IDS.join(", ")}`,
     );
   }
-  const scanned = scanWithResolver(ctx, detectors, now);
+  const operations = await hygieneScanOperations();
+  const { runHygieneScan, resolveConflictFindings } = await upkeep.hygieneScan();
+  const scanned = scanWithResolver(ctx, detectors, now, operations, {
+    runHygieneScan,
+    resolveConflictFindings,
+  });
 
   // The owner boundary is applied to the REPORT, once, before EITHER mode
   // reads it. `findings[].targets` are artifact ids (or absolute paths
@@ -434,6 +467,7 @@ async function toolBrainHygiene(
     // Optional decision-model verdicts on the visible dedup findings
     // (use `dedup`). Off: null and the listing below is unchanged. The
     // verdicts are advisory output only; `apply` never sees them.
+    const { annotateDedupFindings } = await upkeep.hygieneVerdicts();
     const annotated = await annotateDedupFindings(
       ctx.vault,
       findings,
@@ -446,6 +480,7 @@ async function toolBrainHygiene(
         resolveSecret: resolveConfiguredSecret,
       },
       defaultConfigPath(),
+      dedupVerdictOperations(operations),
     );
     // `counts` is recomputed from the visible findings: a count over the
     // unfiltered set would report how many findings were withheld.
@@ -467,6 +502,7 @@ async function toolBrainHygiene(
   if (ids === undefined || ids.length === 0) {
     throw new MCPError(INVALID_PARAMS, "apply requires explicit finding 'ids' from a prior scan");
   }
+  const { applyHygienePlan, buildHygienePlan } = await upkeep.hygieneApply();
   const plan = buildHygienePlan(report, { ids });
   const { expect, strict } = readCountGuardArgs(args);
   // Guard on the selected findings BEFORE applying so an unexpected blast
@@ -481,13 +517,17 @@ async function toolBrainHygiene(
   // Only an apply writes pages and retargets links, so only it loads those operations.
   const policy = {
     ...(await openRulePolicy()),
-    ...(await (await import("../rule-claims-operations.ts")).retargetOperations()),
+    ...(await retargetOperations()),
+    ...(await hygieneApplyOperations()),
   };
   // Each action is judged on its own members below local reach
   // (`members-at-reach.ts`): a refused action is one entry of `errors`.
   const result = await applyHygienePlan(ctx.vault, plan, {
     configPath: ctx.configPath ?? defaultConfigPath(),
     policy,
+    snapshotGate: oneRecoveryPointGate(() => ({
+      configPath: ctx.configPath ?? defaultConfigPath(),
+    })),
     dryRun,
     platformDirsEnv: processDirsEnv(),
     warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),

@@ -10,7 +10,8 @@ import { defaultConfigPath } from "../../../src/core/config.ts";
  * live process is unambiguous and refuses.
  */
 
-import { testRulePolicy, refuseDocumentDenyWithTestPolicy } from "../../helpers/rule-policy.ts";
+import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
+import { refuseDocumentDenyWithTestPolicy, testMarkerGrammar } from "../../helpers/rule-policy.ts";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -67,7 +68,7 @@ import {
   listPending,
   rejectPending,
   stagePendingSignal,
-} from "../../../src/core/brain/pending.ts";
+} from "../../helpers/pending-signals.ts";
 import { setPinned } from "../../../src/core/delivery/pin.ts";
 import {
   appendPinnedContext,
@@ -119,11 +120,14 @@ import type { DegradationNotice } from "../../../src/core/integrity/degradation.
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { attestationIndexStamp } from "../../../src/core/search/attestation-index-stamp.ts";
+import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
 import { resolveDeviceId } from "../../../src/core/config.ts";
 import { resolveAgentName } from "../../../src/core/config.ts";
 import { refuseDocumentDeny } from "../../../src/core/rules/write-disposition.ts";
 import { governWritePath, writeSharedSettingEntries } from "../../helpers/policy-capabilities.ts";
+import { testPortabilityPolicy } from "../../helpers/portability-policy.ts";
+import { stampReads, searchOperations } from "../../helpers/search-ports.ts";
+import { hygieneGate, machinePlaces, settingsPort } from "../../helpers/upkeep-ports.ts";
 
 // The deny consult and the host reads the schema command supplies (`SchemaMutationHost`).
 const SCHEMA_MUTATION_HOST = {
@@ -536,7 +540,12 @@ describe("the guard fires on Brain write paths", () => {
       // so the probe form is a write path too - not only the remediating
       // one, which also creates and replaces directories.
       name: "runBrainWatchdog",
-      write: (v) => void runBrainWatchdog(v, defaultConfigPath(), { remediate: true }),
+      write: (v) =>
+        void runBrainWatchdog(v, defaultConfigPath(), {
+          policy: settingsPort,
+          ...machinePlaces(),
+          remediate: true,
+        }),
     },
 
     // ----- Writers that reach the tree through a `paths.ts` builder -----
@@ -704,6 +713,7 @@ describe("the guard fires on Brain write paths", () => {
             claims: [{ text: "the guard fires" }],
           },
           {
+            ...testMarkerGrammar,
             readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
             agent: "test-agent",
             now: NOW,
@@ -714,6 +724,7 @@ describe("the guard fires on Brain write paths", () => {
       name: "writeCaptureNote",
       write: (v) =>
         void writeCaptureNote(v, {
+          ...testMarkerGrammar,
           readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
           body: "guarded capture",
           provenance: {
@@ -866,6 +877,7 @@ describe("the guard fires on Brain write paths", () => {
       seed: (v) => void writeGuardPage(v),
       write: async (v) => {
         await applyHygienePlan(v, archivePlan(guardPagePath(v)), {
+          snapshotGate: hygieneGate(defaultConfigPath()),
           policy: testRulePolicy,
           platformDirsEnv: processDirsEnv(),
           resolveDeviceId,
@@ -1058,10 +1070,12 @@ describe("the guard fires on Brain write paths", () => {
           event: "SessionStart",
           lineage: { rootId: "guard-root", parentId: "guard-root", depth: 1, source: "payload" },
         }),
-      write: (v) =>
-        void refreshAnticipatoryCache(
+      write: async (v) =>
+        void (await refreshAnticipatoryCache(
           v,
           {
+            searchOperations,
+            stampReads,
             platformDirsEnv: processDirsEnv(),
             protectToOwner: restrictToOwner,
             sessionId: "guard-child",
@@ -1069,7 +1083,7 @@ describe("the guard fires on Brain write paths", () => {
             now: NOW,
           },
           defaultConfigPath(),
-        ),
+        )),
     },
   ];
 
@@ -1153,6 +1167,7 @@ describe("the guard stays off read paths", () => {
         void runDoctor(
           v,
           {
+            searchOperations,
             policy: testRulePolicy,
             protectToOwner: restrictToOwner,
             platformDirsEnv: processDirsEnv(),
@@ -1165,7 +1180,7 @@ describe("the guard stays off read paths", () => {
         ),
     },
     { name: "computeBrainStatus", read: (v) => void computeBrainStatus(v, defaultConfigPath()) },
-    { name: "collectExportRows", read: (v) => void collectExportRows(v) },
+    { name: "collectExportRows", read: (v) => void collectExportRows(v, testPortabilityPolicy) },
   ];
 
   for (const testCase of READS) {

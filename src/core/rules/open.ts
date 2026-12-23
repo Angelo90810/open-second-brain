@@ -425,13 +425,8 @@ export interface RulesTrustGroup
     Pick<
       typeof import("./trust/retrieval-gate.ts"),
       | "RETRIEVAL_TRUST_EXCLUSION_REASON"
-      | "SEARCH_TRUST_GATE_MODE"
-      | "SEARCH_TRUST_GATE_MODE_CONFIG"
-      | "SEARCH_TRUST_GATE_MODE_ENV"
       | "classifyRetrievalTrust"
       | "collectTrustGateRefusals"
-      | "isSearchTrustGateMode"
-      | "resolveSearchTrustGateLegacyEnabled"
       | "trustGateAdjuster"
     >,
     Pick<
@@ -464,6 +459,168 @@ export interface RulesPrefilterGroup extends Pick<
   | "resolveExtractPrefilterConfig"
 > {}
 
+/** The retrieval read group: what a search reads of the trust gate and the receipts. */
+export interface RulesRetrievalGroup
+  extends
+    Pick<
+      typeof import("./trust/retrieval-gate.ts"),
+      | "RETRIEVAL_TRUST_EXCLUSION_REASON"
+      | "classifyRetrievalTrust"
+      | "collectTrustGateRefusals"
+      | "trustGateAdjuster"
+    >,
+    Pick<
+      typeof import("./trust/retrieval-receipts.ts"),
+      "RETRIEVAL_TRUST_REFUSAL_LANE" | "buildMemoryTrustAssessment" | "buildRetrievalDecisionTrace"
+    > {}
+
+/** The recordReads read group: the readers and filters of memory records. */
+export interface RulesRecordReadsGroup
+  extends
+    Pick<typeof import("./memory-pages.ts"), "memoryFolderPages" | "memoryPageNamed">,
+    Pick<typeof import("./preference.ts"), "parsePreferenceMeta" | "parseRetiredMeta">,
+    Pick<typeof import("./signal.ts"), "parseSignalPage">,
+    Pick<typeof import("./preferences-collect.ts"), "listPreferenceFiles">,
+    Pick<typeof import("./lifecycle/tombstone-read.ts"), "buildChainLookup">,
+    Pick<typeof import("./expiration.ts"), "filterExpired" | "isExpired"> {}
+
+/** The pinnedRead read group: the pinned mark of a page, for an index run. */
+export interface RulesPinnedReadGroup extends Pick<
+  typeof import("./preference.ts"),
+  "parsePinned"
+> {}
+
+/** The dreamPass read group: what a dream pass plans and writes rules with. */
+export interface RulesDreamPassGroup
+  extends
+    Pick<typeof import("./active.ts"), "regenerateActiveQuiet">,
+    Pick<typeof import("./confidence.ts"), "BAND_RANK" | "computeConfidence" | "rebandConfidence">,
+    Pick<typeof import("./evidence-read.ts"), "privateEvidenceCounts" | "readEvidenceDays">,
+    Pick<typeof import("./evidence.ts"), "matchEvidenceForSlug">,
+    Pick<typeof import("./expiration.ts"), "isExpired">,
+    Pick<typeof import("./lessons.ts"), "computeLessons" | "regenerateLessonsQuiet">,
+    Pick<typeof import("./memory-pages.ts"), "storePagesIn">,
+    Pick<typeof import("./preference-body.ts"), "preferencePageProse">,
+    Pick<
+      typeof import("./preference-store.ts"),
+      "isRetiredEntry" | "preferencesStoreOnly" | "storePreferenceEntry"
+    >,
+    Pick<typeof import("./preference-txn.ts"), "writePreferenceTxn">,
+    Pick<
+      typeof import("./preference.ts"),
+      "loadPreference" | "moveToRetired" | "preferenceFromStoreEntry" | "wouldRewritePreference"
+    >,
+    Pick<typeof import("./retire-siblings.ts"), "planRetireSiblings" | "retireSiblingPool">,
+    Pick<typeof import("./signal-archive.ts"), "planSignalArchive">,
+    Pick<
+      typeof import("./signal-state.ts"),
+      "routeSignalState" | "signalsStoreOnly" | "writeStoreSignalStates"
+    >,
+    Pick<typeof import("./trust/self-approval-guardrail.ts"), "applySelfApprovalGuardrail"> {}
+
+/** The dreamScan read group: the parsers and folds of one scan of the memory pages. */
+export interface RulesDreamScanGroup
+  extends
+    Pick<typeof import("./lifecycle/tombstone-read.ts"), "buildChainLookup">,
+    Pick<typeof import("./memory-pages.ts"), "legacyMemoryPage" | "storeMemoryPages">,
+    Pick<typeof import("./preference.ts"), "parsePreferenceMeta">,
+    Pick<typeof import("./signal.ts"), "parseSignalPage"> {}
+
+/** The upkeepScan read group: what a hygiene scan reads of the rules, without the merge and the extraction. */
+export interface RulesUpkeepScanGroup
+  extends
+    Pick<typeof import("./memory-pages.ts"), "memoryFromStore" | "storePagesIn">,
+    Pick<typeof import("./preference.ts"), "parsePreference" | "parsePreferenceMeta">,
+    Pick<typeof import("./merge-candidates.ts"), "findMergeCandidates">,
+    Pick<typeof import("./rule-subject-store.ts"), "readRuleSubjects">,
+    Pick<typeof import("./rule-subject-summary.ts"), "ruleSummaryOf">,
+    Pick<typeof import("./trust/retrieval-gate.ts"), "classifyRetrievalTrust"> {}
+
+/** The upkeepRecords read group: the preference records a scorecard reads. */
+export interface RulesUpkeepRecordsGroup
+  extends
+    Pick<typeof import("./memory-pages.ts"), "memoryFromStore">,
+    Pick<typeof import("./preference.ts"), "parsePreference">,
+    Pick<typeof import("./memory-page-records.ts"), "storePreferenceRecords"> {}
+
+/** The upkeepWork read group: what the application of a hygiene plan calls. */
+export interface RulesUpkeepWorkGroup
+  extends
+    Pick<typeof import("./merge.ts"), "MERGE_POLICY_MEMBERS" | "mergePreferences">,
+    Pick<typeof import("./preference-page-write.ts"), "storePreferencePages">,
+    Pick<typeof import("./preference-store.ts"), "storePreferenceEntry"> {}
+
+/** The upkeepRecovery read group: what the recovery of a failed delivery calls. */
+export interface RulesUpkeepRecoveryGroup
+  extends
+    Pick<typeof import("./capture-boundary.ts"), "buildCaptureBoundary">,
+    Pick<typeof import("./dead-letter.ts"), "isDeadLetterLane">,
+    Pick<typeof import("./extract-signals.ts"), "commitExtractedSignals">,
+    Pick<
+      typeof import("./gates/durability.ts"),
+      "classifyDurability" | "resolveDurabilityDenylist"
+    > {}
+
+/** The diagnosticReads read group: what the checks of a brain read of the rules. */
+export interface RulesDiagnosticReadsGroup
+  extends
+    Pick<typeof import("./active-budget-pressure.ts"), "computeActiveBudgetPressure">,
+    Pick<typeof import("./capture-boundary.ts"), "buildCaptureBoundary">,
+    Pick<typeof import("./commitment.ts"), "readCommitmentTier" | "validateCommitmentTier">,
+    Pick<typeof import("./compiled-digest-path.ts"), "compiledDigestPath">,
+    Pick<typeof import("./gates/legacy-archive.ts"), "readRemovalMarker">,
+    Pick<
+      typeof import("./lessons-promotion.ts"),
+      | "LESSONS_APPROVALS_FILE"
+      | "lessonIdsInBlockBody"
+      | "lessonsApprovalsPath"
+      | "planLessonsBlock"
+      | "readLessonApprovals"
+    >,
+    Pick<
+      typeof import("./memory-page-records.ts"),
+      "storePreferenceRecords" | "storeSignalRecords"
+    >,
+    Pick<
+      typeof import("./memory-pages.ts"),
+      | "INBOX_FOLDER_STATES"
+      | "memoryFromStore"
+      | "signalPageRaw"
+      | "storeMemoryPage"
+      | "storeRecordPages"
+    >,
+    Pick<
+      typeof import("./preference.ts"),
+      | "BrainStatusFolderMismatchError"
+      | "parsePreference"
+      | "parsePreferenceMeta"
+      | "parseRetired"
+      | "parseRetiredMeta"
+    >,
+    Pick<typeof import("./rule-subject-store.ts"), "readRuleSubjects">,
+    Pick<typeof import("./rule-subject-summary.ts"), "ruleSummaryOf">,
+    Pick<typeof import("./signal-archive.ts"), "archiveEnabled" | "selectArchivableSignals">,
+    Pick<typeof import("./signal.ts"), "parseSignal" | "parseStoreSignal">,
+    Pick<typeof import("./trust/compute-trust-verdict.ts"), "computeTrustVerdict">,
+    Pick<typeof import("./trust/compute-verification-delta.ts"), "computeVerificationDelta">,
+    Pick<typeof import("./trust/instruction-file-ceiling.ts"), "checkInstructionFileCeiling"> {}
+
+/** The diagnosticWork read group: what an approved repair and a remediation call. */
+export interface RulesDiagnosticWorkGroup
+  extends
+    Pick<typeof import("./memory-page-records.ts"), "storePreferenceRecords">,
+    Pick<typeof import("./memory-pages.ts"), "memoryFromStore" | "storeMemoryPageAt">,
+    Pick<typeof import("./preference-page-write.ts"), "routePreferencePage">,
+    Pick<typeof import("./preference-store.ts"), "preferenceLockTarget" | "preferencesStoreOnly">,
+    Pick<
+      typeof import("./preference.ts"),
+      | "loadPreference"
+      | "parsePreference"
+      | "preferencePrivacy"
+      | "preferenceStoreRecords"
+      | "storeFieldsOf"
+    > {}
+
 /** Every group by name. */
 export interface RulesGroups {
   readonly facts: RulesFactsGroup;
@@ -486,6 +643,17 @@ export interface RulesGroups {
   readonly trust: RulesTrustGroup;
   readonly mirror: RulesMirrorGroup;
   readonly prefilter: RulesPrefilterGroup;
+  readonly retrieval: RulesRetrievalGroup;
+  readonly recordReads: RulesRecordReadsGroup;
+  readonly pinnedRead: RulesPinnedReadGroup;
+  readonly dreamPass: RulesDreamPassGroup;
+  readonly dreamScan: RulesDreamScanGroup;
+  readonly upkeepScan: RulesUpkeepScanGroup;
+  readonly upkeepRecords: RulesUpkeepRecordsGroup;
+  readonly upkeepWork: RulesUpkeepWorkGroup;
+  readonly upkeepRecovery: RulesUpkeepRecoveryGroup;
+  readonly diagnosticReads: RulesDiagnosticReadsGroup;
+  readonly diagnosticWork: RulesDiagnosticWorkGroup;
 }
 
 /** The name of a group. */
@@ -520,6 +688,17 @@ export interface RulesHandle {
   trust(): Promise<RulesTrustGroup>;
   mirror(): Promise<RulesMirrorGroup>;
   prefilter(): Promise<RulesPrefilterGroup>;
+  retrieval(): Promise<RulesRetrievalGroup>;
+  recordReads(): Promise<RulesRecordReadsGroup>;
+  pinnedRead(): Promise<RulesPinnedReadGroup>;
+  dreamPass(): Promise<RulesDreamPassGroup>;
+  dreamScan(): Promise<RulesDreamScanGroup>;
+  upkeepScan(): Promise<RulesUpkeepScanGroup>;
+  upkeepRecords(): Promise<RulesUpkeepRecordsGroup>;
+  upkeepWork(): Promise<RulesUpkeepWorkGroup>;
+  upkeepRecovery(): Promise<RulesUpkeepRecoveryGroup>;
+  diagnosticReads(): Promise<RulesDiagnosticReadsGroup>;
+  diagnosticWork(): Promise<RulesDiagnosticWorkGroup>;
   /** Load the named groups together and return their members in one object. */
   groups<K extends RulesGroupName>(...names: ReadonlyArray<K>): Promise<RulesGroupsOf<K>>;
 }
@@ -1023,13 +1202,8 @@ export function openRules(): RulesHandle {
       ]);
       return {
         RETRIEVAL_TRUST_EXCLUSION_REASON: trustRetrievalGate.RETRIEVAL_TRUST_EXCLUSION_REASON,
-        SEARCH_TRUST_GATE_MODE: trustRetrievalGate.SEARCH_TRUST_GATE_MODE,
-        SEARCH_TRUST_GATE_MODE_CONFIG: trustRetrievalGate.SEARCH_TRUST_GATE_MODE_CONFIG,
-        SEARCH_TRUST_GATE_MODE_ENV: trustRetrievalGate.SEARCH_TRUST_GATE_MODE_ENV,
         classifyRetrievalTrust: trustRetrievalGate.classifyRetrievalTrust,
         collectTrustGateRefusals: trustRetrievalGate.collectTrustGateRefusals,
-        isSearchTrustGateMode: trustRetrievalGate.isSearchTrustGateMode,
-        resolveSearchTrustGateLegacyEnabled: trustRetrievalGate.resolveSearchTrustGateLegacyEnabled,
         trustGateAdjuster: trustRetrievalGate.trustGateAdjuster,
         INTAKE_TRUST: trustUntrustedProvenance.INTAKE_TRUST,
         UNTRUSTED_SOURCE_FRONTMATTER_KEY: trustUntrustedProvenance.UNTRUSTED_SOURCE_FRONTMATTER_KEY,
@@ -1057,6 +1231,293 @@ export function openRules(): RulesHandle {
         planExtractSignalsPrefiltered: extractSignalsPrefilter.planExtractSignalsPrefiltered,
         recordExtractPrefilterCommit: extractSignalsPrefilter.recordExtractPrefilterCommit,
         resolveExtractPrefilterConfig: extractSignalsPrefilter.resolveExtractPrefilterConfig,
+      };
+    },
+    async retrieval(): Promise<RulesRetrievalGroup> {
+      const [trustRetrievalGate, trustRetrievalReceipts] = await Promise.all([
+        import("./trust/retrieval-gate.ts"),
+        import("./trust/retrieval-receipts.ts"),
+      ]);
+      return {
+        RETRIEVAL_TRUST_EXCLUSION_REASON: trustRetrievalGate.RETRIEVAL_TRUST_EXCLUSION_REASON,
+        classifyRetrievalTrust: trustRetrievalGate.classifyRetrievalTrust,
+        collectTrustGateRefusals: trustRetrievalGate.collectTrustGateRefusals,
+        trustGateAdjuster: trustRetrievalGate.trustGateAdjuster,
+        RETRIEVAL_TRUST_REFUSAL_LANE: trustRetrievalReceipts.RETRIEVAL_TRUST_REFUSAL_LANE,
+        buildMemoryTrustAssessment: trustRetrievalReceipts.buildMemoryTrustAssessment,
+        buildRetrievalDecisionTrace: trustRetrievalReceipts.buildRetrievalDecisionTrace,
+      };
+    },
+    async recordReads(): Promise<RulesRecordReadsGroup> {
+      const [
+        memoryPages,
+        preference,
+        signal,
+        preferencesCollect,
+        lifecycleTombstoneRead,
+        expiration,
+      ] = await Promise.all([
+        import("./memory-pages.ts"),
+        import("./preference.ts"),
+        import("./signal.ts"),
+        import("./preferences-collect.ts"),
+        import("./lifecycle/tombstone-read.ts"),
+        import("./expiration.ts"),
+      ]);
+      return {
+        memoryFolderPages: memoryPages.memoryFolderPages,
+        memoryPageNamed: memoryPages.memoryPageNamed,
+        parsePreferenceMeta: preference.parsePreferenceMeta,
+        parseRetiredMeta: preference.parseRetiredMeta,
+        parseSignalPage: signal.parseSignalPage,
+        listPreferenceFiles: preferencesCollect.listPreferenceFiles,
+        buildChainLookup: lifecycleTombstoneRead.buildChainLookup,
+        filterExpired: expiration.filterExpired,
+        isExpired: expiration.isExpired,
+      };
+    },
+    async pinnedRead(): Promise<RulesPinnedReadGroup> {
+      const preference = await import("./preference.ts");
+      return { parsePinned: preference.parsePinned };
+    },
+    async dreamPass(): Promise<RulesDreamPassGroup> {
+      const [
+        active,
+        confidence,
+        evidenceRead,
+        evidence,
+        expiration,
+        lessons,
+        memoryPages,
+        preferenceBody,
+        preferenceStore,
+        preferenceTxn,
+        preference,
+        retireSiblings,
+        signalArchive,
+        signalState,
+        trustSelfApprovalGuardrail,
+      ] = await Promise.all([
+        import("./active.ts"),
+        import("./confidence.ts"),
+        import("./evidence-read.ts"),
+        import("./evidence.ts"),
+        import("./expiration.ts"),
+        import("./lessons.ts"),
+        import("./memory-pages.ts"),
+        import("./preference-body.ts"),
+        import("./preference-store.ts"),
+        import("./preference-txn.ts"),
+        import("./preference.ts"),
+        import("./retire-siblings.ts"),
+        import("./signal-archive.ts"),
+        import("./signal-state.ts"),
+        import("./trust/self-approval-guardrail.ts"),
+      ]);
+      return {
+        regenerateActiveQuiet: active.regenerateActiveQuiet,
+        BAND_RANK: confidence.BAND_RANK,
+        computeConfidence: confidence.computeConfidence,
+        rebandConfidence: confidence.rebandConfidence,
+        privateEvidenceCounts: evidenceRead.privateEvidenceCounts,
+        readEvidenceDays: evidenceRead.readEvidenceDays,
+        matchEvidenceForSlug: evidence.matchEvidenceForSlug,
+        isExpired: expiration.isExpired,
+        computeLessons: lessons.computeLessons,
+        regenerateLessonsQuiet: lessons.regenerateLessonsQuiet,
+        storePagesIn: memoryPages.storePagesIn,
+        preferencePageProse: preferenceBody.preferencePageProse,
+        isRetiredEntry: preferenceStore.isRetiredEntry,
+        preferencesStoreOnly: preferenceStore.preferencesStoreOnly,
+        storePreferenceEntry: preferenceStore.storePreferenceEntry,
+        writePreferenceTxn: preferenceTxn.writePreferenceTxn,
+        loadPreference: preference.loadPreference,
+        moveToRetired: preference.moveToRetired,
+        preferenceFromStoreEntry: preference.preferenceFromStoreEntry,
+        wouldRewritePreference: preference.wouldRewritePreference,
+        planRetireSiblings: retireSiblings.planRetireSiblings,
+        retireSiblingPool: retireSiblings.retireSiblingPool,
+        planSignalArchive: signalArchive.planSignalArchive,
+        routeSignalState: signalState.routeSignalState,
+        signalsStoreOnly: signalState.signalsStoreOnly,
+        writeStoreSignalStates: signalState.writeStoreSignalStates,
+        applySelfApprovalGuardrail: trustSelfApprovalGuardrail.applySelfApprovalGuardrail,
+      };
+    },
+    async dreamScan(): Promise<RulesDreamScanGroup> {
+      const [lifecycleTombstoneRead, memoryPages, preference, signal] = await Promise.all([
+        import("./lifecycle/tombstone-read.ts"),
+        import("./memory-pages.ts"),
+        import("./preference.ts"),
+        import("./signal.ts"),
+      ]);
+      return {
+        buildChainLookup: lifecycleTombstoneRead.buildChainLookup,
+        legacyMemoryPage: memoryPages.legacyMemoryPage,
+        storeMemoryPages: memoryPages.storeMemoryPages,
+        parsePreferenceMeta: preference.parsePreferenceMeta,
+        parseSignalPage: signal.parseSignalPage,
+      };
+    },
+    async upkeepScan(): Promise<RulesUpkeepScanGroup> {
+      const [
+        memoryPages,
+        preference,
+        mergeCandidates,
+        ruleSubjectStore,
+        ruleSubjectSummary,
+        trustRetrievalGate,
+      ] = await Promise.all([
+        import("./memory-pages.ts"),
+        import("./preference.ts"),
+        import("./merge-candidates.ts"),
+        import("./rule-subject-store.ts"),
+        import("./rule-subject-summary.ts"),
+        import("./trust/retrieval-gate.ts"),
+      ]);
+      return {
+        memoryFromStore: memoryPages.memoryFromStore,
+        storePagesIn: memoryPages.storePagesIn,
+        parsePreference: preference.parsePreference,
+        parsePreferenceMeta: preference.parsePreferenceMeta,
+        findMergeCandidates: mergeCandidates.findMergeCandidates,
+        readRuleSubjects: ruleSubjectStore.readRuleSubjects,
+        ruleSummaryOf: ruleSubjectSummary.ruleSummaryOf,
+        classifyRetrievalTrust: trustRetrievalGate.classifyRetrievalTrust,
+      };
+    },
+    async upkeepRecords(): Promise<RulesUpkeepRecordsGroup> {
+      const [memoryPages, preference, memoryPageRecords] = await Promise.all([
+        import("./memory-pages.ts"),
+        import("./preference.ts"),
+        import("./memory-page-records.ts"),
+      ]);
+      return {
+        memoryFromStore: memoryPages.memoryFromStore,
+        parsePreference: preference.parsePreference,
+        storePreferenceRecords: memoryPageRecords.storePreferenceRecords,
+      };
+    },
+    async upkeepWork(): Promise<RulesUpkeepWorkGroup> {
+      const [merge, preferencePageWrite, preferenceStore] = await Promise.all([
+        import("./merge.ts"),
+        import("./preference-page-write.ts"),
+        import("./preference-store.ts"),
+      ]);
+      return {
+        MERGE_POLICY_MEMBERS: merge.MERGE_POLICY_MEMBERS,
+        mergePreferences: merge.mergePreferences,
+        storePreferencePages: preferencePageWrite.storePreferencePages,
+        storePreferenceEntry: preferenceStore.storePreferenceEntry,
+      };
+    },
+    async upkeepRecovery(): Promise<RulesUpkeepRecoveryGroup> {
+      const [captureBoundary, deadLetter, extractSignals, gatesDurability] = await Promise.all([
+        import("./capture-boundary.ts"),
+        import("./dead-letter.ts"),
+        import("./extract-signals.ts"),
+        import("./gates/durability.ts"),
+      ]);
+      return {
+        buildCaptureBoundary: captureBoundary.buildCaptureBoundary,
+        isDeadLetterLane: deadLetter.isDeadLetterLane,
+        commitExtractedSignals: extractSignals.commitExtractedSignals,
+        classifyDurability: gatesDurability.classifyDurability,
+        resolveDurabilityDenylist: gatesDurability.resolveDurabilityDenylist,
+      };
+    },
+    async diagnosticReads(): Promise<RulesDiagnosticReadsGroup> {
+      const [
+        activeBudgetPressure,
+        captureBoundary,
+        commitment,
+        compiledDigestPath,
+        gatesLegacyArchive,
+        lessonsPromotion,
+        memoryPageRecords,
+        memoryPages,
+        preference,
+        ruleSubjectStore,
+        ruleSubjectSummary,
+        signalArchive,
+        signal,
+        trustComputeTrustVerdict,
+        trustComputeVerificationDelta,
+        trustInstructionFileCeiling,
+      ] = await Promise.all([
+        import("./active-budget-pressure.ts"),
+        import("./capture-boundary.ts"),
+        import("./commitment.ts"),
+        import("./compiled-digest-path.ts"),
+        import("./gates/legacy-archive.ts"),
+        import("./lessons-promotion.ts"),
+        import("./memory-page-records.ts"),
+        import("./memory-pages.ts"),
+        import("./preference.ts"),
+        import("./rule-subject-store.ts"),
+        import("./rule-subject-summary.ts"),
+        import("./signal-archive.ts"),
+        import("./signal.ts"),
+        import("./trust/compute-trust-verdict.ts"),
+        import("./trust/compute-verification-delta.ts"),
+        import("./trust/instruction-file-ceiling.ts"),
+      ]);
+      return {
+        computeActiveBudgetPressure: activeBudgetPressure.computeActiveBudgetPressure,
+        buildCaptureBoundary: captureBoundary.buildCaptureBoundary,
+        readCommitmentTier: commitment.readCommitmentTier,
+        validateCommitmentTier: commitment.validateCommitmentTier,
+        compiledDigestPath: compiledDigestPath.compiledDigestPath,
+        readRemovalMarker: gatesLegacyArchive.readRemovalMarker,
+        LESSONS_APPROVALS_FILE: lessonsPromotion.LESSONS_APPROVALS_FILE,
+        lessonIdsInBlockBody: lessonsPromotion.lessonIdsInBlockBody,
+        lessonsApprovalsPath: lessonsPromotion.lessonsApprovalsPath,
+        planLessonsBlock: lessonsPromotion.planLessonsBlock,
+        readLessonApprovals: lessonsPromotion.readLessonApprovals,
+        storePreferenceRecords: memoryPageRecords.storePreferenceRecords,
+        storeSignalRecords: memoryPageRecords.storeSignalRecords,
+        INBOX_FOLDER_STATES: memoryPages.INBOX_FOLDER_STATES,
+        memoryFromStore: memoryPages.memoryFromStore,
+        signalPageRaw: memoryPages.signalPageRaw,
+        storeMemoryPage: memoryPages.storeMemoryPage,
+        storeRecordPages: memoryPages.storeRecordPages,
+        BrainStatusFolderMismatchError: preference.BrainStatusFolderMismatchError,
+        parsePreference: preference.parsePreference,
+        parsePreferenceMeta: preference.parsePreferenceMeta,
+        parseRetired: preference.parseRetired,
+        parseRetiredMeta: preference.parseRetiredMeta,
+        readRuleSubjects: ruleSubjectStore.readRuleSubjects,
+        ruleSummaryOf: ruleSubjectSummary.ruleSummaryOf,
+        archiveEnabled: signalArchive.archiveEnabled,
+        selectArchivableSignals: signalArchive.selectArchivableSignals,
+        parseSignal: signal.parseSignal,
+        parseStoreSignal: signal.parseStoreSignal,
+        computeTrustVerdict: trustComputeTrustVerdict.computeTrustVerdict,
+        computeVerificationDelta: trustComputeVerificationDelta.computeVerificationDelta,
+        checkInstructionFileCeiling: trustInstructionFileCeiling.checkInstructionFileCeiling,
+      };
+    },
+    async diagnosticWork(): Promise<RulesDiagnosticWorkGroup> {
+      const [memoryPageRecords, memoryPages, preferencePageWrite, preferenceStore, preference] =
+        await Promise.all([
+          import("./memory-page-records.ts"),
+          import("./memory-pages.ts"),
+          import("./preference-page-write.ts"),
+          import("./preference-store.ts"),
+          import("./preference.ts"),
+        ]);
+      return {
+        storePreferenceRecords: memoryPageRecords.storePreferenceRecords,
+        memoryFromStore: memoryPages.memoryFromStore,
+        storeMemoryPageAt: memoryPages.storeMemoryPageAt,
+        routePreferencePage: preferencePageWrite.routePreferencePage,
+        preferenceLockTarget: preferenceStore.preferenceLockTarget,
+        preferencesStoreOnly: preferenceStore.preferencesStoreOnly,
+        loadPreference: preference.loadPreference,
+        parsePreference: preference.parsePreference,
+        preferencePrivacy: preference.preferencePrivacy,
+        preferenceStoreRecords: preference.preferenceStoreRecords,
+        storeFieldsOf: preference.storeFieldsOf,
       };
     },
     async groups<K extends RulesGroupName>(...names: ReadonlyArray<K>): Promise<RulesGroupsOf<K>> {

@@ -9,19 +9,50 @@
  * the pass by being added to the registry array in `doctor.ts`.
  */
 
+import type { PayloadReferencesPort, StoreMemoryPort } from "../../upkeep/index.ts";
 import type { TransportReach } from "../../graph/transport-reach.ts";
+import type { SearchConfigOperations } from "../../search/index.ts";
 import type { UncertainEntry } from "../../integrity/index.ts";
-import type { MarkdownNeutralizeMode } from "../text/neutralize-markdown.ts";
+import type { MarkdownNeutralizeMode, MarkerGrammarPort } from "../text/neutralize-markdown.ts";
 import type { BrainConfig, DoctorIssue } from "../types.ts";
-import type { LogRecord, UnreadableLogDay } from "../notes/record-reads.ts";
-import type { BasenameReadPolicy, RetiredReadPolicy } from "../notes/note-walk.ts";
-import type { RuleCallerPort } from "../../rules/index.ts";
+import type {
+  LogRecord,
+  UnreadableLogDay,
+  BasenameReadPolicy,
+  NotesPageIdsGroup,
+  NotesRecordReadsGroup,
+  RetiredReadPolicy,
+} from "../notes/index.ts";
+import type { DreamDecisionReads, DreamOwnerStatusReads } from "../../dream/index.ts";
+import type { RuleCallerPort, RulesDreamScanGroup } from "../../rules/index.ts";
 import type { PreferenceRecord } from "./records.ts";
 import type { OwnerProtection } from "../secrets/owner-protection.ts";
 import type { PlatformDirsEnv } from "../../paths/index.ts";
+import type { BacklinkIndexPort, OrphanSessionPort } from "../link-graph/index.ts";
+
+/** The basename universe of the wikilinks and the page view it is read through. */
+export type KnownBasenamesPort = BasenameReadPolicy &
+  Pick<NotesRecordReadsGroup, "collectAllBasenames">;
+
+/** The notes operations the pass and its checks call, with the readers those operations take. */
+export type DoctorNotesPort = KnownBasenamesPort &
+  RetiredReadPolicy &
+  Pick<NotesRecordReadsGroup, "readAllRetiredRecords" | "readLogSnapshot"> &
+  Pick<NotesPageIdsGroup, "pageIdToPath" | "reportMergeChain"> &
+  MarkerGrammarPort;
 
 /** What the pass reads from its caller: the policy and claims operations, and the record views. */
-export type DoctorPolicy = RuleCallerPort & BasenameReadPolicy & RetiredReadPolicy;
+export type DoctorPolicy = RuleCallerPort &
+  DoctorNotesPort &
+  BacklinkIndexPort &
+  OrphanSessionPort &
+  StoreMemoryPort &
+  PayloadReferencesPort &
+  RulesDreamScanGroup &
+  DoctorDreamReads;
+
+/** What the checks of the dream owner, the dream day and the work queue call. */
+export type DoctorDreamReads = DreamDecisionReads & DreamOwnerStatusReads;
 
 /**
  * Everything the checks read, resolved once per pass.
@@ -90,6 +121,8 @@ export interface DoctorCheckContext {
    * make, supplied by host or entry code through the pass options.
    */
   readonly protectToOwner: OwnerProtection;
+  /** What a resolution of the search configuration takes from its caller. */
+  readonly searchOperations: SearchConfigOperations;
   /** Platform directories of the host, for the attestation record check. */
   readonly platformDirsEnv: PlatformDirsEnv;
   /** The search index stamp read, for the attestation verify recompute. */
@@ -146,6 +179,8 @@ export interface StoreSideCheckContext extends Pick<
   | "readIndexStamp"
 > {
   readonly vault: string | null;
+  /** The operations the dream checks read from their caller. */
+  readonly policy: DoctorDreamReads;
 }
 
 /** A check over the brain store and this machine's state, not the vault's files. */

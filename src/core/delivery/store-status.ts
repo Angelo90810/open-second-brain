@@ -23,8 +23,7 @@
  * it exists so that no agent needs a path by heart.
  */
 
-import { readStoreIndexSummary } from "../search/brain-store/index-summary.ts";
-import { resolveSearchConfig } from "../search/search-config.ts";
+import type { SearchConfigOperations, SearchGroupsOf } from "../search/index.ts";
 import { privateWithheld } from "../store/caller-reach.ts";
 import { isDualWriteEnabled } from "../store/dual-write.ts";
 import { migrationAvailability } from "../store/migration-availability.ts";
@@ -35,7 +34,7 @@ import { relocationSurface } from "../store-migration/move-into-vault.ts";
 import { readTopicPlanOutcome, topicPlanOutcomeAtReach } from "../topics/plan-outcome.ts";
 import { describeViewTarget } from "./store-location.ts";
 import type { OwnerProtection } from "../brain/secrets/owner-protection.ts";
-import type { PlatformDirsEnv } from "../paths/index.ts";
+import { MissingOperationError, type PlatformDirsEnv } from "../paths/index.ts";
 
 export type { StoreStatusSource };
 
@@ -47,6 +46,10 @@ function indexBlock(
   source: StoreStatusSource,
   opts: StoreStatusOptions,
   configPath: string,
+  {
+    resolveSearchConfig,
+    readStoreIndexSummary,
+  }: Pick<SearchGroupsOf<"config" | "storeFiles">, "resolveSearchConfig" | "readStoreIndexSummary">,
 ): Record<string, unknown> | null {
   if (source.vault === null) return null;
   try {
@@ -54,6 +57,7 @@ function indexBlock(
       vault: source.vault,
       configPath,
       protectToOwner: opts.protectToOwner,
+      searchOperations: opts.searchOperations,
       platformDirsEnv: opts.platformDirsEnv,
     });
     const summary = readStoreIndexSummary(config.dbPath);
@@ -65,6 +69,7 @@ function indexBlock(
       ...(summary.error !== undefined ? { error: summary.error } : {}),
     };
   } catch (err) {
+    if (err instanceof MissingOperationError) throw err;
     return errorOf(err);
   }
 }
@@ -133,9 +138,13 @@ function migrationBlock(source: StoreStatusSource, configPath: string): Record<s
  * below local reach (`privateWithheld`, `caller-reach.ts`) reads the
  * counts a machine that holds only `shared` would compute.
  */
-function topicsBlock(source: StoreStatusSource): Record<string, unknown> | null {
+function topicsBlock(
+  source: StoreStatusSource,
+  device: string | null,
+  platformDirsEnv: PlatformDirsEnv,
+): Record<string, unknown> | null {
   const outcome = topicPlanOutcomeAtReach(
-    readTopicPlanOutcome(source.configPath ?? undefined),
+    readTopicPlanOutcome(source.configPath ?? undefined, { device, platformDirsEnv }),
     privateWithheld(),
   );
   if (outcome === null) return null;
@@ -150,6 +159,8 @@ function topicsBlock(source: StoreStatusSource): Record<string, unknown> | null 
 /** Build the snake_case `store` status block. */
 export interface StoreStatusOptions {
   readonly protectToOwner: OwnerProtection;
+  /** What a resolution of the search configuration takes from its caller. */
+  readonly searchOperations: SearchConfigOperations;
   readonly platformDirsEnv: PlatformDirsEnv;
 }
 
@@ -157,6 +168,10 @@ export function buildStoreStatusBlock(
   source: StoreStatusSource,
   opts: StoreStatusOptions,
   configPath: string,
+  {
+    resolveSearchConfig,
+    readStoreIndexSummary,
+  }: Pick<SearchGroupsOf<"config" | "storeFiles">, "resolveSearchConfig" | "readStoreIndexSummary">,
 ): Record<string, unknown> {
   const facts = readStoreStatusFacts(source);
   if (!("location" in facts)) return { error: facts.error };
@@ -171,9 +186,15 @@ export function buildStoreStatusBlock(
     view_target: describeViewTarget(facts.source, location.root.path),
     device_id: facts.deviceId,
     dual_write_enabled: isDualWriteEnabled(source.configPath ?? undefined),
-    index: indexBlock(source, opts, configPath),
+    index: indexBlock(source, opts, configPath, { resolveSearchConfig, readStoreIndexSummary }),
     migration: migrationBlock(source, configPath),
-    topics: topicsBlock(source),
+    // A device id that cannot be read has its own entry above; the counts
+    // are absent then, as on a machine without one.
+    topics: topicsBlock(
+      source,
+      typeof facts.deviceId === "string" ? facts.deviceId : null,
+      opts.platformDirsEnv,
+    ),
     error: location.error,
   };
 }
