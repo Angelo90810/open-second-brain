@@ -32,29 +32,28 @@ import { openPolicy } from "./policy/index.ts";
 import type { PlatformDirsEnv } from "../paths/index.ts";
 import type { DestructiveSnapshotGate } from "./types.ts";
 import { openNotes, type CreateNoteInput, type CreateNoteResult } from "./notes/index.ts";
-import type { ExportedPreferencesJson, LlmsTxtExport } from "./portability/export.ts";
+import type { ExportedPreferencesJson, LlmsTxtExport } from "./portability/index.ts";
 import {
   exportPreferencesJson,
   exportPreferencesLlmsTxt,
   exportPreferencesLlmsTxtDetailed,
 } from "./portability/export.ts";
+import { type BankBundle, exportBankBundle } from "./portability/bundle.ts";
+import type { BankExportPolicy } from "./portability/index.ts";
 import {
-  type BankBundle,
-  type BankExportPolicy,
+  openPortability,
   type BankImportPolicy,
   type BankImportResult,
-  exportBankBundle,
-  importBankBundle,
-} from "./portability/bundle.ts";
+} from "./portability/index.ts";
+import type { GraphImportMode } from "./portability/index.ts";
 import {
-  type GraphImportMode,
   type GraphImportResult,
   type VaultGraph,
   exportVaultGraph,
   importVaultGraph,
 } from "./portability/graph.ts";
+import type { OkfBundle } from "./portability/index.ts";
 import {
-  type OkfBundle,
   type OkfImportOptions,
   type OkfImportResult,
   type ParsedOkfBundle,
@@ -126,7 +125,7 @@ export interface BrainSdk {
   readOkfBundle(dir: string): ParsedOkfBundle;
   importOkf(
     bundle: ParsedOkfBundle,
-    opts?: Partial<Omit<OkfImportOptions, "policy" | "configPath">>,
+    opts?: Omit<HostOptional<OkfImportOptions>, "policy" | "configPath">,
   ): OkfImportResult;
 
   // Source-backed writes + reads.
@@ -182,6 +181,9 @@ const PRODUCT_OPERATIONS: BrainSdkOperations = Object.freeze(await productOperat
 
 /** The note writer, loaded with this file so that the method stays synchronous. */
 const { createNote } = await openNotes().create();
+
+/** The bank import, loaded with this file for the same reason. */
+const { importBankBundle } = await openPortability().bankImport();
 
 /**
  * Build an in-process Brain facade bound to one vault. Each method

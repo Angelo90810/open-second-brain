@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import type {
   ClaimsSchemaAdminGroup,
   SchemaMutation,
@@ -7,42 +9,51 @@ import type {
 } from "../core/claims/index.ts";
 import { searchConfigOperations } from "./rule-claims-operations.ts";
 import { defaultConfigPath } from "../core/config.ts";
-import { permissionWarningSinkFor } from "../core/runtime/permission-warnings.ts";
-import { WriteRefusedError } from "../core/rules/write-disposition.ts";
-import { reachView } from "../core/brain/reach-view.ts";
-import { TRANSPORT_REACH } from "../core/graph/transport-reach.ts";
+import { WriteRefusedError } from "../core/paths/index.ts";
+import { logEntryAtReach } from "../core/brain/log-events-at-reach.ts";
+import { listLogShardFiles, readLogDay } from "../core/brain/log-jsonl.ts";
+import { brainDirs } from "../core/brain/paths.ts";
+import { reachView } from "../core/sources/reach-view.ts";
+import { TRANSPORT_REACH } from "../core/paths/index.ts";
 import { MCPError } from "./protocol.ts";
 import { INVALID_PARAMS } from "../core/serving/index.ts";
 import { coerceBool, coerceStr } from "./coerce.ts";
 import { MCP_PREVIEW_BUDGET } from "./preview-budget.ts";
 import { contextReach, type ServerContext, type ToolDefinition } from "./tool-contract.ts";
-import { restrictToOwner } from "../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../core/runtime/platform-dirs.ts";
-import { refuseDocumentDeny } from "../core/rules/write-disposition.ts";
+import { loadPermissionWarnings, restrictToOwner } from "../core/runtime/index.ts";
+import { processDirsEnv } from "../core/runtime/index.ts";
 import { resolveAgentName } from "../core/config.ts";
-import { signalPageRaw, storePagesIn } from "../core/rules/memory-pages.ts";
-import {
-  parsePreference,
-  parsePreferenceMeta,
-  parseRetired,
-  parseRetiredMeta,
-} from "../core/rules/preference.ts";
-import { parseSignal, parseStoreSignal } from "../core/rules/signal.ts";
+import { openRules, type RulesDocumentDenyGroup } from "../core/rules/index.ts";
+
+/** What the loader of the permission warnings answers. */
+type PermissionWarnings = Awaited<ReturnType<typeof loadPermissionWarnings>>;
 
 /**
  * The memory page reads and parsers the schema report counts types
  * through (`SchemaReportReads`).
  */
-const SCHEMA_REPORT_READS: Omit<SchemaReportReads, "loadBrainConfig"> = {
-  storePagesIn,
-  signalPageRaw,
-  parsePreference: (path) => parsePreference(path),
-  parsePreferenceMeta: (meta, path) => parsePreferenceMeta(meta, path),
-  parseRetired: (path) => parseRetired(path),
-  parseRetiredMeta: (meta, path) => parseRetiredMeta(meta, path),
-  parseSignal: (path) => parseSignal(path),
-  parseStoreSignal: (path, frontmatter, raw) => parseStoreSignal(path, frontmatter, raw),
-};
+async function schemaReportReads(): Promise<Omit<SchemaReportReads, "loadBrainConfig">> {
+  const {
+    parsePreference,
+    parsePreferenceMeta,
+    parseRetired,
+    parseRetiredMeta,
+    parseSignal,
+    parseStoreSignal,
+    signalPageRaw,
+    storePagesIn,
+  } = await openRules().groups("pages", "preferences", "signals");
+  return {
+    parsePreference,
+    parsePreferenceMeta,
+    parseRetired,
+    parseRetiredMeta,
+    parseSignal,
+    parseStoreSignal,
+    signalPageRaw,
+    storePagesIn,
+  };
+}
 
 /**
  * The deny consult and the host reads a schema apply runs through
@@ -51,6 +62,8 @@ const SCHEMA_REPORT_READS: Omit<SchemaReportReads, "loadBrainConfig"> = {
  */
 function schemaMutationHost(
   policy: import("../core/brain/policy/index.ts").RulePolicyPort,
+  permissionWarningSinkFor: PermissionWarnings["permissionWarningSinkFor"],
+  refuseDocumentDeny: RulesDocumentDenyGroup["refuseDocumentDeny"],
 ): Omit<SchemaMutationHost, "writeSharedSettingEntries"> {
   return {
     refuseDocumentDeny: (vault, lane, platformDirsEnv, subject, opts) =>
@@ -96,6 +109,30 @@ function visibleFindings<T extends SchemaReportFinding>(
 // Read-side handlers behind the consolidated `schema_inspect` views.
 // The per-view alias tools were removed in 1.0.0 (tombstones in
 // `REMOVED_TOOLS`, src/mcp/tools.ts).
+/**
+ * The caller as the reader of a schema report, below local reach: a count,
+ * a verdict on an unused declaration and a finding are then taken over the
+ * pages and the log entries it may read.
+ */
+function schemaReader(ctx: ServerContext): Pick<SchemaReportReads, "reader"> {
+  const view = reachView(ctx.vault, contextReach(ctx));
+  if (view.filtersNothing) return {};
+  return {
+    reader: {
+      visible: view.visible,
+      entryAtReach: (entry) => logEntryAtReach(view, entry),
+      dayFileEntries: function* (vault) {
+        // Listed once: each day would list the folder again.
+        const shards = listLogShardFiles(vault);
+        for (const date of [...new Set(shards.map((shard) => shard.date))].toSorted()) {
+          const path = join(brainDirs(vault).log, `${date}.md`);
+          for (const entry of readLogDay(vault, date, shards).entries) yield { path, entry };
+        }
+      },
+    },
+  };
+}
+
 /** The schema operations the views read from the handler that loads them. */
 type SchemaInspectReads = Pick<
   ClaimsSchemaAdminGroup,
@@ -210,8 +247,9 @@ function toolSchemaInspect(
         reviewSchemaOrphans,
       };
       return await handler(ctx, args, schemaReads, {
-        ...SCHEMA_REPORT_READS,
+        ...(await schemaReportReads()),
         loadBrainConfig: settings.loadBrainConfig,
+        ...schemaReader(ctx),
       });
     } finally {
       policy.close();
@@ -293,6 +331,8 @@ export const SCHEMA_TOOLS: ReadonlyArray<ToolDefinition> = [
       // a dry run can never be read back as a mutation that landed.
       if (dryRun) return previewSchemaMutations(ctx.vault, mutations);
       const { openPolicy } = await import("../core/brain/policy/index.ts");
+      const { permissionWarningSinkFor } = await loadPermissionWarnings();
+      const { refuseDocumentDeny } = await openRules().documentDeny();
       const policy = openPolicy({ vault: ctx.vault, configPath: defaultConfigPath() });
       try {
         const settings = await policy.settings();
@@ -300,7 +340,7 @@ export const SCHEMA_TOOLS: ReadonlyArray<ToolDefinition> = [
         return await applySchemaAdminMutations(ctx.vault, mutations, {
           configPath: ctx.configPath ?? defaultConfigPath(),
           host: {
-            ...schemaMutationHost(rulePolicy),
+            ...schemaMutationHost(rulePolicy, permissionWarningSinkFor, refuseDocumentDeny),
             writeSharedSettingEntries: settings.writeSharedSettingEntries,
           },
           actor,

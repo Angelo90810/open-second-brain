@@ -22,9 +22,10 @@ import "../../core/install/adapters/grok.ts";
 import "../../core/install/adapters/kiro.ts";
 import "../../core/install/adapters/opencode.ts";
 import "../../core/install/adapters/pi.ts";
-import { InstallError, type InstallEnv } from "../../core/install/types.ts";
-import { buildInstallEnv } from "../../core/install/env.ts";
-import { isInstallTargetId, type InstallTargetId } from "../../core/runtime/host-facts.ts";
+import { InstallError } from "../../core/install/types.ts";
+import type { InstallEnv } from "../../core/install/index.ts";
+import { buildInstallEnv, openInstallBlockReader } from "../../core/install/env.ts";
+import { isInstallTargetId, type InstallTargetId } from "../../core/paths/index.ts";
 import {
   instructionBlockTargetFor,
   instructionStepNoPrecedenceReason,
@@ -108,7 +109,11 @@ export async function cmdUninstallTarget(argv: string[]): Promise<number> {
     return 2;
   }
 
-  const env: InstallEnv = buildInstallEnv({ vault, configPath: cfgPath });
+  const env: InstallEnv = buildInstallEnv({
+    vault,
+    configPath: cfgPath,
+    loadInstallBlockSafe: await openInstallBlockReader(),
+  });
   const opts = {
     dryRun,
     force: false,

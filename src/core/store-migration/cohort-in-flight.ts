@@ -37,8 +37,7 @@
  * removal of the other branch calls it and waits.
  */
 
-import { resolveAppendShardId } from "../brain/ledger-shards.ts";
-import type { StoreRecord } from "../store/envelope.ts";
+import type { StoreRecord } from "../store-engine/index.ts";
 import { parseHlc } from "../store-engine/index.ts";
 import type { StoreHandle } from "../store/store-open.ts";
 import { otherDeviceMigrationMarks, type OtherDeviceMark } from "./auto-probe.ts";
@@ -65,7 +64,7 @@ export interface CohortRecordsInFlight {
 export function cohortRecordsInFlight(
   vault: string,
   store: StoreHandle,
-  device: string = resolveAppendShardId(),
+  device: string,
 ): CohortRecordsInFlight {
   const devices = new Set<string>();
   const reasons: string[] = [];

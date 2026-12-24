@@ -8,25 +8,24 @@
  */
 
 import { doctorRulePolicy as testRulePolicy } from "../../helpers/doctor-policy.ts";
-import { defaultConfigPath } from "../../../src/core/config.ts";
+import { defaultConfigPath, readDeviceId } from "../../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { computeSemanticHealth, runDoctor } from "../../../src/core/brain/doctor/run.ts";
+import { computeSemanticHealth } from "../../../src/core/brain/doctor/semantic-health-check.ts";
+import { runDoctor } from "../../../src/core/brain/doctor/run.ts";
 import { brainDirs } from "../../../src/core/brain/paths.ts";
 import { writeSignal } from "../../../src/core/rules/signal.ts";
 import { writePreference } from "../../../src/core/rules/preference.ts";
-import {
-  BRAIN_PREFERENCE_STATUS,
-  BRAIN_SIGNAL_SIGN,
-  type BrainSignalSign,
-} from "../../../src/core/brain/types.ts";
+import { BRAIN_PREFERENCE_STATUS } from "../../../src/core/brain/types.ts";
+import { BRAIN_SIGNAL_SIGN, type BrainSignalSign } from "../../../src/core/paths/index.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../helpers/diagnostic-host.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
 
 const NOW = new Date("2026-05-27T00:00:00Z");
@@ -56,7 +55,7 @@ function sig(slug: string, sign: BrainSignalSign, principle: string): string {
       date: "2026-05-01",
       slug,
     },
-    { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+    { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
   ).id;
 }
 
@@ -106,6 +105,7 @@ describe("runDoctor semantic health", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -133,6 +133,7 @@ describe("runDoctor semantic health", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -157,6 +158,7 @@ describe("runDoctor semantic health", () => {
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
           readIndexStamp: attestationIndexStamp,
+          host: diagnosticHost,
           configPath: defaultConfigPath(),
           env: process.env,
           readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -174,6 +176,7 @@ describe("runDoctor semantic health", () => {
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
           readIndexStamp: attestationIndexStamp,
+          host: diagnosticHost,
           configPath: defaultConfigPath(),
           env: process.env,
           readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -198,7 +201,10 @@ describe("runDoctor semantic health", () => {
       `[[${neg}]]`,
     ]);
 
-    const standalone = computeSemanticHealth(vault, defaultConfigPath(), { now: NOW });
+    const standalone = computeSemanticHealth(vault, defaultConfigPath(), {
+      now: NOW,
+      policy: testRulePolicy,
+    });
     const viaDoctor = runDoctor(
       vault,
       {
@@ -207,6 +213,7 @@ describe("runDoctor semantic health", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,

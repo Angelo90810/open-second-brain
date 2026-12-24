@@ -35,11 +35,12 @@ import { lstatSync } from "node:fs";
 
 import { sameDevIno } from "../../fs/index.ts";
 
-import type { StorePartition } from "../constants.ts";
-import type { StoreRecord } from "../envelope.ts";
-import { replacedShards, scanShard, shardScanGap, type Compaction } from "../reader.ts";
+import type { StorePartition } from "../../store-engine/index.ts";
+import type { StoreRecord } from "../../store-engine/index.ts";
+import { fromCaller, replacedShards, rethrowCaller, scanShard, shardScanGap } from "../reader.ts";
+import type { Compaction } from "../../store-engine/index.ts";
 import { listShards } from "../shard-list.ts";
-import { partitionDir, type StreamRef } from "../store-paths.ts";
+import { partitionDir, type StreamRef } from "../../store-engine/index.ts";
 import { hashRange } from "./stream-read.ts";
 
 /** Where a read of one shard stopped. */
@@ -147,7 +148,7 @@ function scanFrom(
   const records: StoreRecord[] = [];
   const scan = scanShard(path, { partitionRoot, ...(offset > 0 ? { offset } : {}) }, (r) => {
     if (r.bodyState === "pending") return;
-    if (keep === undefined || keep(r.record)) records.push(r.record);
+    if (keep === undefined || fromCaller(() => keep(r.record))) records.push(r.record);
   });
   return {
     records,
@@ -264,6 +265,7 @@ function readOne(
   try {
     scanned = scanFrom(path, partitionRoot, from, keep);
   } catch (err) {
+    rethrowCaller(err);
     return gapResult(`the shard cannot be read: ${(err as Error).message}`);
   }
   if (scanned.gap !== null) {

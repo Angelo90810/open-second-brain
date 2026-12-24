@@ -43,15 +43,14 @@ import type {
   NoteLifecycleResult,
   NoteReferenceReport,
 } from "../../../core/brain/notes/index.ts";
-import { isNoteLifecycleAction, NOTE_LIFECYCLE_ACTIONS } from "../../../core/paths/index.ts";
 import {
-  normalizeFlagString,
-  ok,
-  okJson,
-  parse,
-  resolveBrainVault,
-  noteLifecycleOperations,
-} from "../helpers.ts";
+  commandForGivenConfig,
+  isNoteLifecycleAction,
+  NOTE_LIFECYCLE_ACTIONS,
+} from "../../../core/paths/index.ts";
+import { normalizeFlagString } from "../../helpers.ts";
+import { ok, okJson } from "../../output.ts";
+import { parse, resolveBrainVault, noteLifecycleOperations } from "../helpers.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 import { withDestructiveSnapshot } from "../../../core/snapshots/snapshot-gate.ts";
@@ -89,7 +88,7 @@ function renderReferences(refs: NoteReferenceReport): Record<string, unknown> {
     index: {
       state: refs.index.state,
       last_indexed_at: refs.index.lastIndexedAt,
-      next_command: refs.index.nextCommand,
+      next_command: commandForGivenConfig(refs.index.nextCommand),
     },
     // `claimed` says a detached refresh run is IN FLIGHT, never that it
     // has landed; every other value names why nothing was started, and
@@ -223,7 +222,7 @@ function renderText(res: NoteLifecycleResult): string {
     // config-off from a held claim or a broken spawn.
     `; refresh: ${refs.refresh}` +
     (refs.refreshReason === null ? "" : ` (${refs.refreshReason})`) +
-    `; next: ${refs.index.nextCommand}`
+    `; next: ${commandForGivenConfig(refs.index.nextCommand)}`
   );
 }
 
@@ -282,7 +281,7 @@ function renderFolderText(res: FolderLifecycleResult): string {
     (refs.index.lastIndexedAt === null ? "" : ` since ${refs.index.lastIndexedAt}`) +
     `; refresh: ${refs.refresh}` +
     (refs.refreshReason === null ? "" : ` (${refs.refreshReason})`) +
-    `; next: ${refs.index.nextCommand}`
+    `; next: ${commandForGivenConfig(refs.index.nextCommand)}`
   );
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S bun
-import { RUNNING_PROCESS } from "../src/core/runtime/process-alive.ts";
+import { RUNNING_PROCESS } from "../src/core/runtime/index.ts";
 import { defaultConfigPath } from "../src/core/config.ts";
 /**
  * SessionStart / PostCompact hook: inject the current `Brain/active.md`
@@ -64,7 +64,7 @@ import { defaultConfigPath } from "../src/core/config.ts";
  */
 
 import { resolveAnswerQuoteCheckModes } from "../src/core/runtime/quote-check-modes.ts";
-import { storeMigrationHost } from "../src/cli/store-migration-host.ts";
+import type { AnswerQuoteCheckReads } from "../src/core/runtime/index.ts";
 import {
   resolveQuoteCheckEnabled,
   resolveRecallInjectEnabled,
@@ -75,8 +75,8 @@ import { keepCliLauncher } from "../src/cli/install-cli.ts";
 import { ensureVaultCurrent } from "../src/core/maintenance/ensure-current.ts";
 import { markRepairLinesTold, repairSessionLines } from "../src/core/repairs/summary.ts";
 import { pendingDreamDigest } from "../src/core/delivery/digest-brief.ts";
-import { sessionBoardSource } from "../src/core/board/session-block.ts";
-import { TRANSPORT_REACH } from "../src/core/graph/transport-reach.ts";
+import { boardStoreSource } from "../src/core/maintenance/board-store.ts";
+import { TRANSPORT_REACH } from "../src/core/paths/index.ts";
 import { renderRuntimeNotices } from "../src/core/brain/runtime-notices.ts";
 import { hookAuditDir } from "../src/core/state/machine-state-paths.ts";
 import { loadInjectContextFailOpen } from "../src/core/delivery/inject-failopen.ts";
@@ -101,6 +101,7 @@ import {
   blocksForDelivery,
   boardPayloadParts,
   recordNoticeDelivered,
+  sessionStartBoard,
 } from "./lib/board-session.ts";
 import {
   agentContextLimits,
@@ -126,14 +127,14 @@ import {
   withOutdatedLine,
   writeOutdatedLineAlone,
 } from "./lib/outdated-session.ts";
-import { detectHookRuntime } from "./lib/detect.ts";
 import { splitRegroundParts } from "../src/core/delivery/reground-parts.ts";
 import { isContextEventName } from "./lib/context-events.ts";
 import { emitContextReceipt } from "../src/core/audit/context-receipts.ts";
 import { estimateTokens } from "../src/core/brain/text/tokenizer.ts";
 import type { InjectContextSource } from "../src/core/delivery/inject-failopen.ts";
-import { resolveHookTarget, searchConfigOperations } from "./lib/hook-vault.ts";
-import { withWholeLogReadPass } from "../src/core/brain/log-days.ts";
+import { quoteCheckReads, resolveHookTarget, searchConfigOperations } from "./lib/hook-vault.ts";
+import { MissingOperationError } from "../src/core/paths/index.ts";
+import { withWholeLogReadPass } from "../src/core/audit/log-days.ts";
 import { trustVerifiedPrefixes } from "../src/core/store/verified-prefixes.ts";
 import { dreamDayLook } from "../src/core/dream/trigger/check.ts";
 import type { DreamDayCheckResult, DreamDayLook } from "../src/core/dream/index.ts";
@@ -141,6 +142,7 @@ import type { ConfigDiscovery } from "../src/core/types.ts";
 import { hostDetachedLauncher } from "../src/core/maintenance/detached-launcher.ts";
 import { DREAM_DAY_NOTICE_CODE } from "../src/core/dream/trigger/constants.ts";
 import {
+  detectHookRuntime,
   fitHostContext,
   HOST_CONTEXT_CEILING_CHARS,
   hostMeasureFor,
@@ -157,8 +159,8 @@ import { readRuleSummary, ruleSessionLines } from "../src/core/rules/rule-subjec
 import { configuredStore } from "../src/core/store/read/store-entities.ts";
 import { deviceStateDirFor } from "../src/core/store/store-paths.ts";
 import { machinePlace, resolveAgentName } from "../src/core/config.ts";
-import { restrictToOwner } from "../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../src/core/runtime/platform-dirs.ts";
+import { restrictToOwner } from "../src/core/runtime/index.ts";
+import { processDirsEnv } from "../src/core/runtime/index.ts";
 
 /** The session notices of the rule subjects; none on any failure. */
 function ruleSubjectNotices(
@@ -251,8 +253,9 @@ async function sessionDayCheck(
   if (!("due" in look)) return look.result;
   try {
     const { openDream } = await import("../src/core/dream/index.ts");
+    const { openStoreMigration } = await import("../src/core/store-migration/index.ts");
     const { runDueDreamDay } = await openDream().dayDue();
-    return runDueDreamDay(look.due);
+    return runDueDreamDay(look.due, await openStoreMigration().workerLog());
   } catch (err) {
     return reportDayCheckFailure(err);
   }
@@ -314,7 +317,7 @@ async function main(): Promise<void> {
     // and does not wait for it. It opens no tab. Before the vault is
     // resolved: a store-only machine needs the service as well. Never throws.
     if (hookEventName === "SessionStart") {
-      startPulseWatchAtSessionStart(undefined, { agentId: payload.agent_id });
+      await startPulseWatchAtSessionStart(undefined, { agentId: payload.agent_id });
     }
 
     // The line to an outdated session (design D4.2): first at every
@@ -354,14 +357,19 @@ async function main(): Promise<void> {
       // Fire-and-forget: never put maintenance on the hook's critical path.
       // background:true spawns the reindex detached; we do not await the result.
       void ensureVaultCurrent(vault, {
-        storeMigrationHost: storeMigrationHost(),
+        storeMigrationHost: async () =>
+          (await import("../src/cli/store-migration-host.ts")).storeMigrationHost(),
         platformDirsEnv: processDirsEnv(),
         protectToOwner: restrictToOwner,
         background: true,
         configPath: defaultConfigPath(),
         searchOperations,
-      }).catch(() => {
-        // opportunistic; must never disrupt the session
+      }).catch((error: unknown) => {
+        // opportunistic; must never disrupt the session. A fault of this
+        // hook's own composition is named, for no later run repairs it.
+        if (error instanceof MissingOperationError) {
+          process.stderr.write(`open-second-brain: vault refresh: ${error.message}\n`);
+        }
       });
     }
 
@@ -421,7 +429,10 @@ async function main(): Promise<void> {
     const startsEpoch = hookEventName === "SessionStart";
     const splits = startsEpoch && regroundSplitApplies(payload);
     // This device's board, read once and only where the notice or the block can show it.
-    const sessionBoard = startsEpoch ? sessionBoardSource(vault) : undefined;
+    const startBoard = startsEpoch
+      ? await sessionStartBoard(vault, await boardStoreSource(target.config?.path))
+      : null;
+    const sessionBoard = startBoard?.board;
     const pendingDigest = startsEpoch
       ? pendingDreamDigest(vault, undefined, TRANSPORT_REACH.local, sessionBoard)
       : null;
@@ -485,7 +496,7 @@ async function main(): Promise<void> {
     // only when it fits beside the standing rules, the scoped rules and the
     // notices under the ceiling, and charged before the heads and the
     // pinned context are sized, so they shrink to make room for it.
-    const pulseCandidate = buildPulseBlock({ vault, workspaceDir, measure });
+    const pulseCandidate = await buildPulseBlock({ vault, workspaceDir, measure });
     const pulseBlock =
       pulseCandidate.length > 0 &&
       (hostRoom === null ||
@@ -648,6 +659,7 @@ async function main(): Promise<void> {
     // injects unsplit and leaves the ledger alone.
     const epochInput: RecordInjectionEpochInput = {
       sessionId: payload.session_id,
+      quoteCheckReads: startsEpoch ? await ledgerSettingReads() : null,
       startSource: payload.source,
       loaderSource: source,
       memoryContext,
@@ -703,7 +715,12 @@ async function main(): Promise<void> {
     };
     process.stdout.write(JSON.stringify(out) + "\n");
     unshowDayNote(first);
-    recordNoticeDelivered(vault, digestBlock.length > 0 ? pendingDigest : null, first);
+    recordNoticeDelivered(
+      vault,
+      digestBlock.length > 0 ? pendingDigest : null,
+      first,
+      startBoard?.session ?? null,
+    );
     if (startsEpoch) markRepairNoticesDelivered(target.config?.path, first);
 
     // After stdout, like the meter: the ledger serves later hooks in this
@@ -748,6 +765,8 @@ async function main(): Promise<void> {
 
 interface RecordInjectionEpochInput {
   readonly sessionId: unknown;
+  /** The reads of the quote check's modes; null for an event that starts no epoch, and when they could not be had. */
+  readonly quoteCheckReads: AnswerQuoteCheckReads | null;
   /** The SessionStart `source` (startup, resume, clear, compact), when sent. */
   readonly startSource: unknown;
   readonly loaderSource: InjectContextSource;
@@ -757,6 +776,23 @@ interface RecordInjectionEpochInput {
   /** Separators and unbudgeted cut note after the memory lanes. */
   readonly tailAfterMemoryChars: number;
   readonly meter: InjectionMeter;
+}
+
+/**
+ * The reads of the quote check's modes, which only the ledger takes. They are
+ * put together before stdout, so a fault there must not cost the injection: it
+ * is named on standard error, and the ledger entry is skipped. A settings file
+ * that cannot be loaded at all is not covered: the injection takes its budgets
+ * from the same files, and the hook loads them when it starts.
+ */
+async function ledgerSettingReads(): Promise<AnswerQuoteCheckReads | null> {
+  try {
+    return await quoteCheckReads();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`open-second-brain: injection ledger: ${reason}\n`);
+    return null;
+  }
 }
 
 /**
@@ -770,7 +806,8 @@ interface RecordInjectionEpochInput {
  * Written only when a consumer exists (`recall_inject_enabled`,
  * `reground_parts_enabled`, or the answer-time quote check with its
  * `active` phase not `off` - on by default, so a default install writes
- * it) and the host sent a real session id. Returns whether it was written.
+ * it), the reads of its settings could be had and the host sent a real session id.
+ * Returns whether it was written.
  *
  * FAIL-SOFT. Never throws; nothing here can change the exit code.
  */
@@ -780,8 +817,8 @@ function recordInjectionEpoch(
   delivery: Delivery,
 ): boolean {
   try {
-    if (!isRealSessionId(input.sessionId)) return false;
-    if (!ledgerHasConsumer(vault)) return false;
+    if (input.quoteCheckReads === null || !isRealSessionId(input.sessionId)) return false;
+    if (!ledgerHasConsumer(vault, input.quoteCheckReads)) return false;
     const startSource = startSourceOf(input.startSource);
     const committed = delivery.parts.join(BLOCK_SEPARATOR);
     return beginInjectionEpoch(vault, input.sessionId, {
@@ -795,9 +832,13 @@ function recordInjectionEpoch(
       regroundParts: delivery.parts.slice(1),
       partCeilingChars: delivery.partCeilingChars,
     });
-  } catch {
+  } catch (error) {
     // The ledger is an optimisation for later hooks. A failure to record
-    // must never disturb an injection.
+    // must never disturb an injection; a fault of this hook's own
+    // composition is named, for no later run repairs it.
+    if (error instanceof MissingOperationError) {
+      process.stderr.write(`open-second-brain: injection ledger: ${error.message}\n`);
+    }
     return false;
   }
 }
@@ -810,12 +851,13 @@ function recordInjectionEpoch(
  * be read count as a consumer: the quote check raises on them by name, and
  * a missing ledger would only add a silent second failure.
  */
-function ledgerHasConsumer(vault: string): boolean {
+function ledgerHasConsumer(vault: string, reads: AnswerQuoteCheckReads): boolean {
   if (resolveRecallInjectEnabled() || resolveRegroundPartsEnabled()) return true;
   if (!resolveQuoteCheckEnabled()) return false;
   try {
-    return resolveAnswerQuoteCheckModes(vault, defaultConfigPath()).active !== "off";
-  } catch {
+    return resolveAnswerQuoteCheckModes(vault, defaultConfigPath(), reads).active !== "off";
+  } catch (error) {
+    if (error instanceof MissingOperationError) throw error;
     return true;
   }
 }

@@ -26,7 +26,7 @@ import {
   summarizeMcpRouteLatency,
   type McpRouteLatencyFilter,
   type McpRouteStatus,
-} from "../../core/brain/mcp-route-metrics.ts";
+} from "../../core/audit/mcp-route-metrics.ts";
 import {
   emitTokenImpact,
   normalizeTokenCountMethod,
@@ -44,10 +44,11 @@ import { resolveTokenImpactLedgerEnabled } from "../../core/config.ts";
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
 import type { ServerContext } from "../tool-contract.ts";
-import { vaultPathField } from "../../core/runtime/vault-path-field.ts";
+import { requestRefView } from "./reach-events.ts";
 import { coercePositiveInteger, optionalStringArg, requiredStringArg } from "./shared.ts";
+import { vaultRelative } from "./pack-shared.ts";
 import { coerceAgentScope, unknownOperationError } from "../coerce.ts";
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import { processDirsEnv, loadVaultPathField } from "../../core/runtime/index.ts";
 import { defaultRetrievalPlanPack } from "./retrieval-plan-pack.ts";
 
 export function coerceNonNegativeNumber(name: string, raw: unknown): number | undefined {
@@ -125,6 +126,7 @@ export async function toolBrainRouteMetrics(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const operation = optionalStringArg("brain_route_metrics", args, "operation");
   const filter = routeMetricsFilter(args);
 
@@ -145,6 +147,7 @@ export async function toolBrainRetrievalPlan(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const question = requiredStringArg("brain_retrieval_plan", args, "question");
   const tokenBudget = coercePositiveInteger(
     "brain_retrieval_plan",
@@ -173,6 +176,13 @@ export async function toolBrainRetrievalPlan(
   )
     .openSearch()
     .groups("recallTelemetry", "focus", "packStamp");
+  // The plan states how many pages the pack holds and what they cost, so
+  // the pack is drawn from the pages this caller may read, as
+  // `brain_context_pack` draws its own.
+  const view = requestRefView(ctx);
+  const visible = view.filtersNothing
+    ? undefined
+    : (path: string) => view.visible(vaultRelative(ctx.vault, path));
   const plan = buildRetrievalPlan(ctx.vault, question, {
     loadSchemaPack: claims.loadSchemaPack,
     protectToOwner: ctx.protectToOwner,
@@ -180,13 +190,21 @@ export async function toolBrainRetrievalPlan(
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     ...(agentScope !== undefined ? { agentScope } : {}),
     pack: (vault, budget, scope, protectToOwner, platformDirsEnv) =>
-      defaultRetrievalPlanPack(vault, budget, scope, protectToOwner, platformDirsEnv, {
-        sessionFocusIsActive,
-        scoreSessionFocusTarget,
-        buildPackStamp,
-        emitRecallTelemetry,
-        recallTelemetryEnvelope,
-      }),
+      defaultRetrievalPlanPack(
+        vault,
+        budget,
+        scope,
+        protectToOwner,
+        platformDirsEnv,
+        {
+          sessionFocusIsActive,
+          scoreSessionFocusTarget,
+          buildPackStamp,
+          emitRecallTelemetry,
+          recallTelemetryEnvelope,
+        },
+        visible,
+      ),
   });
   return { vault_path: vaultPathField(ctx), ...serializeRetrievalPlan(plan) };
 }
@@ -227,6 +245,7 @@ export async function toolBrainTokenImpact(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const operation = optionalStringArg("brain_token_impact", args, "operation");
 
   if (operation === "record") {

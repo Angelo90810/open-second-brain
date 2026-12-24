@@ -2,7 +2,8 @@ import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 import { readFileSync } from "node:fs";
 
 import type { GraphImportMode } from "../../../core/brain/portability/index.ts";
-import { brainVerbContext, fail, graphImportOperations, parse } from "../helpers.ts";
+import { brainVerbContext, graphImportOperations, parse } from "../helpers.ts";
+import { fail } from "../../output.ts";
 
 const MODES: ReadonlyArray<GraphImportMode> = ["skip", "overwrite", "merge"];
 
@@ -58,7 +59,9 @@ export async function cmdBrainGraphImport(argv: string[]): Promise<number> {
       `created ${result.created.length}, overwritten ${result.overwritten.length}, ` +
         `merged ${result.merged.length}, skipped ${result.skipped.length}, ` +
         `rejected ${result.rejected.length}\n` +
-        result.viewPages.map((page) => `  rejected ${page.path}: ${page.reason}\n`).join(""),
+        [...result.viewPages, ...result.unreadablePages]
+          .map((page) => `  rejected ${page.path}: ${page.reason}\n`)
+          .join(""),
     );
   }
   return 0;

@@ -19,11 +19,14 @@ import { permissionWarningSinkFor } from "../../../core/runtime/permission-warni
 import { defaultConfigPath } from "../../../core/config.ts";
 import type { ScaffoldStubResult } from "../../../core/brain/notes/index.ts";
 import type { DanglingScanResult, SearchGroupsOf } from "../../../core/search/index.ts";
-import { CREATE_NOTE_IF_EXISTS, type CreateNoteIfExists } from "../../../core/paths/index.ts";
 import {
-  normalizeFlagString,
-  ok,
-  okJson,
+  commandForGivenConfig,
+  CREATE_NOTE_IF_EXISTS,
+  type CreateNoteIfExists,
+} from "../../../core/paths/index.ts";
+import { normalizeFlagString } from "../../helpers.ts";
+import { ok, okJson } from "../../output.ts";
+import {
   parse,
   resolveBrainVault,
   openRulePolicy,
@@ -48,7 +51,7 @@ function renderScanJson(scan: DanglingScanResult): Record<string, unknown> {
     state: scan.state,
     targets: scan.targets.map((t) => ({ target: t.target, sources: [...t.sources] })),
     detail: scan.detail,
-    next_command: scan.nextCommand,
+    next_command: commandForGivenConfig(scan.nextCommand),
   };
 }
 
@@ -65,7 +68,7 @@ function renderScanText(
     return (
       `dangling targets: ${scan.state} (not measured)\n` +
       `  ${scan.detail ?? ""}\n` +
-      `  next: ${scan.nextCommand}`
+      `  next: ${commandForGivenConfig(scan.nextCommand)}`
     );
   }
   if (scan.targets.length === 0) return "dangling targets: measured, none";

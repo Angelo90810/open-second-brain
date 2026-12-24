@@ -163,12 +163,24 @@ commands. CI gates on `bun run boundaries:check` against the first parent
 (the `validate` job), and the pre-commit hook runs it against `HEAD`.
 `bun run boundaries:report` prints the progress numbers.
 
+What the commands, the tool servers, the OpenClaw plugin and the hooks take
+from undeclared files under `src/core` is listed in
+`boundaries/callers/<caller>.txt`, one path per line, and the lists only
+shrink (rule D7; the lines `callers flat-roots` and `callers units` of
+`boundaries/recorded.txt` stay). A new import of a file its list lacks goes
+to the door of the owner, which the finding names. After a listed file moved
+or was cut, run the update: the line follows the names the file declares.
+Rename a name in another change than the one that moves it.
+
 A `module.json` and a relocation shim are checked by the same gate. A
 finding marked `forbidden` cannot be recorded: repair the code, the
 declaration or the catalogue row. The pull request that declares a module
 or leaves a shim runs `bun run boundaries:update -- --base origin/main`
 once, which records the imports that already reach past the door or point
-at the shim; no later change can add to them.
+at the shim; no later change can add to them. For a command, a tool or a
+hook a declaration records only what the same file took before; a new
+import of an inner file is refused, and a caller file is not moved or
+renamed in the change that declares the module.
 
 `boundaries/cycle-cuts.jsonl` lists the imports to remove so that the
 cycles end: imports against the order of `docs/module-catalogue.json`
@@ -195,7 +207,7 @@ afterwards and edit no generated file by hand:
 <plan.json>`, `bun run boundaries:check -- --base origin/main --plan
 <plan.json>`, `bun run boundaries:catalogue`, `bun run catalog:build`,
 `bun run scripts/pack-manifest.ts --write`, and
-`bunx bun@1.4.4 run build:openclaw` when an endpoint is reachable from
+`bunx bun@1.5.0 run build:openclaw` when an endpoint is reachable from
 `src/openclaw/index.ts`. The gate and the load comparison take the
 same plan: `bun run boundaries:measure -- --compare <dir> --plan
 <plan.json> --exact` holds a relocation to equality of load sets. The
@@ -219,6 +231,66 @@ drained forwarder is deleted separately. A change that removes a
 registered path also deletes its row of
 `docs/modules/forwarding-paths.md`; the test of that register fails
 for a retained path of the archived scope list that has no row.
+
+With `--by-load-points` the same command follows each name to its
+declaration and judges the whole rewrite by what every load point
+loads. The home of a name is the door that exports the same binding, or
+the declaring file when no declared module holds it; a statement whose
+names have several homes is split. A statement that would make one load
+point gain a file, or lose a file with a top-level effect or a package,
+is kept as `load` with the point and the file named; one that would make
+a point run two files in another order is kept as `order`; one that
+would take a name past a file a test mocks is kept as `mock`. Load
+points are the entries, the hooks, every target of an import on demand,
+and each test, helper and script by itself. Two files may change places
+only when neither writes what the other reads or writes; the classes of
+code that write nothing are listed by name in
+`scripts/relocation/load-effects.ts`, and
+`tests/scripts/relocation-load-effects.test.ts` holds them and the facts
+of this repository they rest on. The run also keeps `allow`,
+`exceptions`, the catalogue rows and their page exact, those of modules
+without a declaration included; the formatting, the boundary records
+and the OpenClaw bundle are regenerated afterwards with the commands
+the report lists in order. A file that only reads counts as an effect
+when an import on demand can load it later. Every target is checked
+before the first write; a write that fails names the files already written and the way
+back, and a repeated run finishes an interrupted one, its lists
+included.
+
+`bun scripts/relocate.ts verify-doors --base <ref> --scope <file>
+[--report <file>]` proves such a rewrite against its base. It shares no
+rule with `doors` except the reading of one file (`load-facts.ts`,
+`load-effects.ts`, `load-starts.ts` and `value-uses.ts`), so a fault
+there would pass both. It exits 1 with the file and the reason when code
+changed besides import and export statements (a comment inside one
+included), when a name ends at another declaration,
+changes between value and type (a door that forwards it as a type
+included) or loses an import attribute, when a load point gains a file,
+loses an effect or a package or runs two files in another order, when a
+run-time cycle of files is new, when a name leaves or meets a mocked
+file or nothing loads a mocked file any more, and when a list of a
+`module.json` or of the catalogue does not follow from the imports. The
+scope file holds one path per line; blank lines and lines
+that start with `#` do not count. Its paths prove nothing: they must
+exist in the base, and the report names each that still has importers.
+The scope file and `boundaries/` are outside the comparison, and the
+report lists each of them that changed. An empty output is no pass, only
+the exit code 0 is. Run it before the OpenClaw bundle is rebuilt: a
+changed bundle is a finding.
+
+Two imports on demand that are under way at once (`Promise.all`, two
+that are begun and awaited later, the groups of a light door) run their
+files in either order, whichever graph is read first. A pair whose order
+comes to matter only through the rewrite is kept by `doors` and is an
+`order` finding of `verify-doors`. A pair whose order mattered in the
+base too, and whose graphs changed, is not decided by any import:
+`verify-doors` lists it as a note that starts with `not decided by the
+imports` and still exits 0, and `doors` keeps nothing for it. Read those
+notes: a shorter way to a file can turn the order that was met so far.
+Neither command follows an import that outlives the function that began
+it, a function that is only known as a value, or two requests of one
+process at the same time; a call beside an import in one `Promise.all`
+that cannot be followed is listed as well.
 
 ## Verification
 
@@ -346,8 +418,9 @@ tree. Fixtures,
 snapshots, child entry scripts, the common preload (`tests/setup.ts` and
 its imports) and anything outside `src/` and `tests/` run everything,
 except boundary metadata: a `module.json`, `docs/module-catalogue.json`,
-`boundaries/recorded.txt` and the unit files under `boundaries/baseline/`
-select the boundary tooling's tests and the repository readers.
+`boundaries/recorded.txt`, the unit files under `boundaries/baseline/` and
+the lists under `boundaries/callers/` select the boundary tooling's tests
+and the repository readers.
 The common preload stays small: the shared MCP mode lives in
 `tests/helpers/shared-mode-preload.ts`, which only the shared row of
 `scripts/test-mcp-modes.ts` loads. A change to the selection rules bumps

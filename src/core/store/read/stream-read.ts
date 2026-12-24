@@ -43,26 +43,26 @@ import {
   StoreOpenError,
   type Hlc,
 } from "../../store-engine/index.ts";
-import { COMPACTED_KIND } from "../constants.ts";
-import { BLOB_REF_KEY, type StorePartition } from "../constants.ts";
+import { COMPACTED_KIND } from "../../store-engine/index.ts";
+import { BLOB_REF_KEY, type StorePartition } from "../../store-engine/index.ts";
 import { legacyFloorStore, legacyStoreResources, noteRootClock } from "../clock-floor.ts";
-import type { StoreRecord } from "../envelope.ts";
-import {
-  replacedShards,
-  scanShard,
-  shardScanGap,
-  type Compaction,
-  type ReadRecord,
-  type ShardDiagnostic,
-  type ShardScan,
-} from "../reader.ts";
-import { appendedByThisProcess, type AppendStamp } from "../own-appends.ts";
+import type { StoreRecord } from "../../store-engine/index.ts";
+import { fromCaller, replacedShards, rethrowCaller, scanShard, shardScanGap } from "../reader.ts";
+import type {
+  Compaction,
+  ReadRecord,
+  ShardDiagnostic,
+  ShardScan,
+} from "../../store-engine/index.ts";
+import { appendedByThisProcess } from "../own-appends.ts";
+import type { AppendStamp } from "../../store-engine/index.ts";
 import { gcHint, gcHintTick } from "../gc-hint.ts";
 import { trackSeenShards } from "../seen-shards.ts";
 import { openRegularFileForRead } from "../safe-fs.ts";
 import { listShards } from "../shard-list.ts";
 import { readStoreId } from "../store-inspect.ts";
-import { nativeStorePath, partitionDir, storesStateDir, type StreamRef } from "../store-paths.ts";
+import { nativeStorePath, storesStateDir, type StateDirs } from "../store-paths.ts";
+import { partitionDir, type StreamRef } from "../../store-engine/index.ts";
 import { legacyPrefixTrust } from "../verified-prefixes.ts";
 
 /** What one stream read found. */
@@ -136,11 +136,8 @@ export interface StreamReadOptions {
    * records up to the shard's end.
    */
   readonly until?: ReadonlyMap<string, number>;
-}
-
-/** A checkpoint's throw on its way out of a shard scan. */
-class StreamReadInterrupted {
-  constructor(readonly cause: unknown) {}
+  /** The state folders of the reading machine (default: this process's). */
+  readonly dirs?: StateDirs | undefined;
 }
 
 /**
@@ -301,28 +298,24 @@ function scanKeeping(
   partitionRoot: string,
   offset: number,
   keep: ((record: StoreRecord) => boolean) | undefined,
-  checkpoint?: () => void,
+  checkpoint: (() => void) | undefined,
+  dirs: StateDirs | undefined,
   until?: number,
 ): ShardPass {
   const records: ReadRecord[] = [];
   let anyPending = 0;
   const options = {
     partitionRoot,
+    dirs,
     ...(offset > 0 ? { offset } : {}),
     ...(until !== undefined ? { until } : {}),
   };
   const scan = scanShard(path, options, (r) => {
-    if (checkpoint !== undefined) {
-      try {
-        checkpoint();
-      } catch (err) {
-        throw new StreamReadInterrupted(err);
-      }
-    }
+    if (checkpoint !== undefined) fromCaller(checkpoint);
     // A record the caller does not keep is garbage at once (`gc-hint.ts`).
     gcHintTick();
     if (r.bodyState === "pending") anyPending += 1;
-    if (keep === undefined || keep(r.record)) records.push(r);
+    if (keep === undefined || fromCaller(() => keep(r.record))) records.push(r);
   });
   return {
     records,
@@ -355,7 +348,8 @@ function readShardWithTails(
   partitionRoot: string,
   tails: ShardTails,
   keep: ((record: StoreRecord) => boolean) | undefined,
-  checkpoint?: () => void,
+  checkpoint: (() => void) | undefined,
+  dirs: StateDirs | undefined,
 ): ShardPass {
   const kept = tails.get(rel);
   let base: ShardTail | null = null;
@@ -401,7 +395,7 @@ function readShardWithTails(
       }
     }
   }
-  const fresh = scanKeeping(path, partitionRoot, base?.size ?? 0, keep, checkpoint);
+  const fresh = scanKeeping(path, partitionRoot, base?.size ?? 0, keep, checkpoint, dirs);
   tails.delete(rel);
   const after = lstatSync(path, { bigint: true });
   // The suffix is combined with the kept prefix only when it came from the
@@ -410,7 +404,7 @@ function readShardWithTails(
   // with the kept records. Then the combination is dropped and the shard
   // is read whole, as with no kept tail.
   if (base !== null && !sameDevIno(after, now)) {
-    return scanKeeping(path, partitionRoot, 0, keep, checkpoint);
+    return scanKeeping(path, partitionRoot, 0, keep, checkpoint, dirs);
   }
   const pass: ShardPass =
     base === null
@@ -560,7 +554,7 @@ function readStreamRecordsEngineAdapter(
     if (clock !== null && (newest === null || compareHlc(clock, newest) > 0)) {
       newest = clock;
       noteRootClock(nativeRoot, clock);
-      if (floorStore === null) floorStore = legacyFloorStore(nativeRoot);
+      if (floorStore === null) floorStore = legacyFloorStore(nativeRoot, options.dirs);
       if (floorStore !== null) noteEngineFloor(legacyStoreResources(), floorStore, clock);
     }
     return options.keep?.(record) ?? true;
@@ -569,7 +563,7 @@ function readStreamRecordsEngineAdapter(
   try {
     handle = openStoreReadOnly({
       root: nativeRoot,
-      storesStateDir: nativeStorePath(storesStateDir()),
+      storesStateDir: nativeStorePath(storesStateDir(options.dirs)),
       resources: trust?.resources ?? legacyStoreResources(),
       now: () => Date.now(),
       prefixTrust: trust?.prefixTrust ?? "off",
@@ -630,6 +624,7 @@ function readStreamRecordsEngineAdapter(
     },
     listed.map((shard) => shard.rel),
     replaced,
+    options.dirs,
   );
   // The engine names its own gone shards from its ledger state; this
   // reader names them from the legacy ledger above, once. Every other
@@ -697,7 +692,15 @@ export function readStreamRecords(
     try {
       read =
         options.tails === undefined || until !== undefined
-          ? scanKeeping(shard.path, partitionRoot, 0, options.keep, options.checkpoint, until)
+          ? scanKeeping(
+              shard.path,
+              partitionRoot,
+              0,
+              options.keep,
+              options.checkpoint,
+              options.dirs,
+              until,
+            )
           : readShardWithTails(
               shard.path,
               shard.rel,
@@ -705,9 +708,10 @@ export function readStreamRecords(
               options.tails,
               options.keep,
               options.checkpoint,
+              options.dirs,
             );
     } catch (err) {
-      if (err instanceof StreamReadInterrupted) throw err.cause;
+      rethrowCaller(err);
       options.tails?.delete(shard.rel);
       unreadable.push(shard.rel);
       continue;
@@ -753,6 +757,7 @@ export function readStreamRecords(
     },
     shards.map((shard) => shard.rel),
     replacedShards(compactions),
+    options.dirs,
   );
   return {
     records,

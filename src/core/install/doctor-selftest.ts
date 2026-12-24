@@ -42,7 +42,7 @@
  * capability is `o2b search check`'s job).
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -56,8 +56,9 @@ import {
   type SearchConfigOperations,
   type Store,
 } from "../search/index.ts";
-import type { OwnerProtection } from "../brain/secrets/owner-protection.ts";
-import type { PlatformDirsEnv } from "../paths/index.ts";
+import { removeTreeSync } from "../fs-atomic.ts";
+import { MissingOperationError } from "../paths/index.ts";
+import type { OwnerProtection, PlatformDirsEnv } from "../paths/index.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -338,6 +339,7 @@ async function runSelftestStage(
       ...(outcome.timingMs !== undefined ? { timingMs: outcome.timingMs } : {}),
     });
   } catch (exc) {
+    if (exc instanceof MissingOperationError) throw exc;
     return Object.freeze({
       name: spec.name,
       ok: false,
@@ -483,7 +485,8 @@ const indexStage: SelftestStageSpec = {
   fix: SELFTEST_FIX_STORE,
   run: async (ctx) => {
     const { indexVault } = await (await import("../search/index.ts")).openSearch().index();
-    const stats = await indexVault(requireConfig(ctx));
+    // No metric: it would go to the brain store of this machine.
+    const stats = await indexVault(requireConfig(ctx), { recordMetric: false });
     if (stats.errors.length > 0) {
       const first = stats.errors[0]!;
       throw new SearchError(
@@ -842,7 +845,7 @@ export async function runDoctorSelftest(opts: SelftestRunOptions): Promise<Selft
     }
     if (ctx.tempRoot !== "") {
       try {
-        rmSync(ctx.tempRoot, { recursive: true, force: true });
+        removeTreeSync(ctx.tempRoot);
         tempRemoved = true;
       } catch (exc) {
         cleanupFault = `temp vault could not be removed (${describeFault(exc)}): ${ctx.tempRoot}`;

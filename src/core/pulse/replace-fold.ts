@@ -14,8 +14,8 @@
  * baseline line count.
  */
 
-import type { StoreRecord } from "../store/envelope.ts";
-import { isUlid } from "../store/ulid.ts";
+import type { StoreRecord } from "../store-engine/index.ts";
+import { isUlid } from "../store-engine/index.ts";
 import {
   pulseOneLine,
   type PulseAuthority,

@@ -4,13 +4,8 @@ import { readFileSync } from "node:fs";
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 
 import type { GraphImportMode } from "../../../core/brain/portability/index.ts";
-import {
-  bankImportOperations,
-  brainVerbContext,
-  fail,
-  parse,
-  resolveBrainAgent,
-} from "../helpers.ts";
+import { bankImportOperations, brainVerbContext, parse, resolveBrainAgent } from "../helpers.ts";
+import { fail } from "../../output.ts";
 
 const MODES: ReadonlyArray<GraphImportMode> = ["skip", "overwrite", "merge"];
 
@@ -80,7 +75,7 @@ export async function cmdBrainBankImport(argv: string[]): Promise<number> {
     await import("../../../core/brain/portability/index.ts")
   )
     .openPortability()
-    .groups("bank");
+    .groups("bankImport");
   let result;
   try {
     result = importBankBundle(
@@ -115,7 +110,9 @@ export async function cmdBrainBankImport(argv: string[]): Promise<number> {
       `carried (not restored): ${result.pagesCarried} page contracts, ` +
         `sources ${result.sourcesCarried ? "yes" : "no"}`,
     ];
-    for (const page of g.viewPages) lines.push(`  rejected ${page.path}: ${page.reason}`);
+    for (const page of [...g.viewPages, ...g.unreadablePages]) {
+      lines.push(`  rejected ${page.path}: ${page.reason}`);
+    }
     for (const failure of p.failed) {
       lines.push(`  ${failure.id ?? `#${failure.index}`}: ${failure.reason} (${failure.detail})`);
     }

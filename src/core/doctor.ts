@@ -8,7 +8,8 @@
 
 import { callerCwd } from "./runtime/connection-context.ts";
 import { checkLauncher, runningRoot } from "./install/launcher-check.ts";
-import type { PlatformDirsEnv } from "./runtime/platform-dirs.ts";
+import { isWindows, processDirsEnv } from "./runtime/platform-dirs.ts";
+import type { PlatformDirsEnv } from "./paths/index.ts";
 import {
   chmodSync,
   existsSync,
@@ -27,8 +28,8 @@ import { dirname, join } from "node:path";
 
 import { resolvePartnerCodegraphDisabled } from "./config.ts";
 import { statOrAbsent } from "./fs-utils.ts";
-import { BRAIN_ROOT_REL } from "./brain/path-constants.ts";
-import { lookAtDirectory, unexaminablePath } from "./vault-unexaminable.ts";
+import { BRAIN_ROOT_REL } from "./fs/index.ts";
+import { lookAtDirectory, unexaminablePath } from "./fs/index.ts";
 import { checkCodegraph } from "./project-history/partner/codegraph.ts";
 import type { CheckResult } from "./types.ts";
 
@@ -530,6 +531,18 @@ function codegraphCheckDisabled(opts: DoctorOptions): boolean {
   }
 }
 
+/**
+ * The process's folders with the home as the environment names it (HOME,
+ * USERPROFILE on Windows), as the board's verbs read it: Bun fixes
+ * `os.homedir()` when the process starts, while the environment is the
+ * one the process runs with now. With neither set, `os.homedir()`.
+ */
+function environmentDirs(): PlatformDirsEnv {
+  const dirs = processDirsEnv();
+  const named = dirs.env[isWindows(dirs) ? "USERPROFILE" : "HOME"];
+  return named ? { ...dirs, home: named } : dirs;
+}
+
 export function doctor(opts: DoctorOptions): CheckResult[] {
   const results: CheckResult[] = [];
   results.push(checkVaultWriteable(opts.vault));
@@ -557,7 +570,7 @@ export function doctor(opts: DoctorOptions): CheckResult[] {
   results.push(
     checkLauncher({
       root: opts.root === undefined ? runningRoot() : opts.root,
-      dirs: opts.dirs,
+      dirs: opts.dirs ?? environmentDirs(),
       bindir: opts.bindir,
     }),
   );

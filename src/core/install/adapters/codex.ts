@@ -55,7 +55,8 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { HOST_FILE_WRITE, atomicWriteFileSync, readHostFile } from "../../fs-atomic.ts";
-import { codexHome as resolveCodexHome, INSTALL_TARGET_ID } from "../../runtime/host-facts.ts";
+import { codexHome as resolveCodexHome } from "../../runtime/index.ts";
+import { INSTALL_TARGET_ID } from "../../paths/index.ts";
 import { hasMcpServers, removeMcpServers, upsertMcpServers } from "../grok-config.ts";
 import type { GrokMcpEntry } from "../grok-config.ts";
 import {
@@ -65,11 +66,13 @@ import {
   probeRefutes,
   HOST_PROBE_RESULT,
 } from "../host-probe.ts";
-import { payloadWithRuntimeIdentity } from "../identity.ts";
 import { O2B_KEY_FULL, O2B_KEY_WRITER } from "../json-merge.ts";
 import { assertManifestWritable, readManifest, recordEntry, removeEntry } from "../manifest.ts";
-import { expectedPayloadFromEnv } from "../payload-equals.ts";
-import { payloadForHost } from "../payload-host.ts";
+import {
+  expectedPayloadFromEnv,
+  payloadForHost,
+  payloadWithRuntimeIdentity,
+} from "../payload-host.ts";
 import { defaultRegistry } from "../registry.ts";
 import {
   InstallError,

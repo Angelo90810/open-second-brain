@@ -53,13 +53,15 @@ import {
 import { formatFrontmatter } from "../../vault.ts";
 import { isoSecondAt } from "../../paths/index.ts";
 import type { Safeguard } from "../policy/index.ts";
-import { OPERATION, progressCounter, withProgress, type ProgressSink } from "../progress.ts";
+import { OPERATION } from "../policy/index.ts";
+import { progressCounter, withProgress, type ProgressSink } from "../../answers/progress.ts";
 import { listContinuityRecords } from "../../audit/continuity/store.ts";
 import { SESSION_ENTITY_MENTION_KIND } from "./session-mining.ts";
 import {
   acquireLaneLock,
   assertLaneWrite,
   readLaneText,
+  rewriteLaneText,
   writeLaneText,
 } from "../../store/lane-pages.ts";
 
@@ -533,7 +535,7 @@ export function writeHallwaysProposals(
     },
     lines.join("\n"),
   );
-  writeLaneText(vault, path, content);
+  rewriteLaneText(vault, path, content);
   return path;
 }
 

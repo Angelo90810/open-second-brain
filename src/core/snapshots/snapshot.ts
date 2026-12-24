@@ -117,17 +117,17 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import {
   FileAlreadyExistsError,
   isAtomicWriteTemp,
+  removeTreeSync,
   renameWithRetry,
   unlinkWithRetry,
 } from "../fs-atomic.ts";
-import { productTransientKind } from "./snapshot-transient.ts";
 import { writeTarArchive } from "./tar-writer.ts";
 import { extractTarArchive } from "./tar-extract.ts";
 import { readTarMemberNames, type TarMemberName, type TarRead } from "./tar-names.ts";
 import { classifyRecoverability, type RecoverabilityVerdict } from "../paths/index.ts";
 import { sha256HexOfFile } from "../integrity/index.ts";
 import { resolveConfiguredIndexPath } from "../store/index-location.ts";
-import { compareKey, foldsCase, isStoreFamilyEntry } from "../search/store-family.ts";
+import { compareKey, foldsCase, isStoreFamilyEntry } from "../sqlite-file-set.ts";
 
 export { isStoreFamilyEntry };
 import {
@@ -148,17 +148,20 @@ import { appendLogEvent } from "../brain/log.ts";
 import {
   buildManifest,
   manifestSidecarPath,
+  productTransientKind,
   readManifestSidecar,
   SNAPSHOT_STORE_EXCLUSION,
   writeManifestSidecar,
   type BrainManifestDerivedStore,
   type SnapshotStoreExclusionReason,
-} from "../brain/manifest.ts";
+} from "./snapshot-transient.ts";
 import {
   BRAIN_RESTORE_STAGING_PREFIX,
-  BRAIN_ROOT_REL,
   BRAIN_SNAPSHOT_EXCLUDED_ENTRIES,
   BRAIN_SNAPSHOTS_REL,
+} from "../brain/path-constants.ts";
+import { BRAIN_ROOT_REL } from "../fs/index.ts";
+import {
   brainDirs,
   brainDirsForWrite,
   SNAPSHOT_ARCHIVE_SUFFIX,
@@ -169,10 +172,11 @@ import {
   loadSnapshotDerivedStorePolicySafe,
   type BrainDerivedStorePolicy,
 } from "../brain/policy/config-exports.ts";
-import { isoSecond } from "../brain/time.ts";
-import { BRAIN_LOG_EVENT_KIND, type BrainSnapshotReason } from "../brain/types.ts";
+import { isoSecond } from "../paths/index.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../paths/index.ts";
+import type { BrainSnapshotReason } from "../brain/types.ts";
 import { assertVaultIdentityForWrite } from "../brain/vault-identity.ts";
-import type { WriteLane } from "../brain/freeze-marker.ts";
+import type { WriteLane } from "../store/freeze-gate.ts";
 import { closeDatabase } from "../sqlite-close.ts";
 import {
   parkSqliteFileSet,
@@ -3115,7 +3119,7 @@ function stageBrainTree(
   const cleanup = (): void => {
     if (kept) return;
     try {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     } catch (err) {
       console.error(
         `warning: could not remove the restore staging directory ${root}: ${errorText(err)}`,
@@ -3290,7 +3294,7 @@ function swapBrainTree(
   return {
     finish: () => {
       try {
-        rmSync(outgoing, { recursive: true, force: true });
+        removeTreeSync(outgoing);
       } catch (err) {
         // The restore itself is complete; what is left is the discarded
         // tree, which the staging cleanup retries.

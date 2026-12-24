@@ -42,9 +42,9 @@ import type { Writable } from "node:stream";
 
 import { RequestDrain, resolveDrainDeadlineMs } from "./drain.ts";
 import { ORIGIN_CHANNEL, setOriginChannel } from "../origin-channel.ts";
-import { TRANSPORT_REACH, type TransportReach } from "../graph/transport-reach.ts";
+import { TRANSPORT_REACH, type TransportReach } from "../paths/index.ts";
 import { defaultConfigPath, discoverConfig, resolveAgentName } from "../config.ts";
-import { restrictToOwner } from "../runtime/owner-acl.ts";
+import { restrictToOwner } from "../runtime/index.ts";
 import { hasAnyMcpToken, resolveMcpToken } from "./token-source.ts";
 
 export type { RequestIdentity };

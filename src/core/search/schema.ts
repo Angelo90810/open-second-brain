@@ -11,16 +11,13 @@ import { Database } from "bun:sqlite";
 
 import { SearchError } from "./types.ts";
 import { keepWriterLeasesFresh, WRITER_LEASE_BLOCKING_BUDGET_MS } from "./store/writer-lock.ts";
-import { hasPrivacyMarkerKey, remoteDenyVisibilityTokens } from "../graph/privacy-markers.ts";
+import { hasPrivacyMarkerKey, remoteDenyVisibilityTokens } from "../paths/index.ts";
 import { parseFrontmatterText } from "../vault.ts";
 import { closeDatabase } from "../sqlite-close.ts";
 import { BRAIN_ROOT_REL } from "../brain/path-constants.ts";
 import { newUlid } from "../store/ulid.ts";
-import {
-  DOCUMENT_SOURCE,
-  STORE_INDEX_GENERATION_KEY,
-  STORE_RECORD_PATH_PREFIX,
-} from "./brain-store/constants.ts";
+import { DOCUMENT_SOURCE, STORE_INDEX_GENERATION_KEY } from "./brain-store/constants.ts";
+import { STORE_RECORD_PATH_PREFIX } from "../sources/provenance/store-record-path.ts";
 
 /**
  * Latest schema version this code understands. A DB with a value above

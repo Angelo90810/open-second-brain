@@ -31,10 +31,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  DEFAULT_BEGIN_MARKER,
-  DEFAULT_END_MARKER,
-} from "../../../src/core/install/managed-block.ts";
+import { DEFAULT_BEGIN_MARKER, DEFAULT_END_MARKER } from "../../../src/core/paths/index.ts";
 import {
   ensureVaultGitignoreEntries,
   GITIGNORE_GUARD_ENTRIES,
@@ -411,6 +408,10 @@ const DECLARED_SITES: ReadonlyMap<string, string> = new Map([
     "names the vault's reserved brain-store folder in the ownership table's brain-store row (text only); never the derived store",
   ],
   [
+    "core/store-migration/auto-probe.ts",
+    "asks whether the legacy derived-state folder is still in the vault, by its presence alone",
+  ],
+  [
     "core/store-migration/removal.ts",
     "checks whether the legacy derived-state folder is still in the vault, to move it out with the legacy tree",
   ],
@@ -430,10 +431,6 @@ const DECLARED_SITES: ReadonlyMap<string, string> = new Map([
   [
     "core/audit/attestation/store-facts.ts",
     "names the derived-store paths of the attestation index facts and the watchdog audit fallback under the store; it names them and writes nothing",
-  ],
-  [
-    "core/brain/secrets/owner-only-copy.ts",
-    "names the secret and signing key folders a state move or a restore copies owner-only; paths only, writes nothing itself",
   ],
   [
     "core/brain/secrets/attestation-paths.ts",
@@ -508,7 +505,7 @@ const DECLARED_SITES: ReadonlyMap<string, string> = new Map([
     "core/brain/temporal/weekly-brief.ts",
     "weekly brief EXCLUDES the store by directory name, it writes nothing there",
   ],
-  ["core/derived-store-guard.ts", "the symlink guard over the store directory itself"],
+  ["core/fs/regular-file.ts", "the symlink guard over the store directory itself"],
   ["core/install/doctor-selftest.ts", "doctor self-test writing probe state under the store"],
   [
     "core/graph/mcp-config.ts",

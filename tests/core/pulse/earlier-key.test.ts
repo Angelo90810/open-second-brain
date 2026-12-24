@@ -22,13 +22,14 @@ import {
 } from "../../../src/core/pulse/identity.ts";
 import { readPulseSnapshot } from "../../../src/core/pulse/snapshot.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
-import { TRANSPORT_REACH } from "../../../src/core/graph/transport-reach.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
+import { TRANSPORT_REACH } from "../../../src/core/paths/index.ts";
 import { MCPServer } from "../../../src/mcp/server.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_HOST_FACTS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 let env: StoreEnv;
 beforeEach(() => {
@@ -153,9 +154,11 @@ describe("a store of the release before keeps its groups", () => {
     const store = openStore({ root: env.storeRoot, device: "dev-a" });
     const snapshot = readPulseSnapshot(store)!;
     for (const dir of [checkout, feature]) {
-      expect(pulseGroupOf(dir, env.vault, pulseKnownIn(snapshot))).toBe("checkout-a");
+      expect(pulseGroupOf(dir, env.vault, PULSE_HOST_FACTS, pulseKnownIn(snapshot))).toBe(
+        "checkout-a",
+      );
     }
-    expect(pulseGroupOf(fresh, env.vault, pulseKnownIn(snapshot))).toBe("zephyr");
+    expect(pulseGroupOf(fresh, env.vault, PULSE_HOST_FACTS, pulseKnownIn(snapshot))).toBe("zephyr");
   });
 
   test("a raise from a folder with an earlier key is written when the settings cannot be listed", async () => {

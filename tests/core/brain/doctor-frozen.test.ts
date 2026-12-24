@@ -24,12 +24,14 @@ import {
 } from "../../../src/core/brain/doctor/frozen-check.ts";
 import type { DoctorIssue } from "../../../src/core/brain/types.ts";
 import { freezeVault, unfreezeVault } from "../../../src/core/brain/policy/freeze.ts";
-import { frozenMarkerPath, resetFreezeMarkerCache } from "../../../src/core/brain/freeze-marker.ts";
+import { frozenMarkerPath } from "../../../src/core/brain/freeze-marker.ts";
+import { resetFreezeMarkerCache } from "../../../src/core/store/freeze-gate.ts";
 import { resetVaultIdentityPins } from "../../../src/core/brain/vault-identity.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../helpers/diagnostic-host.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
 
 import { CHMOD_CANNOT_DENY, IS_WINDOWS } from "../../helpers/platform.ts";
@@ -64,6 +66,7 @@ describe("the frozen-vault check", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -87,6 +90,7 @@ describe("the frozen-vault check", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -116,6 +120,7 @@ describe("the frozen-vault check", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -136,6 +141,7 @@ describe("the frozen-vault check", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,

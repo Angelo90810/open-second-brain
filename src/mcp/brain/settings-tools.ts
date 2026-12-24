@@ -19,10 +19,10 @@ import { defaultConfigPath } from "../../core/config.ts";
  * board's local-reach line answers before anything is written.
  */
 
-import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
-import { BOARD_SETTINGS } from "../../core/board/constants.ts";
+import { loadPermissionWarnings } from "../../core/runtime/index.ts";
+import { BOARD_SETTINGS } from "../../core/paths/index.ts";
 import { resolveAgentName, machinePlace } from "../../core/config.ts";
-import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../core/paths/index.ts";
 import { coerceStr, unknownOperationError } from "../coerce.ts";
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
@@ -90,6 +90,7 @@ async function toolBrainSettings(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   const action = coerceStr(args, "action", true) as SettingsAction;
   if (!(ACTIONS as ReadonlyArray<string>).includes(action)) {
     throw unknownOperationError(`brain_settings: 'action' must be one of ${ACTIONS.join(", ")}`);

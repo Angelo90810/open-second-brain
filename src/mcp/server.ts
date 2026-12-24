@@ -4,7 +4,7 @@
  * class, including handshake instructions and error semantics.
  */
 
-import { RUNNING_PROCESS } from "../core/runtime/process-alive.ts";
+import { RUNNING_PROCESS } from "../core/runtime/index.ts";
 import type {
   JsonRpcErrorData,
   JsonRpcRequest,
@@ -14,8 +14,8 @@ import type {
   ToolScope,
   TransportRuntime,
 } from "../core/serving/index.ts";
+import { ConfigReadError } from "../core/paths/index.ts";
 import {
-  ConfigReadError,
   deviceConfigSecretData,
   discoverConfig,
   installNamedSecretResolver,
@@ -23,14 +23,18 @@ import {
   resolveMcpRouteMetricsEnabled,
   machinePlace,
 } from "../core/config.ts";
-import { restrictToOwner } from "../core/runtime/owner-acl.ts";
-import { hostDetachedLauncher } from "../core/maintenance/detached-launcher.ts";
-import { openDream, type DreamDayLookGroup } from "../core/dream/index.ts";
+import { restrictToOwner } from "../core/runtime/index.ts";
+import {
+  openDream,
+  type DreamDayCheckResult,
+  type DreamDayLook,
+  type DreamDayLookGroup,
+} from "../core/dream/index.ts";
 import type { ConfigDiscovery } from "../core/types.ts";
-import { emitMcpRouteLatency, type McpRouteStatus } from "../core/brain/mcp-route-metrics.ts";
-import { createRouteScope } from "../core/route-scope.ts";
+import { emitMcpRouteLatency, type McpRouteStatus } from "../core/audit/mcp-route-metrics.ts";
+import { createRouteScope } from "../core/answers/route-scope.ts";
 import { assertKnownArguments } from "./argument-guard.ts";
-import { VaultFrozenError } from "../core/brain/freeze-marker.ts";
+import { VaultFrozenError } from "../core/store/freeze-gate.ts";
 import {
   MigrationInProgressError,
   type MigrationRefusalRecorder,
@@ -77,7 +81,7 @@ import {
   withProgressRefusal,
   type ProgressRefusal,
 } from "./progress.ts";
-import { PROGRESS_REASON, type ProgressSink } from "../core/brain/progress.ts";
+import { PROGRESS_REASON, type ProgressSink } from "../core/answers/progress.ts";
 import {
   listResources,
   listResourceTemplates,
@@ -90,7 +94,6 @@ import { evaluateToolSurface, findTool } from "./tools.ts";
 import {
   VAULT_REQUIRED_CODE,
   vaultRequiredToolMessage,
-  type RequestIdentity,
   type RuleScopeSources,
   type ServerContext,
   type ToolCapabilityReport,
@@ -98,8 +101,9 @@ import {
   type VaultMissing,
   openRulePolicy,
 } from "./tool-contract.ts";
+import type { RequestIdentity } from "../core/serving/index.ts";
 import { withConfigFile } from "../core/paths/index.ts";
-import { noVaultRoot } from "../core/runtime/platform-dirs.ts";
+import { noVaultRoot } from "../core/runtime/index.ts";
 import { assertOutputContract } from "./output-contract.ts";
 import { ArtifactStore } from "./artifact-store.ts";
 import { applyPreviewBudget } from "./preview-budget.ts";
@@ -109,14 +113,15 @@ import {
   resolveNamedSecret,
   resolvedSecretLiterals,
 } from "../core/brain/secrets/secret-resolver.ts";
-import type { InstallTargetId } from "../core/runtime/host-facts.ts";
-import type { HarnessId } from "../core/rules/scoped-rules.ts";
+import type { InstallTargetId } from "../core/paths/index.ts";
+import type { HarnessId } from "../core/paths/index.ts";
 import { resolveHarnessScope } from "../core/brain/scope-identity.ts";
 import {
   resolvedTransportReach,
   TRANSPORT_REACH,
   type TransportReach,
-} from "../core/graph/transport-reach.ts";
+} from "../core/paths/index.ts";
+import { openMaintenance } from "../core/maintenance/index.ts";
 
 // Entry code wires the named-secret resolver into the configuration's
 // port before any configuration use or launch resolution on this route.
@@ -200,7 +205,7 @@ export interface MCPServerRuntimeOptions {
   readonly sendNotification?: (notification: JsonRpcNotification) => void;
   /**
    * The reach this transport establishes for every caller it accepts
-   * (`src/core/graph/transport-reach.ts`).
+   * (`src/core/paths/transport-reach.ts`).
    *
    * Absent means no transport minted one - an embedded caller, a probe,
    * a test - and that resolves to {@link TRANSPORT_REACH.remote}, the
@@ -762,10 +767,14 @@ export class MCPServer {
     // product here. Its note names device and agent names, so it is shown
     // at local reach only.
     const dayNote = await this.checkDreamDay(this.reach === TRANSPORT_REACH.local, false);
+    const { boardStoreSource } = await openMaintenance().boardStore();
     const instructions = buildInstructions({
       agent: identity,
       vault: this.vault,
       configPath: this.configPath,
+      ...(this.vault !== null
+        ? { boardSource: await boardStoreSource(this.configPath ?? undefined) }
+        : {}),
       scope: this.scope,
       // Computed in the constructor and held on the instance, so the
       // handshake states what this runtime actually left callable
@@ -798,6 +807,7 @@ export class MCPServer {
    * standard error, and the next call looks again.
    */
   private async checkDreamDay(notes: boolean, forWrite: boolean): Promise<string | null> {
+    const { hostDetachedLauncher } = await openMaintenance().programs();
     const look = await loadDayLook();
     if (look === null) return null;
     // From here to the mark nothing waits, so of two calls in parallel one
@@ -845,8 +855,7 @@ export class MCPServer {
       });
       // The look itself may write the record (a line shown).
       this.dayChecked = { day: today, stamp: stamp() };
-      const { note } =
-        "due" in seen ? (await openDream().dayDue()).runDueDreamDay(seen.due) : seen.result;
+      const { note } = "due" in seen ? await this.runDueDay(seen.due) : seen.result;
       this.dayChecked = { day: today, stamp: stamp() };
       return notes && note !== undefined ? note : null;
     } catch (err) {
@@ -854,6 +863,17 @@ export class MCPServer {
       reportDayCheckFailure(err);
       return null;
     }
+  }
+
+  /** The due step of the day check, with the log of the worker it may start. */
+  private async runDueDay(
+    due: Extract<DreamDayLook, { readonly due: unknown }>["due"],
+  ): Promise<DreamDayCheckResult> {
+    const { openStoreMigration } = await import("../core/store-migration/index.ts");
+    const { runDueDreamDay } = await openDream().dayDue();
+    const workerLog = await openStoreMigration().workerLog();
+    const { beginWorkerLogAttempt, workerLogAttemptHeader } = workerLog;
+    return runDueDreamDay(due, { beginWorkerLogAttempt, workerLogAttemptHeader });
   }
 
   private handleToolsList(): Record<string, unknown> {

@@ -10,13 +10,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import ts from "typescript-api";
 
-import {
-  isUsableLocalDeviceId,
-  isValidDeviceId,
-  isWindowsReservedDeviceId,
-} from "../../../src/core/config.ts";
+import { isUsableLocalDeviceId } from "../../../src/core/config.ts";
+import { isValidDeviceId, isWindowsReservedDeviceId } from "../../../src/core/paths/index.ts";
 import { compareCodeUnits } from "../../../src/core/store/compare.ts";
 import * as legacyEnvelope from "../../../src/core/store/envelope.ts";
 import {

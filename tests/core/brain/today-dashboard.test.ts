@@ -1,3 +1,4 @@
+import { OWN_STORE } from "../../helpers/own-store.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * Tests for `buildTodayDashboard` - the today operator surface (Task 4).
@@ -31,7 +32,7 @@ import * as boardRead from "../../../src/core/board/read.ts";
 import * as projection from "../../../src/core/board/projection.ts";
 import { raiseDueTriggers } from "../../../src/core/board/triggers.ts";
 import { readTriggers } from "../../../src/core/commitments/triggers/store.ts";
-import { TRANSPORT_REACH } from "../../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../../src/core/paths/index.ts";
 import { withPrivateWithheld } from "../../../src/core/store/caller-reach.ts";
 import { withOperationPrivacy } from "../../../src/core/store/operation-scope.ts";
 import { switchDevice } from "./store-only/fixtures.ts";
@@ -679,7 +680,7 @@ describe("the board section of the today brief (task-board 11.2)", () => {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
       now: BOARD_NOW,
-      board: true,
+      board: OWN_STORE,
       configPath: defaultConfigPath(),
     });
     const section = boardLines(d.text);
@@ -713,11 +714,11 @@ describe("the board section of the today brief (task-board 11.2)", () => {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
       now: BOARD_NOW,
-      board: true,
+      board: OWN_STORE,
       configPath: defaultConfigPath(),
     });
     expect(d.board?.dueSoon.map((i) => i.identity)).toEqual([`pledge:${slug}`]);
-    raiseDueTriggers(e.vault, BOARD_NOW.getTime());
+    raiseDueTriggers(e.vault, BOARD_NOW.getTime(), { source: OWN_STORE });
     const due = readTriggers(e.vault, { now: BOARD_NOW }).records.filter(
       (r) => r.kind === "board_due",
     );
@@ -732,7 +733,7 @@ describe("the board section of the today brief (task-board 11.2)", () => {
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         now: BOARD_NOW,
-        board: true,
+        board: OWN_STORE,
         configPath: defaultConfigPath(),
       }).text,
     );
@@ -791,7 +792,7 @@ describe("the board section of the today brief (task-board 11.2)", () => {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
       now: BOARD_NOW,
-      board: true,
+      board: OWN_STORE,
       configPath: defaultConfigPath(),
     });
     const chat = await briefThrough(e, TRANSPORT_REACH.local, { view: "today" });
@@ -821,11 +822,13 @@ describe("the board section of the today brief (task-board 11.2)", () => {
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         now: BOARD_NOW,
-        board: true,
+        board: OWN_STORE,
         configPath: defaultConfigPath(),
       }),
     );
-    const weekly = withPrivateWithheld(true, () => weeklyBoard(e.vault, window));
+    const weekly = withPrivateWithheld(true, () =>
+      weeklyBoard(e.vault, { ...window, source: OWN_STORE }),
+    );
     expect([today.board, weekly, below(), stores.mock.calls.length]).toEqual([
       undefined,
       null,
@@ -840,13 +843,13 @@ describe("the board section of the today brief (task-board 11.2)", () => {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
       now: BOARD_NOW,
-      board: true,
+      board: OWN_STORE,
       configPath: defaultConfigPath(),
     });
-    expect([unheldToday.board, weeklyBoard(shared.vault, window), unheld()]).toEqual([
-      undefined,
-      null,
-      0,
-    ]);
+    expect([
+      unheldToday.board,
+      weeklyBoard(shared.vault, { ...window, source: OWN_STORE }),
+      unheld(),
+    ]).toEqual([undefined, null, 0]);
   });
 });

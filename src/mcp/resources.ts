@@ -198,14 +198,17 @@ export async function readResource(ctx: ResourceContext, uri: string): Promise<R
     case "digestLatest": {
       const { loadTopicReviewOperations, readTopicReview, renderTopicReview } =
         await openTopics().review();
+      const { openDream } = await import("../core/dream/index.ts");
+      const { dreamWorkOperation } = await openDream().queue();
       return readDigestLatest(ctx, uri, requestView(ctx), {
         readTopicReview,
         renderTopicReview,
+        dreamWorkOperation,
         ...(await loadTopicReviewOperations()),
       });
     }
     case "status":
-      return readStatus(ctx, uri);
+      return readStatus(ctx, uri, requestView(ctx));
     case "preference":
       return readPreference(ctx, uri, parsed.id, requestView(ctx));
     case "ruleTopic":

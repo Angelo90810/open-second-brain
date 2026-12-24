@@ -40,17 +40,18 @@ import { appendRecord, type AppendResult } from "../store/appender.ts";
 import {
   appendRecord as appendRecordEngine,
   appendRecords as appendRecordsEngine,
+  isUlid,
   type StoreHandle as EngineStoreHandle,
 } from "../store-engine/index.ts";
 import type { StoreHandle } from "../store/store-open.ts";
 import { withLocalLock } from "../store/local-lock.ts";
-import { compareRecords, type StoreRecord } from "../store/envelope.ts";
+import { compareRecords, type StoreRecord } from "../store-engine/index.ts";
 import { observeClock } from "../store/clock-store.ts";
 import { parseHlc } from "../store-engine/index.ts";
-import { prepareRecords, recordAuthority, type RejectedRecord } from "../store/fold.ts";
-import { isUlid } from "../store/ulid.ts";
+import { prepareRecords } from "../store-engine/index.ts";
+import { recordAuthority, type RejectedRecord } from "../store/fold.ts";
 import { forEachPartitionRecord } from "../store/state-digest.ts";
-import { partitionDir } from "../store/store-paths.ts";
+import { partitionDir } from "../store-engine/index.ts";
 import {
   VIEW_CLAIM_SEEN_FILE,
   VIEW_RENDER_LOCK,

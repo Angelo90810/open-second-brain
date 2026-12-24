@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import {
   inspectStore as inspectEngineStore,
+  isUlid,
   LinkedVaultStoreFolderError,
   StoreFormatError,
   StoreIdentityError,
@@ -23,10 +24,10 @@ import {
   STORE_IDENTITY_FILE,
   STORE_PARTITIONS,
   type StorePartition,
-} from "./constants.ts";
+} from "../store-engine/index.ts";
 import { firstLinkedFolder, vaultStoreFolders } from "./safe-fs.ts";
-import { nativeStorePath, partitionDir, storesStateDir } from "./store-paths.ts";
-import { isUlid } from "./ulid.ts";
+import { nativeStorePath, storesStateDir, type StateDirs } from "./store-paths.ts";
+import { partitionDir } from "../store-engine/index.ts";
 
 /**
  * The store id in a partition's identity file; `null` when the partition is
@@ -112,11 +113,12 @@ export function heldPartitions(root: string): {
  * {@link StoreOpenError} when the partitions belong to different stores,
  * or a partition this machine has held lost its identity file. For
  * read-only callers (doctor); writers use the writable open. The store
- * engine inspects, with this process's stores state directory.
+ * engine inspects, with the stores state directory of `dirs` (default:
+ * this process's).
  */
-export function inspectStore(root: string): StoreInspection | null {
+export function inspectStore(root: string, dirs?: StateDirs): StoreInspection | null {
   return inspectEngineStore({
     root: nativeStorePath(root),
-    storesStateDir: nativeStorePath(storesStateDir()),
+    storesStateDir: nativeStorePath(storesStateDir(dirs)),
   });
 }

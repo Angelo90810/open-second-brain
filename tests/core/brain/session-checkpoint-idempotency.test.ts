@@ -5,6 +5,7 @@
  * deduping. They must therefore be part of the checkpoint content hash.
  */
 import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { readDeviceId } from "../../../src/core/config.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -16,6 +17,7 @@ import {
   IdempotencyPayloadMismatchError,
   lookupKey,
 } from "../../../src/core/brain/idempotency-ledger.ts";
+import { MissingOperationError } from "../../../src/core/paths/index.ts";
 import { wordsOutsideLatin } from "../../helpers/unicode-samples.ts";
 
 let vault: string;
@@ -40,12 +42,14 @@ describe("saveSessionCheckpoint idempotency covers provenance (CR #127.6)", () =
     const first = saveSessionCheckpoint(vault, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       ...base,
       host: "claude",
     });
     const second = saveSessionCheckpoint(vault, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       ...base,
       host: "claude",
     });
@@ -57,6 +61,7 @@ describe("saveSessionCheckpoint idempotency covers provenance (CR #127.6)", () =
     saveSessionCheckpoint(vault, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       ...base,
       host: "claude",
     });
@@ -64,6 +69,7 @@ describe("saveSessionCheckpoint idempotency covers provenance (CR #127.6)", () =
       saveSessionCheckpoint(vault, {
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         ...base,
         host: "codex",
       }),
@@ -74,6 +80,7 @@ describe("saveSessionCheckpoint idempotency covers provenance (CR #127.6)", () =
     saveSessionCheckpoint(vault, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       ...base,
       sourceTurnIds: ["t1", "t2"],
     });
@@ -81,6 +88,7 @@ describe("saveSessionCheckpoint idempotency covers provenance (CR #127.6)", () =
       saveSessionCheckpoint(vault, {
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         ...base,
         sourceTurnIds: ["t1", "t3"],
       }),
@@ -114,6 +122,7 @@ describe("checkpoint signals of non-Latin topics", () => {
       policy: testRulePolicy,
       ...input,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
     });
     expect(first.signals.map((s) => s.id.replace(/^sig-\d{4}-\d{2}-\d{2}-/u, ""))).toEqual([
       caselessWords.join("-"),
@@ -124,6 +133,7 @@ describe("checkpoint signals of non-Latin topics", () => {
         policy: testRulePolicy,
         ...input,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
       }).deduped,
     ).toBe(true);
   });
@@ -144,6 +154,7 @@ describe("the board step never enters the receipt (task-board WP9 9.2; closing r
     const first = saveSessionCheckpoint(vault, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       ...base,
       nextSteps: ["Ship the beta"],
       boardStep: step,
@@ -160,6 +171,7 @@ describe("the board step never enters the receipt (task-board WP9 9.2; closing r
     const retry = saveSessionCheckpoint(vault, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       ...base,
       nextSteps: ["Ship the beta"],
       boardStep: (steps) => {
@@ -170,10 +182,26 @@ describe("the board step never enters the receipt (task-board WP9 9.2; closing r
     expect([retry.deduped, retry.board, ran]).toEqual([true, undefined, 0]);
   });
 
+  test("a board step that lacks an operation of its caller is refused by name", () => {
+    expect(() =>
+      saveSessionCheckpoint(vault, {
+        policy: testRulePolicy,
+        platformDirsEnv: processDirsEnv(),
+        readDeviceId,
+        ...base,
+        nextSteps: ["Ship the beta"],
+        boardStep: () => {
+          throw new MissingOperationError("the board step requires openWriter");
+        },
+      }),
+    ).toThrow(MissingOperationError);
+  });
+
   test("a board step that throws changes neither the status, the key nor the summary", () => {
     const failing = saveSessionCheckpoint(vault, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       ...base,
       nextSteps: ["Ship the beta"],
       boardStep: () => {
@@ -192,6 +220,7 @@ describe("the board step never enters the receipt (task-board WP9 9.2; closing r
       saveSessionCheckpoint(vault, {
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         ...base,
         nextSteps: ["Ship the beta"],
       }).deduped,

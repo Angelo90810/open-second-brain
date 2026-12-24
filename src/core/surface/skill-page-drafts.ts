@@ -40,8 +40,10 @@ import { posix, relative } from "node:path";
 import { resolveSkillsDir } from "../config.ts";
 import { ensureInsideVault } from "../path-safety.ts";
 import { discoverSkills, skillRoots } from "./skills.ts";
-import { EXCLUDED_DIRS, listVaultPages, matchFrontmatterBlock, slugify } from "../vault.ts";
-import { buildNeedsLlmStep, type NeedsLlmStep } from "../brain/llm-step.ts";
+import { EXCLUDED_DIRS, listVaultPages } from "../vault.ts";
+import { matchFrontmatterBlock } from "../paths/index.ts";
+import { slugify } from "../text/index.ts";
+import { buildNeedsLlmStep, type NeedsLlmStep } from "../answers/llm-step.ts";
 import { observedReuseRates } from "../audit/observed-use.ts";
 import {
   ageDaysFromIso,
@@ -52,20 +54,20 @@ import {
   readTier,
   type PageTier,
 } from "../paths/index.ts";
-import { BRAIN_ROOT_REL } from "../brain/paths.ts";
+import { BRAIN_ROOT_REL } from "../fs/index.ts";
 import {
   assertResponseCheck,
   registerResponseCheck,
   SEMANTIC_VIOLATION_CODES,
   semanticViolation,
   type SemanticViolation,
-} from "../brain/response-checks.ts";
+} from "../answers/response-checks.ts";
 import {
   assertResponseShape,
   SHAPE_ROOT_PATH,
   SKILL_PAGE_DRAFT_SHAPE,
   SKILL_PAGE_DRAFT_SURFACE,
-} from "../brain/response-shape.ts";
+} from "../answers/response-shape.ts";
 import {
   draftMaturePageSkillProposal,
   MATURE_PAGE_PATTERN_KIND,
@@ -73,9 +75,9 @@ import {
   SKILL_NAME_RE,
   type DeclaredSkillProposalResult,
 } from "./skill-proposals.ts";
-import { assertCreateMatchAtReach } from "../store/lane-reach-guard.ts";
+import { assertCreateMatchAtReach, LaneEntryWithheldError } from "../store/lane-reach-guard.ts";
 import { BRAIN_CONFIDENCE, readConfidence, type PageConfidence } from "../brain/types.ts";
-import { MAINTENANCE_LANE_REACH } from "../graph/transport-reach.ts";
+import { MAINTENANCE_LANE_REACH } from "../paths/index.ts";
 
 /** Lowest tier a page may carry and still be a skill candidate. */
 export const MATURE_PAGE_TIER: PageTier = PAGE_TIER.core;
@@ -174,6 +176,8 @@ export interface PlanSkillPageDraftsOptions {
 
 export interface CommitSkillPageDraftOptions {
   readonly now: Date;
+  /** May the caller read this vault page? One it may not answers as absent. */
+  readonly readable?: (path: string) => boolean;
 }
 
 // ----- The semantic rule the descriptor language cannot express -------------
@@ -374,7 +378,7 @@ export function commitSkillPageDraft(
       `page path is not inside the vault: ${rel} (${(err as Error).message})`,
     );
   }
-  if (!existsSync(abs)) {
+  if (!existsSync(abs) || opts.readable?.(toPosixRel(vault, abs)) === false) {
     throw new SkillPageDraftError(`no such vault page: ${rel}`);
   }
   // Structure first, then the rules a descriptor cannot state. Nothing is
@@ -391,14 +395,21 @@ export function commitSkillPageDraft(
   // The identity check (one name, one proposal; a rejected or accepted
   // name is suppressed) on the whole fold: below local reach, a proposal
   // it meets in `private` is the fixed refusal before any write.
-  assertCreateMatchAtReach(vault, () => {
+  const declinedBy = (): string[] => {
     const planned = planDeclaredSkillProposal(
       vault,
       { name: draft.name, body: draft.body, sourceRefs: [`[[${rel}]]`] },
       MATURE_PAGE_PATTERN_KIND,
     );
     return "declined" in planned ? [planned.declined.path] : [];
-  });
+  };
+  assertCreateMatchAtReach(vault, declinedBy);
+  // The same refusal for a proposal the caller may not read by its fields:
+  // the decline would name it, its path and what became of it.
+  const { readable } = opts;
+  if (readable !== undefined && declinedBy().some((path) => !readable(toPosixRel(vault, path)))) {
+    throw new LaneEntryWithheldError();
+  }
   return draftMaturePageSkillProposal(vault, {
     name: draft.name,
     description: draft.description,

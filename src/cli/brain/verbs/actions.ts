@@ -8,10 +8,12 @@
 
 import type { ActionInputs } from "../../../core/upkeep/index.ts";
 import { computeTokenFootprint } from "../../../core/audit/token-footprint.ts";
-import { brainVerbContext, fail, mergedLinkOperations, okJson, parse } from "../helpers.ts";
-import { storePagesIn } from "../../../core/rules/memory-pages.ts";
+import { brainVerbContext, mergedLinkOperations, parse } from "../helpers.ts";
+import { fail, okJson } from "../../output.ts";
 
 export async function cmdBrainActions(argv: string[]): Promise<number> {
+  const { openRules } = await import("../../../core/rules/index.ts");
+  const { storePagesIn } = await openRules().pages();
   const { flags } = parse(argv, {
     vault: { type: "string" },
     json: { type: "boolean" },

@@ -8,12 +8,17 @@
  *       cut list of the tree, or of the tracked files of `<ref>` measured
  *       with the current code, written to `<dir>`.
  *   --measure --compare <dir> [--module <name>] [--accept <file>]
- *             [--declared <n>] [--plan <moves.json>] [--exact]
+ *             [--declared <n>] [--plan <moves.json>] [--raw | --exact]
+ *             [--ceiling <numbers.json>]
  *       the tree compared with a saved measurement; `--exact`, valid only
  *       with `--plan`, holds the comparison to equality under the plan's
  *       mapping, with no admission, no growth and no shrinking accepted;
  *       a given accept file is a finding of its own, and a declared count
- *       is a usage error unless it is `0`.
+ *       is a usage error unless it is `0`. `--raw` holds every existing
+ *       load point to the files it had, a door and a kernel file included,
+ *       and takes no accept file. `--ceiling` holds the count of every
+ *       load point and of every route of a caller to the numbers of a
+ *       file `--save` wrote as `numbers.json`.
  *
  * Exit 0 without a finding, 1 on a finding or a tree that cannot be
  * measured, 2 on a usage error or an input file that cannot be used.
@@ -43,10 +48,14 @@ const VALUE_FLAGS = [
   "--accept",
   "--declared",
   "--plan",
+  "--ceiling",
 ] as const;
 type ValueFlag = (typeof VALUE_FLAGS)[number];
 const JSON_FLAG = "--json";
 const EXACT_FLAG = "--exact";
+const RAW_FLAG = "--raw";
+/** The flags that take no value. */
+const SWITCHES: ReadonlySet<string> = new Set([MEASURE_FLAG, JSON_FLAG, EXACT_FLAG, RAW_FLAG]);
 const OPTION_PREFIX = "--";
 /** The exact change of the declared count, which a removed declaration makes negative. */
 const COUNT_CHANGE = /^-?\d+$/;
@@ -55,10 +64,19 @@ const COUNT_CHANGE = /^-?\d+$/;
 const ALLOWED: Readonly<Record<"listing" | "save" | "compare", ReadonlySet<string>>> = {
   listing: new Set(["--module", JSON_FLAG]),
   save: new Set(["--save", "--base"]),
-  compare: new Set(["--compare", "--module", "--accept", "--declared", "--plan", EXACT_FLAG]),
+  compare: new Set([
+    "--compare",
+    "--module",
+    "--accept",
+    "--declared",
+    "--plan",
+    "--ceiling",
+    EXACT_FLAG,
+    RAW_FLAG,
+  ]),
 };
 
-export const MEASURE_USAGE = `usage: bun run scripts/module-boundaries.ts ${MEASURE_FLAG} --module <name> [${JSON_FLAG}] | ${MEASURE_FLAG} --save <dir> [--base <ref>] | ${MEASURE_FLAG} --compare <dir> [--module <name>] [--accept <file>] [--declared <n>] [--plan <moves.json> [${EXACT_FLAG}]]`;
+export const MEASURE_USAGE = `usage: bun run scripts/module-boundaries.ts ${MEASURE_FLAG} --module <name> [${JSON_FLAG}] | ${MEASURE_FLAG} --save <dir> [--base <ref>] | ${MEASURE_FLAG} --compare <dir> [--module <name>] [--accept <file>] [--declared <n>] [--plan <moves.json> [${EXACT_FLAG}]] [${RAW_FLAG}] [--ceiling <numbers.json>]`;
 
 export interface MeasureRunOptions {
   readonly root: string;
@@ -72,6 +90,7 @@ interface Parsed {
   readonly values: ReadonlyMap<ValueFlag, string>;
   readonly json: boolean;
   readonly exact: boolean;
+  readonly raw: boolean;
 }
 
 function parse(argv: ReadonlyArray<string>): Parsed | null {
@@ -81,7 +100,7 @@ function parse(argv: ReadonlyArray<string>): Parsed | null {
     const argument = argv[index]!;
     if (seen.has(argument)) return null;
     seen.add(argument);
-    if (argument === MEASURE_FLAG || argument === JSON_FLAG || argument === EXACT_FLAG) continue;
+    if (SWITCHES.has(argument)) continue;
     if (!(VALUE_FLAGS as ReadonlyArray<string>).includes(argument)) return null;
     const value = argv[index + 1];
     if (value === undefined || value === "" || value.startsWith(OPTION_PREFIX)) return null;
@@ -100,7 +119,11 @@ function parse(argv: ReadonlyArray<string>): Parsed | null {
   // error; the comparison holds the declared count at zero, so another
   // declared count contradicts it.
   if (exact && (!values.has("--plan") || Number(declared ?? 0) !== 0)) return null;
-  return { form, values, json: seen.has(JSON_FLAG), exact };
+  if (exact && values.has("--ceiling")) return null;
+  // Under --raw nothing is accepted, and --exact admits nothing already.
+  const raw = seen.has(RAW_FLAG);
+  if (raw && (exact || values.has("--accept"))) return null;
+  return { form, values, json: seen.has(JSON_FLAG), exact, raw };
 }
 
 function printErrors(options: MeasureRunOptions, errors: ReadonlyArray<string>): number {
@@ -160,7 +183,9 @@ export function runMeasure(options: MeasureRunOptions): number {
     accept: args.values.get("--accept") ?? null,
     declared: Number(args.values.get("--declared") ?? "0"),
     plan: args.values.get("--plan") ?? null,
+    ceiling: args.values.get("--ceiling") ?? null,
     exact: args.exact,
+    raw: args.raw,
   });
   if ("usage" in compared) {
     options.stderr(`${compared.usage}\n`);

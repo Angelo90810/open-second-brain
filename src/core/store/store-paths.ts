@@ -26,37 +26,32 @@
  */
 
 import { existsSync, lstatSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, join, normalize, posix, resolve, win32 } from "node:path";
 
 import { defaultConfigPath, discoverConfig, resolveVault } from "../config.ts";
 import { isPathInside, isPathInsideResolved, resolveLinks, stampKey } from "../fs/index.ts";
 
 export { isPathInside, isPathInsideResolved };
-import {
-  APP_DIR_NAME,
-  dataBaseDir,
-  processDirsEnv,
-  stateBaseDir,
-  type PlatformDirsEnv,
-} from "../runtime/platform-dirs.ts";
+import { APP_DIR_NAME, type PlatformDirsEnv } from "../paths/index.ts";
+import { dataBaseDir, processDirsEnv, stateBaseDir } from "../runtime/platform-dirs.ts";
 import {
   DUAL_WRITE_STATUS_FILE,
-  STORE_IDENTITY_FILE,
-  STORE_PARTITIONS,
-  STORE_RELOCATED_FILE,
-  STORE_VAULT_DIR,
-  STORE_BLOBS_DIR,
   STORE_DEFAULT_DIR,
-  STORE_LOCKS_DIR,
   STORE_ROOT_CONFIG_KEY,
   STORE_ROOT_ENV,
   STORE_STATE_DIR,
-  type StorePartition,
 } from "./constants.ts";
-import { shardRelPath, type StreamRef } from "../store-engine/index.ts";
+import {
+  STORE_IDENTITY_FILE,
+  STORE_PARTITIONS,
+  STORE_RELOCATED_FILE,
+  STORE_BLOBS_DIR,
+  STORE_LOCKS_DIR,
+  type StorePartition,
+} from "../store-engine/index.ts";
+import { STORE_VAULT_DIR } from "../fs/index.ts";
+import { isUlid, partitionDir, shardRelPath, type StreamRef } from "../store-engine/index.ts";
 import { readRelocationMarker, storeIdsAt } from "./relocation-target.ts";
-import { isUlid } from "./ulid.ts";
 
 /** Everything {@link resolveStoreRoot} reads, injected. */
 export interface StoreRootSource extends PlatformDirsEnv {
@@ -351,20 +346,48 @@ function defaultRoot(source: StoreRootSource): ResolvedStoreRoot {
  * The store root for this process: the environment, the machine config at
  * `configPath` (default: the resolved config path) and the configured vault
  * (or `vault`, when the caller resolved it already and goes on with it).
+ * `dirs` replaces the platform, the home folder and the environment the
+ * root itself is resolved from (default: this process's).
  */
 export function resolveConfiguredStoreRoot(
   configPath?: string,
   vault?: string | null,
+  dirs: PlatformDirsEnv = processDirsEnv(),
 ): ResolvedStoreRoot {
   const path = configPath ?? defaultConfigPath();
   return resolveStoreRoot({
-    platform: process.platform,
-    home: homedir(),
-    env: process.env,
+    ...dirs,
     config: discoverConfig(path).data,
     configPath: path,
     vault: vault === undefined ? resolveVault(path) : vault,
   });
+}
+
+/**
+ * This machine as an operation on its store takes it from its caller: the
+ * folders, and what the machine config and the environment say. What a run
+ * can change (it writes the device id on first use, creates the store,
+ * edits the config) is a function, asked at the moment it is needed.
+ */
+export interface MachinePlace {
+  /** The platform, the home folder and the environment every folder is derived from. */
+  readonly dirs: PlatformDirsEnv;
+  /** The machine config. */
+  readonly configPath: string;
+  /** The configured vault, or null. */
+  readonly vault: () => string | null;
+  /** The device id records are written under, made on first use; `""` when the machine has none. */
+  readonly device: () => string;
+  /** The device id as it is recorded, or null. Writes nothing. */
+  readonly recordedDevice: () => string | null;
+  /** The agent records are written under. */
+  readonly agent: () => string;
+  /** The store root of the configured vault, or of `vault` when it is named. */
+  readonly storeLocation: (vault?: string | null) => ResolvedStoreRoot;
+  /** Whether the automatic migration may run, and why it is off when that is no plain opt-out. */
+  readonly autoMigration: () => { readonly enabled: boolean; readonly problem: string | null };
+  /** Whether the legacy tree may leave the vault on its own. */
+  readonly autoLegacyRemoval: () => boolean;
 }
 
 /**
@@ -403,18 +426,43 @@ export function fileStampNow(path: string): string | null {
   }
 }
 
+/** The directory of every store's state, known already: the one an open store was opened with. */
+export interface OpenedStateDirs {
+  readonly storesStateDir: string;
+}
+
+/** Where this machine's store state lies: the platform folders, or the directory itself. */
+export type StateDirs = PlatformDirsEnv | OpenedStateDirs;
+
+/**
+ * The state folders the descriptor `store` was opened with, or `undefined`
+ * for an inspected store, which names none. A device state directory of
+ * another shape than the open gives (`<stores state>/<store id>`) names none
+ * either.
+ */
+export function stateDirsOf(store: {
+  readonly storeId?: string;
+  readonly deviceStateDir?: string;
+}): OpenedStateDirs | undefined {
+  const { deviceStateDir, storeId } = store;
+  if (deviceStateDir === undefined || storeId === undefined) return undefined;
+  const paths = pathsFor(process.platform);
+  return paths.basename(deviceStateDir) === storeId
+    ? { storesStateDir: paths.dirname(deviceStateDir) }
+    : undefined;
+}
+
 /** The device-local directory holding every store's state: `<state base>/open-second-brain/stores`. */
-export function storesStateDir(source: PlatformDirsEnv = processDirsEnv()): string {
+export function storesStateDir(source: StateDirs = processDirsEnv()): string {
+  if ("storesStateDir" in source) return source.storesStateDir;
   return pathsFor(source.platform).join(stateBaseDir(source), APP_DIR_NAME, STORE_STATE_DIR);
 }
 
 /** The device-local state directory of store `storeId`: `<state base>/open-second-brain/stores/<id>`. */
-export function deviceStateDirFor(
-  storeId: string,
-  source: PlatformDirsEnv = processDirsEnv(),
-): string {
+export function deviceStateDirFor(storeId: string, source: StateDirs = processDirsEnv()): string {
   if (!isUlid(storeId)) throw new Error(`store id "${storeId}" is not a ULID`);
-  return pathsFor(source.platform).join(storesStateDir(source), storeId);
+  const platform = "platform" in source ? source.platform : process.platform;
+  return pathsFor(platform).join(storesStateDir(source), storeId);
 }
 
 /**
@@ -456,13 +504,8 @@ export function nativeStorePath(path: string): string {
     : resolve(path);
 }
 
-/** Directory of one partition. */
-export function partitionDir(root: string, partition: StorePartition): string {
-  return join(root, partition);
-}
-
-/** A stream, with the ledger name the `ledgers` stream needs: the store engine's shape. */
-export type { StreamRef };
+/** The directory of one partition, and a stream with the ledger name `ledgers` needs: the store engine's. */
+export { partitionDir, type StreamRef };
 
 /** Ledger names: lowercase words joined by hyphens. */
 export const LEDGER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;

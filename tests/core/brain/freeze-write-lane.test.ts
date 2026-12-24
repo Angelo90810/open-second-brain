@@ -35,7 +35,7 @@ import {
   VaultFrozenError,
   WRITE_LANE,
   resetFreezeMarkerCache,
-} from "../../../src/core/brain/freeze-marker.ts";
+} from "../../../src/core/store/freeze-gate.ts";
 import { appendLogEvent } from "../../../src/core/brain/log.ts";
 import { createNote } from "../../../src/core/brain/notes/create-note.ts";
 import { brainDirs, brainDirsForWrite } from "../../../src/core/brain/paths.ts";
@@ -50,7 +50,7 @@ import {
   collectWidePermissions,
   planRemediation,
 } from "../../../src/core/brain/doctor/health/remediation.ts";
-import { bootstrapBrain } from "../../../src/core/install/init.ts";
+import { openInstall } from "../../../src/core/install/index.ts";
 import { PAYLOAD_GC_GRACE_MS, PayloadRegistry } from "../../../src/core/brain/payload-registry.ts";
 import { payloadPath } from "../../../src/core/state/machine-state-paths.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
@@ -66,12 +66,14 @@ import { mergePage } from "../../../src/core/upkeep/page-dedup.ts";
 import { collectPayloadGarbage } from "../../../src/core/upkeep/payload-inventory.ts";
 import { runBrainWatchdog } from "../../../src/core/upkeep/watchdog.ts";
 import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../helpers/diagnostic-host.ts";
 import { IS_WINDOWS } from "../../helpers/platform.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
 import { changedPaths, treeEntries } from "../../helpers/vault-digest.ts";
 import {
   hygieneScanPort,
   hygieneGate,
+  recompileOperations,
   healthBaselinePort,
   laneRunPlaces,
   machinePlaces,
@@ -79,6 +81,8 @@ import {
   relinkPort,
   payloadPort,
 } from "../../helpers/upkeep-ports.ts";
+
+const { bootstrapBrain } = await openInstall().brain();
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 
@@ -433,6 +437,7 @@ const CONTENT_WRITERS: ReadonlyArray<ContentWriter> = [
         ),
         {
           snapshotGate: hygieneGate(defaultConfigPath()),
+          ...recompileOperations,
           policy: testRulePolicy,
           platformDirsEnv: processDirsEnv(),
           resolveDeviceId,
@@ -452,6 +457,7 @@ const CONTENT_WRITERS: ReadonlyArray<ContentWriter> = [
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         protectToOwner: restrictToOwner,
         env: process.env,
         dryRun: false,
@@ -509,6 +515,7 @@ describe("the content writers of upkeep and the doctor", () => {
       );
       expect(plan.steps.map((step) => step.target)).toContain("Brain/wide.md");
       return applyRemediation(vault, plan, {
+        policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         dryRun: false,
       });

@@ -49,12 +49,14 @@ import type {
 import { appendLogEvent } from "../../../../src/core/brain/log.ts";
 import { writePreference } from "../../../../src/core/rules/preference.ts";
 import { writeVaultIdentity } from "../../../../src/core/brain/vault-identity.ts";
-import { BRAIN_LOG_EVENT_KIND } from "../../../../src/core/brain/types.ts";
-import { RULES_BLOCK_ID, writeRulesBlock } from "../../../../src/core/install/rules-block.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../../../src/core/paths/index.ts";
+import { RULES_BLOCK_ID } from "../../../../src/core/paths/index.ts";
+import { writeRulesBlock } from "../../../../src/core/install/rules-block.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../../helpers/diagnostic-host.ts";
 import { searchOperations } from "../../../helpers/search-ports.ts";
 
 const PRINCIPLE = "Always run the full test suite before merging";
@@ -161,6 +163,7 @@ function fixtureContext(): DoctorCheckContext {
     policy: testRulePolicy,
     protectToOwner: restrictToOwner,
     readIndexStamp: attestationIndexStamp,
+    host: diagnosticHost,
     platformDirsEnv: processDirsEnv(),
     readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
     vault,
@@ -279,12 +282,14 @@ describe("lessons-block doctor check", () => {
     approveAndWrite(prefId);
     delete process.env[SCOPE_ENV];
     const selected = lessonsBlockStates(vault, {
+      host: diagnosticHost,
       policy: testRulePolicy,
       env: process.env,
       now: NOW,
       configPath,
     });
     const discovery = lessonsBlockStates(vault, {
+      host: diagnosticHost,
       policy: testRulePolicy,
       env: process.env,
       now: NOW,
@@ -307,6 +312,7 @@ describe("lessons-block doctor check", () => {
     expect(existsSync(join(vault, "CLAUDE.md"))).toBe(false);
 
     const states = lessonsBlockStates(vault, {
+      host: diagnosticHost,
       policy: testRulePolicy,
       env: process.env,
       now: NOW,
@@ -320,6 +326,7 @@ describe("lessons-block doctor check", () => {
     const prefPath = join(vault, "Brain", "preferences", `${prefId}.md`);
     writeFileSync(prefPath, readFileSync(prefPath, "utf8").replace(PRINCIPLE, `${PRINCIPLE} v3`));
     const stale = lessonsBlockStates(vault, {
+      host: diagnosticHost,
       policy: testRulePolicy,
       env: process.env,
       now: NOW,
@@ -351,6 +358,7 @@ describe("lessons-block doctor check", () => {
     expect(out.uncertain).toEqual([]);
     expect(
       lessonsBlockStates(vault, {
+        host: diagnosticHost,
         policy: testRulePolicy,
         env: process.env,
         now: NOW,

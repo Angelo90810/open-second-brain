@@ -22,17 +22,17 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { isValidDeviceId, isWindowsReservedDeviceId } from "../../config.ts";
+import { isValidDeviceId, isWindowsReservedDeviceId } from "../../paths/index.ts";
 import {
   LEDGER_STREAM,
   STORE_FORMAT_FILE,
   STORE_PARTITIONS,
   STORE_STREAMS,
   type StorePartition,
-} from "../../store/constants.ts";
+} from "../../store-engine/index.ts";
 import type { PartitionView } from "../../store/partition-view.ts";
-import type { StoreInspection } from "../../store/store-open.ts";
-import { partitionDir } from "../../store/store-paths.ts";
+import type { StoreInspection } from "../../store-engine/index.ts";
+import { partitionDir } from "../../store-engine/index.ts";
 import type { DoctorIssue } from "../types.ts";
 
 /** One record id was found in both partitions. */

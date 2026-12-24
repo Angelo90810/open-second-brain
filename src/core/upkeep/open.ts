@@ -61,7 +61,11 @@ export interface UpkeepDreamStepsGroup
   extends
     Pick<
       typeof import("./maintenance/dream-pass-steps.ts"),
-      "dreamPassHost" | "dreamPassHostAtStart" | "dreamPassHostFor"
+      | "boardDreamInputs"
+      | "dreamPassHost"
+      | "dreamPassHostAtStart"
+      | "dreamPassHostFor"
+      | "openDreamPassGroups"
     >,
     Pick<typeof import("./heal-run.ts"), "runHealEnrichment"> {}
 
@@ -70,7 +74,10 @@ export interface UpkeepActionsGroup
   extends
     Pick<
       typeof import("./maintenance/collect.ts"),
-      "closedCollectError" | "collectMaintenanceActions" | "operatorSummaryMaintenance"
+      | "MAINTENANCE_COLLECT_POLICY_MEMBERS"
+      | "closedCollectError"
+      | "collectMaintenanceActions"
+      | "operatorSummaryMaintenance"
     >,
     Pick<typeof import("./maintenance/action-scorer.ts"), "scoreActions"> {}
 
@@ -120,6 +127,7 @@ export interface UpkeepPayloadsGroup
       | "buildPayloadInventory"
       | "collectPayloadGarbage"
       | "findOversizedContinuityRows"
+      | "isNameablePlace"
     >,
     Pick<typeof import("./payload-store-references.ts"), "outsideReferences"> {}
 
@@ -129,10 +137,15 @@ export interface UpkeepPayloadReachGroup extends Pick<
   "isPayloadRemotelyReadable"
 > {}
 
-/** The sizes of a brain, their forecast and the report on them. */
-export interface UpkeepStorageGroup
+/** The report on the sizes of a brain. */
+export interface UpkeepStorageGroup extends Pick<
+  typeof import("./storage/report.ts"),
+  "buildStorageReport"
+> {}
+
+/** The sizes of a brain and their forecast, without the report on them. */
+export interface UpkeepStorageSizesGroup
   extends
-    Pick<typeof import("./storage/report.ts"), "buildStorageReport">,
     Pick<typeof import("./storage/forecast.ts"), "STORAGE_FORECAST_TIER" | "forecastStorageUsage">,
     Pick<typeof import("./storage/usage.ts"), "measureStorageUsage"> {}
 
@@ -178,6 +191,18 @@ export interface UpkeepWatchdogGroup extends Pick<
   "runBrainWatchdog"
 > {}
 
+/** The recalled artifacts nobody used, for the recall telemetry. */
+export interface UpkeepDeadWeightGroup extends Pick<
+  typeof import("./dead-weight.ts"),
+  "computeDeadWeight"
+> {}
+
+/** The watermark before which the health advisories stay silent, read and written. */
+export interface UpkeepHealthBaselineGroup extends Pick<
+  typeof import("./health-baseline.ts"),
+  "readHealthBaseline" | "writeHealthBaseline"
+> {}
+
 /** The groups of the handle by name. */
 export interface UpkeepGroups {
   readonly hygieneScan: UpkeepHygieneScanGroup;
@@ -195,23 +220,31 @@ export interface UpkeepGroups {
   readonly payloads: UpkeepPayloadsGroup;
   readonly payloadReach: UpkeepPayloadReachGroup;
   readonly storage: UpkeepStorageGroup;
+  readonly storageSizes: UpkeepStorageSizesGroup;
   readonly admission: UpkeepAdmissionGroup;
   readonly staleDependencies: UpkeepStaleDependenciesGroup;
   readonly sourceRemoval: UpkeepSourceRemovalGroup;
   readonly staleness: UpkeepStalenessGroup;
   readonly vitals: UpkeepVitalsGroup;
   readonly watchdog: UpkeepWatchdogGroup;
+  readonly deadWeight: UpkeepDeadWeightGroup;
+  readonly healthBaseline: UpkeepHealthBaselineGroup;
 }
 
 /** The name of a group of the handle. */
 export type UpkeepGroupName = keyof UpkeepGroups;
 
-type Intersection<U> = (U extends unknown ? (u: U) => void : never) extends (i: infer I) => void
-  ? I
-  : never;
-
-/** The members of several groups in one object. */
-export type UpkeepGroupsOf<K extends UpkeepGroupName> = Intersection<UpkeepGroups[K]>;
+/**
+ * The members of several groups in one object: those of every named group.
+ * A name chosen at run time gives the members of one of its groups only, so
+ * its type is a choice between them, never all of them.
+ */
+export type UpkeepGroupsOf<K extends ReadonlyArray<UpkeepGroupName>> = K extends readonly [
+  infer First extends UpkeepGroupName,
+  ...infer Rest extends ReadonlyArray<UpkeepGroupName>,
+]
+  ? UpkeepGroups[First] & UpkeepGroupsOf<Rest>
+  : unknown;
 
 /** The upkeep handle: one loader per group, and the members of several groups at once. */
 export interface UpkeepHandle {
@@ -230,14 +263,17 @@ export interface UpkeepHandle {
   payloads(): Promise<UpkeepPayloadsGroup>;
   payloadReach(): Promise<UpkeepPayloadReachGroup>;
   storage(): Promise<UpkeepStorageGroup>;
+  storageSizes(): Promise<UpkeepStorageSizesGroup>;
   admission(): Promise<UpkeepAdmissionGroup>;
   staleDependencies(): Promise<UpkeepStaleDependenciesGroup>;
   sourceRemoval(): Promise<UpkeepSourceRemovalGroup>;
   staleness(): Promise<UpkeepStalenessGroup>;
   vitals(): Promise<UpkeepVitalsGroup>;
   watchdog(): Promise<UpkeepWatchdogGroup>;
+  deadWeight(): Promise<UpkeepDeadWeightGroup>;
+  healthBaseline(): Promise<UpkeepHealthBaselineGroup>;
   /** Load the named groups together and return their members in one object. */
-  groups<K extends UpkeepGroupName>(...names: ReadonlyArray<K>): Promise<UpkeepGroupsOf<K>>;
+  groups<K extends ReadonlyArray<UpkeepGroupName>>(...names: K): Promise<UpkeepGroupsOf<K>>;
 }
 
 export function openUpkeep(): UpkeepHandle {
@@ -310,9 +346,11 @@ export function openUpkeep(): UpkeepHandle {
         import("./heal-run.ts"),
       ]);
       return {
+        boardDreamInputs: dreamPassSteps.boardDreamInputs,
         dreamPassHost: dreamPassSteps.dreamPassHost,
         dreamPassHostAtStart: dreamPassSteps.dreamPassHostAtStart,
         dreamPassHostFor: dreamPassSteps.dreamPassHostFor,
+        openDreamPassGroups: dreamPassSteps.openDreamPassGroups,
         runHealEnrichment: healRun.runHealEnrichment,
       };
     },
@@ -322,6 +360,7 @@ export function openUpkeep(): UpkeepHandle {
         import("./maintenance/action-scorer.ts"),
       ]);
       return {
+        MAINTENANCE_COLLECT_POLICY_MEMBERS: collect.MAINTENANCE_COLLECT_POLICY_MEMBERS,
         closedCollectError: collect.closedCollectError,
         collectMaintenanceActions: collect.collectMaintenanceActions,
         operatorSummaryMaintenance: collect.operatorSummaryMaintenance,
@@ -378,6 +417,7 @@ export function openUpkeep(): UpkeepHandle {
         buildPayloadInventory: payloadInventory.buildPayloadInventory,
         collectPayloadGarbage: payloadInventory.collectPayloadGarbage,
         findOversizedContinuityRows: payloadInventory.findOversizedContinuityRows,
+        isNameablePlace: payloadInventory.isNameablePlace,
         outsideReferences: payloadStoreReferences.outsideReferences,
       };
     },
@@ -388,13 +428,17 @@ export function openUpkeep(): UpkeepHandle {
       };
     },
     async storage(): Promise<UpkeepStorageGroup> {
-      const [report, forecast, usage] = await Promise.all([
-        import("./storage/report.ts"),
+      const report = await import("./storage/report.ts");
+      return {
+        buildStorageReport: report.buildStorageReport,
+      };
+    },
+    async storageSizes(): Promise<UpkeepStorageSizesGroup> {
+      const [forecast, usage] = await Promise.all([
         import("./storage/forecast.ts"),
         import("./storage/usage.ts"),
       ]);
       return {
-        buildStorageReport: report.buildStorageReport,
         STORAGE_FORECAST_TIER: forecast.STORAGE_FORECAST_TIER,
         forecastStorageUsage: forecast.forecastStorageUsage,
         measureStorageUsage: usage.measureStorageUsage,
@@ -449,8 +493,21 @@ export function openUpkeep(): UpkeepHandle {
         runBrainWatchdog: watchdog.runBrainWatchdog,
       };
     },
-    async groups<K extends UpkeepGroupName>(
-      ...names: ReadonlyArray<K>
+    async deadWeight(): Promise<UpkeepDeadWeightGroup> {
+      const deadWeight = await import("./dead-weight.ts");
+      return {
+        computeDeadWeight: deadWeight.computeDeadWeight,
+      };
+    },
+    async healthBaseline(): Promise<UpkeepHealthBaselineGroup> {
+      const healthBaseline = await import("./health-baseline.ts");
+      return {
+        readHealthBaseline: healthBaseline.readHealthBaseline,
+        writeHealthBaseline: healthBaseline.writeHealthBaseline,
+      };
+    },
+    async groups<K extends ReadonlyArray<UpkeepGroupName>>(
+      ...names: K
     ): Promise<UpkeepGroupsOf<K>> {
       const loaded = await Promise.all(names.map((name) => handle[name]()));
       return Object.assign({}, ...loaded) as UpkeepGroupsOf<K>;

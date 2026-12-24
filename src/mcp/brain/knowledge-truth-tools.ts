@@ -11,21 +11,19 @@ import { defaultConfigPath } from "../../core/config.ts";
  * registry, which preserves the public KNOWLEDGE_TOOLS surface.
  */
 
-import { absoluteVaultRoot, callerCwd } from "../../core/runtime/connection-context.ts";
+import { absoluteVaultRoot } from "../../core/runtime/index.ts";
+import { callerCwd } from "../../core/runtime/index.ts";
 import { resolveAgentName, resolveDeviceId } from "../../core/config.ts";
 import { listContextPackEvidence } from "../../core/delivery/context-pack-evidence.ts";
 import { listContextPackOutcomes } from "../../core/delivery/context-pack-outcome.ts";
-import { isoSecond } from "../../core/brain/time.ts";
-import { normalizeAgentArgument } from "../../core/agent-identity.ts";
+import { isoSecond } from "../../core/paths/index.ts";
+import { normalizeAgentArgument } from "../../core/paths/index.ts";
 import { lanePath, laneVault } from "./lane-vault.ts";
-import {
-  buildCodegraphReport,
-  type CodegraphReport,
-} from "../../core/project-history/partner/codegraph-report.ts";
+import type { CodegraphReport } from "../../core/project-history/index.ts";
 import { toolPath } from "./device-path.ts";
 import { everyArtifactRefView } from "../../core/brain/artifact-ref-view.ts";
-import { gatedOwnerScopeView } from "../../core/brain/owner-scope-view.ts";
-import { reachView } from "../../core/brain/reach-view.ts";
+import { gatedOwnerScopeView } from "../../core/sources/owner-scope-view.ts";
+import { reachView } from "../../core/sources/reach-view.ts";
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
 import { contextReach, contextVault, openRulePolicy } from "../tool-contract.ts";
@@ -33,7 +31,7 @@ import type { ServerContext } from "../tool-contract.ts";
 import { unknownOperationError } from "../coerce.ts";
 import { vaultRelativeSafe } from "./shared.ts";
 import { resolveTimeBounds } from "./time-bounds.ts";
-import { readableAtContextReachOrUndefined } from "./reach-readable.ts";
+import { pageKeepAtContextReach, readableAtContextReachOrUndefined } from "./reach-readable.ts";
 
 // ----- brain_context_pack (v0.10.15) ---------------------------------------
 
@@ -268,7 +266,7 @@ export async function toolBrainTruth(
           ...(sampleId !== undefined ? { sampleId } : {}),
         },
         {
-          entities: statedClaimEntities(noteRoot),
+          entities: statedClaimEntities(noteRoot, pageKeepAtContextReach(ctx, noteRoot)),
           resolveDeviceId,
           ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
           ...(readable !== undefined ? { readableSource: readable } : {}),
@@ -427,10 +425,12 @@ export async function toolBrainDeadEnds(
  * partner index or the vault - a missing CLI, missing index, or non-Rust
  * project are honest report states, not errors.
  */
-export function toolBrainCodegraphReport(
+export async function toolBrainCodegraphReport(
   ctx: ServerContext,
   _args: Record<string, unknown>,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
+  const { openProjectHistory } = await import("../../core/project-history/index.ts");
+  const { buildCodegraphReport } = await openProjectHistory().codegraph();
   const report = buildCodegraphReport({ cwd: callerCwd(), vault: ctx.vault });
   // The CLI binary, the project and the Cargo manifest are host paths
   // that may sit outside every root the server's egress pass knows (a

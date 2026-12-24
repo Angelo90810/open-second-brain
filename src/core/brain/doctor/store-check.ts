@@ -55,24 +55,21 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-import { TRANSPORT_REACH } from "../../graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../paths/index.ts";
 import {
   STORE_IDENTITY_FILE,
   STORE_PARTITIONS,
   type StorePartition,
-} from "../../store/constants.ts";
+} from "../../store-engine/index.ts";
 import { formatHlc, HLC_MAX_DRIFT_MS, type Hlc } from "../../store-engine/index.ts";
 import { compareCodeUnits } from "../../store/compare.ts";
 import { isDualWriteEnabled, readDualWriteStatus } from "../../store/dual-write.ts";
-import { checkStateDigests } from "../../store/state-digest-check.ts";
+import { checkStateDigests } from "./state-digest.ts";
 import type { DigestFinding } from "../../store/state-digest-compare.ts";
 import type { UnreadableShard } from "../../store/state-digest.ts";
 import { readPartitionView, type PartitionView } from "../../store/partition-view.ts";
-import {
-  HeldPartitionLostError,
-  inspectStore,
-  type StoreInspection,
-} from "../../store/store-open.ts";
+import { HeldPartitionLostError, type StoreInspection } from "../../store-engine/index.ts";
+import { inspectStore } from "../../store/store-open.ts";
 import { isStoreOnly } from "../../store/store-only.ts";
 import { StoreUnavailableError } from "../../store/read/protection-store.ts";
 import { removalBacklog } from "../../store/removal-backlog.ts";
@@ -80,12 +77,13 @@ import { readStoreWriteStatus, storeWriteStatusPath } from "../../store/store-wr
 import {
   dualWriteStatusPath,
   storeRootForbiddenInVault,
-  partitionDir,
   resolveConfiguredStoreRoot,
   StoreRootInsideVaultError,
   type ResolvedStoreRoot,
 } from "../../store/store-paths.ts";
+import { partitionDir } from "../../store-engine/index.ts";
 import { STORE_MISSING_CODE } from "../../paths/index.ts";
+import { returnedRetiredDevices } from "../../store/device-roster.ts";
 import type { DoctorIssue } from "../types.ts";
 import {
   crossPartitionIdIssues,
@@ -98,7 +96,6 @@ import type {
   StoreSideCheckContext,
   StoreSideDoctorCheck,
 } from "./check.ts";
-import { returnedRetiredIssues } from "./device-retire-check.ts";
 import {
   STORE_SHARD_UNREADABLE_CODE,
   storeGapFindings,
@@ -405,6 +402,41 @@ function heldTailFindings(
 }
 
 /**
+ * A retired device wrote a record after its retirement (`o2b store device
+ * retire`). It is on the digest roster again: a machine brought back on
+ * purpose, or a reused device id. Only the user knows which.
+ */
+export const STORE_DEVICE_RETIRED_RETURNED_CODE = "store-device-retired-returned";
+
+/**
+ * One warning per retired device that wrote again, over the partitions
+ * read in full (the retirements live in `shared`, so without it nothing
+ * is reported).
+ */
+function returnedRetiredIssues(
+  shards: ReadonlyMap<StorePartition, PartitionView>,
+  sharedRoot: string,
+): DoctorIssue[] {
+  if (!shards.has("shared")) return [];
+  // Each device's last record and every retirement: all the rule reads.
+  const records = [...shards.values()].flatMap((own) => [
+    ...own.allRetireRecords,
+    ...own.lastByDevice.values(),
+  ]);
+  return returnedRetiredDevices(records).map(({ device, retire, lastRecordMs }) => ({
+    severity: "warning",
+    code: STORE_DEVICE_RETIRED_RETURNED_CODE,
+    path: sharedRoot,
+    message:
+      `device ${device} was retired (record ${retire.id}) and wrote again at ` +
+      `${new Date(lastRecordMs).toISOString()}, so it is on the digest roster again. If the ` +
+      "machine is back on purpose, nothing is wrong (run `o2b brain migrate-store` there if it " +
+      `still keeps the legacy layout); if its id was reused by mistake, give that machine its own device_id and ` +
+      `run \`o2b store device retire ${device}\` again`,
+  }));
+}
+
+/**
  * Whether the caller is below local reach: a wire surface that names its
  * reach (`brain_doctor`) or one that only marks the caller as withheld from
  * private data (`brain_brief view=operator`, `brain_status`, the repair
@@ -419,6 +451,18 @@ export function withholdsPrivate(
     ctx.withholdsPrivate === true ||
     (ctx.reach !== undefined && ctx.reach !== TRANSPORT_REACH.local)
   );
+}
+
+/**
+ * The page rule of a reader below local reach, and none for one at local
+ * reach. A check that compares records or counts them looks for faults in
+ * the whole brain at local reach, the owner gate on included: a fault it
+ * left out there would never be repaired.
+ */
+export function readableBelowLocal(
+  ctx: Pick<DoctorCheckContext, "reach" | "withholdsPrivate" | "readable">,
+): DoctorCheckContext["readable"] {
+  return withholdsPrivate(ctx) ? ctx.readable : undefined;
 }
 
 /**

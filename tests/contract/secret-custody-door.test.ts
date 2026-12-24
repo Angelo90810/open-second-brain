@@ -10,7 +10,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { sourceProgram } from "../helpers/source-program.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
@@ -56,6 +56,7 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     ],
     types: [],
   },
+  "./owner-copy.ts": { values: ["copyOwnerOnly", "ensureOwnerOnlyRoot"], types: [] },
   "./exec.ts": { values: ["runWithSecret", "SecretExecDeniedError"], types: [] },
   "./bundle.ts": {
     values: [
@@ -98,11 +99,10 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     ],
     types: [],
   },
-  "./owner-protection.ts": { values: [], types: ["OwnerProtection"] },
-  "./context.ts": { values: [], types: ["SecretContext", "SecretInvocation"] },
+  "./context.ts": { values: [], types: ["OwnerProtection", "SecretContext", "SecretInvocation"] },
 };
 
-const VALUE_COUNT = 46;
+const VALUE_COUNT = 48;
 const TYPE_COUNT = 3;
 
 /** Names the door keeps private: the raw store read, the exec resolver, a reference name nobody moved for. */
@@ -303,7 +303,7 @@ function compileCases(): Map<string, number[]> {
 }
 
 describe("the door of core/brain/secrets", () => {
-  test("the inventory holds 46 values and 3 types", () => {
+  test("the inventory holds 48 values and 3 types", () => {
     expect([expectedValues.length, expectedTypes.length]).toEqual([VALUE_COUNT, TYPE_COUNT]);
   });
 

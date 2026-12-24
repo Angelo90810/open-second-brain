@@ -26,7 +26,7 @@
  * a module that never starts costs nothing.
  */
 
-import type { PulseWatchService, WatchClock } from "../../pages/pulse/watch.ts";
+import type { PulseWatchService, WatchClock } from "../../pages/index.ts";
 
 /** How the module was asked to run. */
 export type WatchModuleMode = "held" | "auto";
@@ -84,8 +84,14 @@ export function pulseWatchModule(opts: PulseWatchModuleOptions): SharedWatchModu
   };
 
   const run = async (): Promise<WatchModuleState> => {
-    const { openPulseStore } = await import("../../pulse/handler.ts");
-    const opened = openPulseStore(opts.configPath);
+    const { openPulse } = await import("../../pulse/index.ts");
+    const { openPulseStore } = await openPulse().call();
+    const { PULSE_HOST_FACTS, pulseViewOperations } = await (
+      await import("../../maintenance/index.ts")
+    )
+      .openMaintenance()
+      .pulse();
+    const opened = openPulseStore(opts.configPath, PULSE_HOST_FACTS);
     if (opened.store === null) {
       if (opts.mode === "held") {
         throw new WatchModuleConfigError(
@@ -96,33 +102,32 @@ export function pulseWatchModule(opts: PulseWatchModuleOptions): SharedWatchModu
     }
     const store = opened.store;
     if (opts.mode === "auto") {
-      const { pulseWatchAutoOff, pulseWatchUnitInstalled } =
-        await import("../../pages/pulse/watch-unit.ts");
-      const { processDirsEnv } = await import("../../runtime/platform-dirs.ts");
+      const { openPages } = await import("../../pages/index.ts");
+      const { pulseWatchAutoOff, pulseWatchUnitInstalled } = await openPages().unit();
+      const { processDirsEnv } = await import("../../runtime/index.ts");
       if (pulseWatchAutoOff(opts.env)) return off("the machine switch keeps it from starting");
       if (pulseWatchUnitInstalled(processDirsEnv())) {
         return off("the installer's unit runs the service on this machine");
       }
-      const { readPulseWebSettings } = await import("../../pages/pulse/web-settings.ts");
-      const { pulseViewWriterRole } = await import("../../pulse/snapshot.ts");
+      const { readPulseWebSettings } = await openPages().webSettings();
+      const { pulseViewWriterRole } = await openPulse().board();
       let web = true;
       try {
         web = readPulseWebSettings(opts.configPath).enabled;
       } catch {
         // an unreadable config: the default
       }
-      if (!web && pulseViewWriterRole(store) !== true) {
+      if (!web && pulseViewWriterRole(store, await pulseViewOperations()) !== true) {
         return off("this machine neither serves the web page nor writes the Markdown page");
       }
     }
-    const watch = await import("../../pages/pulse/watch.ts");
-    const { PULSE_VIEW_OPERATIONS } = await import("../../maintenance/pulse-operations.ts");
+    const watch = await (await import("../../pages/index.ts")).openPages().watch();
     let started: Awaited<ReturnType<typeof watch.startPulseWatch>>;
     try {
       started = await watch.startPulseWatch(store, {
         configPath: opts.configPath,
         clock: opts.clock ?? watch.SYSTEM_WATCH_CLOCK,
-        view: PULSE_VIEW_OPERATIONS,
+        view: await pulseViewOperations(),
         ...(opts.startIdentity !== undefined ? { startIdentity: opts.startIdentity } : {}),
       });
     } catch (err) {

@@ -30,7 +30,7 @@ import { openSearch } from "../../src/core/search/index.ts";
 import { appendRecord } from "../../src/core/store/appender.ts";
 import { withPrivateShown, withPrivateWithheld } from "../../src/core/store/caller-reach.ts";
 import { LEDGER_ROW_KIND } from "../../src/core/store/constants.ts";
-import { laneEntryInPrivate } from "../../src/core/store/lane-pages.ts";
+import { laneEntryInPrivate } from "../../src/core/store/lane-entry-store.ts";
 import { openStore } from "../../src/core/store/store-open.ts";
 import { makeLaneEnv, type LaneEnv } from "../core/lanes/fixtures/lane-env.ts";
 import {
@@ -45,6 +45,7 @@ import { resolveMarkdownNeutralizeModeForProcess } from "../../src/core/runtime/
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../helpers/host-inputs.ts";
+import { diagnosticHost } from "../helpers/diagnostic-host.ts";
 import { storeRecordPages } from "../../src/core/rules/memory-pages.ts";
 import { searchOperations } from "../helpers/search-ports.ts";
 
@@ -175,6 +176,7 @@ describe("a trigger skipped for a private trigger is not counted", () => {
               protectToOwner: restrictToOwner,
               platformDirsEnv: processDirsEnv(),
               readIndexStamp: attestationIndexStamp,
+              host: diagnosticHost,
               configPath: defaultConfigPath(),
               env: process.env,
               ...options,

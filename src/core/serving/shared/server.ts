@@ -47,13 +47,13 @@ import { lstatSync, renameSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { isAbsolute, resolve } from "node:path";
 
-import { writerSessionKey } from "../../delivery/agent-context/session-identity.ts";
+import { writerSessionKey } from "../../text/index.ts";
 import {
+  type ConnectionContext,
   connectionFrom,
   installConnectionScopedProcess,
   runInConnection,
-  type ConnectionContext,
-} from "../../runtime/connection-context.ts";
+} from "../../runtime/index.ts";
 import {
   ReadSlots,
   SHARED_READ_CONCURRENCY,
@@ -144,8 +144,8 @@ export interface SharedServerOptions {
   readonly setTimer?: (fn: () => void, ms: number) => { cancel(): void };
   /**
    * Serve each accepted connection as a plain descriptor (`./fd-channel.ts`)
-   * rather than through the runtime's socket layer, which wakes the process
-   * every second while any connection is open. Default `true`; `false`
+   * rather than through the runtime's socket layer, which before Bun 1.5
+   * wakes the process every second while any connection is open. Default `true`; `false`
    * keeps every connection on the runtime's socket (tests of that path).
    */
   readonly takeOver?: boolean;

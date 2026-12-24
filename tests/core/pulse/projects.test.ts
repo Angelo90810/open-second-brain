@@ -15,16 +15,16 @@ import { foldPulse, type PulseFold } from "../../../src/core/pulse/fold.ts";
 import { pulseWrite, type PulseCaller } from "../../../src/core/pulse/handler.ts";
 import type { PulseProject } from "../../../src/core/pulse/identity.ts";
 import { proposeLetters } from "../../../src/core/pulse/projects.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { readStreamRecords } from "../../../src/core/store/read/stream-read.ts";
-import { isUlid } from "../../../src/core/store/ulid.ts";
+import { isUlid } from "../../../src/core/store-engine/index.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
 import { at, projectRec, raiseRec, ref } from "./fixtures/records.ts";
 import { repoProject } from "./fixtures/project.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
 import { wordsOutsideLatin } from "../../helpers/unicode-samples.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 describe("proposeLetters", () => {
   test.each([

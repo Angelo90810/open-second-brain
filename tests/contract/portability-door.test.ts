@@ -11,7 +11,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { openPortability } from "../../src/core/brain/portability/index.ts";
 import { PORTABILITY_GROUP_FILES } from "../helpers/portability-groups.ts";
@@ -30,8 +30,12 @@ interface Forwarded {
 
 const INVENTORY: Readonly<Record<string, Forwarded>> = {
   "./bundle.ts": {
-    values: ["BankImportError", "exportBankBundleDetailed", "importBankBundle"],
-    types: ["BankExportPolicy", "BankImportPolicy"],
+    values: ["exportBankBundleDetailed"],
+    types: ["BankExportPolicy"],
+  },
+  "./bundle-import.ts": {
+    values: ["BankImportError", "importBankBundle"],
+    types: ["BankImportPolicy", "BankImportResult"],
   },
   "./export.ts": {
     values: [
@@ -64,7 +68,13 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
       "selectKnowledgePack",
       "uninstallKnowledgePack",
     ],
-    types: ["InstalledPackPort", "KnowledgePackPreview", "PackInstallPolicy", "PackReadPort"],
+    types: [
+      "InstalledPackPort",
+      "KnowledgePackPreview",
+      "PackInstallPolicy",
+      "PackReadPort",
+      "PackUninstallPolicy",
+    ],
   },
   "./okf.ts": {
     values: [
@@ -134,7 +144,7 @@ const KERNEL_NAMES: Readonly<Record<string, ReadonlyArray<string>>> = {
 };
 
 const MEMBER_COUNT = 45;
-const TYPE_COUNT = 18;
+const TYPE_COUNT = 20;
 /** Names only tests take from a module file. */
 const PRIVATE_NAMES = ["probeOriginReach", "stripOkfMachinery"] as const;
 /** The compiler codes of an import of a name a module does not export. */

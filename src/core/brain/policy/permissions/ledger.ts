@@ -26,18 +26,18 @@ import { join } from "node:path";
 
 import { ensureInsideVault } from "../../../path-safety.ts";
 import {
-  JSONL_LEDGER_EXT,
+  DECISIONS_GRAMMAR,
   listShardedFiles,
   mergeShardedRows,
   resolveAppendShardId,
-  shardedFileName,
-  type LedgerShardGrammar,
   type ShardedRow,
 } from "../../ledger-shards.ts";
-import { BRAIN_ROOT_REL } from "../../path-constants.ts";
+import { JSONL_LEDGER_EXT } from "../../path-constants.ts";
+import { shardedFileName } from "../../../paths/index.ts";
+import { BRAIN_ROOT_REL } from "../../../fs/index.ts";
 import { legacyVaultOf } from "../../no-vault.ts";
 import { assertVaultIdentityForWrite } from "../../vault-identity.ts";
-import type { PermissionAction } from "./document.ts";
+import type { PermissionAction } from "../../../paths/index.ts";
 import { readLedgerRows } from "../../../store/read/ledger-rows.ts";
 import { routeWrite } from "../../../store/store-write.ts";
 import { DUAL_WRITE_LEDGERS, ledgerRowRecord } from "../../../store/dual-write-records.ts";
@@ -46,15 +46,11 @@ import { lockDirSync } from "../../../fs-lock.ts";
 /** Month-sharded JSONL root under `Brain/logs/`, beside the idempotency ledger. */
 const DECISIONS_REL = `${BRAIN_ROOT_REL}/logs/decisions`;
 
-/** Shard base: one file per UTC month, per device. */
-const MONTH_BASE = "\\d{4}-\\d{2}";
-const MONTH_RE = new RegExp(`^${MONTH_BASE}$`);
+/** A UTC month, the shard base: one file per month, per device. */
+const MONTH_RE = new RegExp(`^${DECISIONS_GRAMMAR.base}$`);
 
 /** The ledger's file-name layout, handed to the shared shard grammar. */
-export const DECISIONS_GRAMMAR: LedgerShardGrammar = Object.freeze({
-  base: MONTH_BASE,
-  extensions: Object.freeze([JSONL_LEDGER_EXT]),
-});
+export { DECISIONS_GRAMMAR };
 
 /**
  * One durable accountability row. `action` narrows to the permission

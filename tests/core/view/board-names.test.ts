@@ -19,17 +19,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import ts from "typescript";
+import ts from "typescript-api";
 
-import { createNote, CreateNoteError } from "../../../src/core/brain/notes/create-note.ts";
+import { createNote } from "../../../src/core/brain/notes/create-note.ts";
+import { CreateNoteError } from "../../../src/core/paths/index.ts";
 import { folderLifecycle } from "../../../src/core/brain/notes/folder-lifecycle.ts";
-import { NOTE_LIFECYCLE_ACTION } from "../../../src/core/brain/notes/lifecycle.ts";
+import { NOTE_LIFECYCLE_ACTION } from "../../../src/core/paths/index.ts";
 import { applyWriteBatch } from "../../../src/core/brain/notes/write-batch.ts";
-import {
-  boardFamilyNames,
-  isBoardFamilyPath,
-  projectPageName,
-} from "../../../src/core/view/board-names.ts";
+import { openBoard } from "../../../src/core/board/index.ts";
 import {
   VIEW_BOARD_BASE,
   VIEW_BOARD_CARDS_DIR,
@@ -38,12 +35,14 @@ import {
   VIEW_BOARD_PROJECTS_DIR,
   VIEW_DEFAULT_DIR,
   VIEW_TARGET_ENV,
-  VIEW_TEMP_PREFIX,
-} from "../../../src/core/view/constants.ts";
+} from "../../../src/core/paths/index.ts";
+import { VIEW_TEMP_PREFIX } from "../../../src/core/view/constants.ts";
 import { wordsOutsideLatin } from "../../helpers/unicode-samples.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
+
+const { boardFamilyNames, isBoardFamilyPath, projectPageName } = await openBoard().names();
 
 const REPO = join(import.meta.dir, "..", "..", "..");
 const KEY = "a".repeat(12);

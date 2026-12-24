@@ -5,7 +5,7 @@
  * the environment names the brain itself, so a read of the decoy shows too.
  */
 import { readStoreEntities } from "../../../src/core/store/read/store-entities.ts";
-import { TRANSPORT_REACH } from "../../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../../src/core/paths/index.ts";
 import { runCli } from "../../helpers/run-cli.ts";
 import { JSONRPC_VERSION } from "../../../src/core/serving/index.ts";
 import { MCPServer } from "../../../src/mcp/index.ts";
@@ -16,8 +16,6 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import type { DoctorFindings } from "../../../src/core/brain/doctor/check.ts";
-import { dreamQueueCheck } from "../../../src/core/brain/doctor/dream-queue-check.ts";
 import { discoverConfig } from "../../../src/core/config.ts";
 import { queueStatus } from "../../../src/core/dream/queue/status-view.ts";
 import { assertDreamOwner, lookAtDreamOwner } from "../../../src/core/dream/owner/gate.ts";
@@ -30,7 +28,8 @@ import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { openSearch } from "../../../src/core/search/index.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
 import { newUlid } from "../../../src/core/store/ulid.ts";
 import { answerClosedQuestions, approveTopics } from "../../helpers/closed-answers.ts";
 import { buildLaneTasks, dreamDayCheck, runDreamStep } from "../../helpers/dream-assembly.ts";
@@ -43,6 +42,7 @@ import {
   stageDream,
   validateDreamBundle,
 } from "../../helpers/dream-stage.ts";
+import { pass } from "../../helpers/doctor-runs.ts";
 import { testRulePolicy } from "../../helpers/rule-policy.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
 import {
@@ -255,24 +255,12 @@ const ENTRIES: Readonly<Record<string, (brain: Brain) => unknown>> = {
     expect(releases.map((record) => record.agent)).toEqual(["planner"]);
     return report;
   },
-  "the doctor's look at the queue, called by itself": (b) => {
+  "the doctor's look at the queue": (b) => {
     askedStore(b, false);
-    const out: DoctorFindings = { issues: [], uncertain: [] };
-    dreamQueueCheck.run(
-      {
-        policy: testRulePolicy,
-        vault: b.vault,
-        configPath: b.configPath,
-        now: new Date(),
-        dbPath: undefined,
-        withholdsPrivate: false,
-        protectToOwner: restrictToOwner,
-        platformDirsEnv: processDirsEnv(),
-        readIndexStamp: () => null,
-      },
-      out,
+    const out = (pass(b, { now: new Date() }).uncertain ?? []).filter(({ code }) =>
+      code.startsWith("dream-"),
     );
-    expect(out.uncertain.map(({ code }) => code)).toContain("dream-queue-no-executor");
+    expect(out.map(({ code }) => code)).toContain("dream-queue-no-executor");
     return out;
   },
   "the owner role taken, looked at and reported": (b) => {

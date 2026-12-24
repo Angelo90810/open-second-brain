@@ -6,17 +6,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { BRAIN_COMMITMENT_TIER, isCommitmentTier } from "../../../src/core/brain/types.ts";
 import {
-  BRAIN_COMMITMENT_TIER,
   CommitmentError,
-  isCommitmentTier,
   readCommitmentTier,
   validateCommitmentTier,
 } from "../../../src/core/rules/commitment.ts";
 import { regenerateActive } from "../../../src/core/rules/active.ts";
 import { brainActivePath } from "../../../src/core/brain/paths.ts";
 import { parsePreference, writePreference } from "../../../src/core/rules/preference.ts";
-import { recordThesis, showThesis } from "../../../src/core/brain/doctor/health/thesis.ts";
+import { recordThesis, showThesis } from "../../helpers/theses.ts";
 import { recordDecision, showDecision } from "../../../src/core/commitments/decisions/record.ts";
 
 let vault: string;

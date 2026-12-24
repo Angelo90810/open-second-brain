@@ -13,9 +13,10 @@ import { convertPass, dualWritePool } from "../../../src/core/store-migration/co
 import { loadJournal, migrationDir } from "../../../src/core/store-migration/journal.ts";
 import { journalScopeFor } from "../../../src/core/store-migration/backup.ts";
 import { neverHeld } from "../../helpers/held-partitions.ts";
-import { resetFreezeMarkerCache } from "../../../src/core/brain/freeze-marker.ts";
+import { resetFreezeMarkerCache } from "../../../src/core/store/freeze-gate.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
 import { makeMigrationBench, type MigrationBench } from "./fixtures/migration-env.ts";
+import { MIGRATION_HOST } from "../../helpers/store-migration-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -139,6 +140,7 @@ function visits(b: MigrationBench): number {
   const journal = loadJournal(dir, store, scope);
   let n = 0;
   convertPass({
+    preferenceText: MIGRATION_HOST.preferenceText,
     vault: b.vault,
     store,
     vaultId: null,

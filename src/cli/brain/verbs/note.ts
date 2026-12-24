@@ -6,19 +6,14 @@
  */
 
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
-import "../../../core/board/dream-operations.ts";
+import "../../../core/maintenance/board-dream-work.ts";
 import { recordOriginOf } from "../../../core/brain/record-origin.ts";
 import { defaultConfigPath } from "../../../core/config.ts";
 import type { NoteTopicOutcome } from "../../../core/topics/index.ts";
-import {
-  CliError,
-  NO_VAULT_ERROR,
-  normalizeFlagString,
-  ok,
-  okJson,
-  parse,
-  servedOptionalVault,
-} from "../helpers.ts";
+import { CliError } from "../../argparse.ts";
+import { NO_VAULT_ERROR, normalizeFlagString } from "../../helpers.ts";
+import { ok, okJson } from "../../output.ts";
+import { parse, servedOptionalVault } from "../helpers.ts";
 
 const USAGE_ERROR_EXIT = 2;
 

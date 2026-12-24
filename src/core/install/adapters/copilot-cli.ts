@@ -25,12 +25,12 @@
  * words - see the note that used to be blanket in `_json-mcp.ts`.
  */
 
-import { callerSpawnEnv } from "../../runtime/connection-context.ts";
+import { callerSpawnEnv } from "../../runtime/index.ts";
+import { INSTALL_TARGET_ID } from "../../paths/index.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { HOST_FILE_WRITE, atomicWriteFileSync, hostFileExists } from "../../fs-atomic.ts";
-import { INSTALL_TARGET_ID } from "../../runtime/host-facts.ts";
 import {
   handshakeNote,
   hostProbeEnvironment,
@@ -40,8 +40,7 @@ import {
   probeRefutes,
 } from "../host-probe.ts";
 import { mergeMcpServers, removeMcpServers, O2B_KEY_FULL, O2B_KEY_WRITER } from "../json-merge.ts";
-import { payloadForHost } from "../payload-host.ts";
-import { expectedPayloadFromEnv, payloadKeyEquals } from "../payload-equals.ts";
+import { expectedPayloadFromEnv, payloadForHost, payloadKeyEquals } from "../payload-host.ts";
 import { assertManifestWritable, recordEntry, readManifest, removeEntry } from "../manifest.ts";
 import { defaultRegistry } from "../registry.ts";
 import {
@@ -520,10 +519,11 @@ export const copilotCliAdapter: InstallAdapter = {
         fix_hint: "o2b install --target copilot-cli --apply",
       };
     }
+    // Outside the try: a setting that cannot be read is no fault of the file.
+    const expected = expectedPayloadFromEnv(env, TARGET);
     try {
       const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
       const block = (parsed["mcpServers"] ?? {}) as Record<string, unknown>;
-      const expected = expectedPayloadFromEnv(env, TARGET);
       if (
         payloadKeyEquals(
           block[O2B_KEY_FULL] as Record<string, unknown> | undefined,

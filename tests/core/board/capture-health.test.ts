@@ -16,18 +16,19 @@ import * as fs from "node:fs";
 import { chmodSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { OWN_STORE } from "../../helpers/own-store.ts";
 import { captureHealth } from "../../../src/core/board/capture-health.ts";
 import { BOARD_STREAM } from "../../../src/core/board/constants.ts";
 import * as boardRead from "../../../src/core/board/read.ts";
 import { setBrainSetting } from "../../../src/core/brain/policy/settings-write.ts";
 import * as streamRead from "../../../src/core/store/read/stream-read.ts";
-import { TRANSPORT_REACH } from "../../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../../src/core/paths/index.ts";
 import { withPrivateWithheld } from "../../../src/core/store/caller-reach.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
 import { newCardId } from "../../../src/core/board/records.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
 import { BOARD_CONTRACT_SEGMENT } from "../../../src/mcp/instruction-segments.ts";
-import { buildReminder, KNOWN_RUNTIME_TARGETS } from "../../../src/core/identity-reminder.ts";
+import { buildReminder, KNOWN_RUNTIME_TARGETS } from "../../../src/openclaw/identity-reminder.ts";
 import { CHMOD_CANNOT_DENY } from "../../helpers/platform.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
 import { DAY, humanContext, ok } from "./fixtures/actions.ts";
@@ -54,7 +55,7 @@ function setup(prefix: string, options: Parameters<typeof makeStoreEnv>[1] = {})
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const local = (now = new Date()) => ({ reach: TRANSPORT_REACH.local, now });
+const local = (now = new Date()) => ({ source: OWN_STORE, reach: TRANSPORT_REACH.local, now });
 
 /** One capture of a next step titled with the marker, `ago` ms before now. */
 function captureAgo(ago: number, title = `${MARKER} ship the beta`): number {
@@ -226,7 +227,11 @@ describe("capture health (WP10 10.4)", () => {
     let calls: number[];
     try {
       answers = [
-        captureHealth(e.vault, { reach: TRANSPORT_REACH.remote, now: new Date() }),
+        captureHealth(e.vault, {
+          source: OWN_STORE,
+          reach: TRANSPORT_REACH.remote,
+          now: new Date(),
+        }),
         withPrivateWithheld(true, () => captureHealth(e.vault, local())),
       ];
       calls = [...watched, ...files].map((spy) => spy.mock.calls.length);

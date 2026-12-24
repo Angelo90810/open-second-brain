@@ -69,12 +69,15 @@ extern char **environ;
 
 #define PROTOCOL 1
 #define LINE_MAX_BYTES (1024 * 1024)
+/* The longest hello the server reads (SHARED_HELLO_MAX_BYTES in
+   src/core/serving/shared/protocol.ts; a test holds the two equal). */
+#define HELLO_MAX_BYTES (1024 * 1024)
 #define HELLO_REPLY_MS 10000
 #define RECONNECTS 3
 
 /*
  * Variables that name one session, its agent or its secret, never the shared
- * process (SHARED_SESSION_ONLY_ENV in src/core/runtime/session-only-env.ts; a test holds
+ * process (SHARED_SESSION_ONLY_ENV in src/core/runtime/connection-context.ts; a test holds
  * the two lists equal): removed from the environment the shared process starts
  * with, so the first session's identity is not the process's own.
  */
@@ -456,7 +459,8 @@ static int reach_shared(const char **why) {
 
 /* ---------- the hello ---------- */
 
-static int send_hello(int s) {
+/* The hello line of this session into `out`, newline included: 0, or -1. */
+static int build_hello(buf_t *out) {
   buf_t b = {0};
   char cwd[4096];
   if (!getcwd(cwd, sizeof cwd)) return -1;
@@ -484,12 +488,24 @@ static int send_hello(int s) {
     first = 0;
   }
   bad = bad || buf_str(&b, "}}\n");
-  int rc = bad ? -1 : write_all(s, b.data, b.len);
-  free(b.data);
-  return rc;
+  if (bad) {
+    free(b.data);
+    return -1;
+  }
+  *out = b;
+  return 0;
 }
 
-/* Read one line from `s` within `ms`; 0 and the line, or -1. Bytes after it are kept in `rest`. */
+/* What a wait for a line ends with besides 0 and -1: the peer hung up first. */
+#define PEER_CLOSED (-2)
+
+/* Whether the error of a read or a write says that the peer is gone. */
+static int peer_gone(int err) { return err == EPIPE || err == ECONNRESET || err == ENOTCONN; }
+
+/*
+ * Read one line from `s` within `ms`: 0 and the line, PEER_CLOSED when the peer
+ * hung up before it, or -1. Bytes after it are kept in `rest`.
+ */
 static int read_line(int s, buf_t *line, buf_t *rest, long ms) {
   long deadline = now_ms() + ms;
   char chunk[65536];
@@ -511,19 +527,24 @@ static int read_line(int s, buf_t *line, buf_t *rest, long ms) {
     if (r <= 0) return -1;
     ssize_t n = read(s, chunk, sizeof chunk);
     if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return -1;
+    if (n == 0 || (n < 0 && peer_gone(errno))) return PEER_CLOSED;
+    if (n < 0) return -1;
     if (buf_add(line, chunk, (size_t)n)) return -1;
   }
 }
 
-/* 0: welcomed (bytes after the reply in `rest`); 1: refused (message in `why_buf`); -1: broken. */
-static int handshake(int s, buf_t *rest, char *why_buf, size_t why_len) {
-  if (send_hello(s) != 0) return -1;
+/*
+ * 0: welcomed (bytes after the reply in `rest`); 1: refused (message in
+ * `why_buf`); PEER_CLOSED: the peer hung up without an answer; -1: broken.
+ */
+static int handshake(int s, const buf_t *hello, buf_t *rest, char *why_buf, size_t why_len) {
+  errno = 0;
+  if (write_all(s, hello->data, hello->len) != 0) return peer_gone(errno) ? PEER_CLOSED : -1;
   buf_t line = {0};
   int rc = read_line(s, &line, rest, HELLO_REPLY_MS);
   if (rc != 0) {
     free(line.data);
-    return -1;
+    return rc;
   }
   int out;
   if (strstr(line.data, "\"o2b_welcome\"")) {
@@ -534,6 +555,53 @@ static int handshake(int s, buf_t *rest, char *why_buf, size_t why_len) {
   }
   free(line.data);
   return out;
+}
+
+/*
+ * A welcomed connection to the shared process (bytes after its reply in
+ * `rest`), or -1 with the reason in `why_buf`. A peer that hangs up on the
+ * hello is a process that is ending: the kernel closes the connections of a
+ * killed process one by one, so its listening socket can take one more
+ * connection after the session's own broke. That is no answer about the next
+ * process, so the connection is tried again within the start budget, and
+ * starts one when nothing listens any more. A refusal and a silent server are
+ * answers, and are not asked again. A hello longer than the server reads is
+ * never sent: every server would hang up on it, so no wait changes that.
+ */
+static int open_shared(buf_t *rest, char *why_buf, size_t why_len) {
+  long deadline = now_ms() + start_budget_ms();
+  buf_t hello = {0};
+  if (build_hello(&hello) != 0) {
+    snprintf(why_buf, why_len, "the hello of this session cannot be written");
+    return -1;
+  }
+  int s = -1;
+  if (hello.len > HELLO_MAX_BYTES) {
+    snprintf(why_buf, why_len,
+             "the environment of this session is larger than the shared server reads");
+    free(hello.data);
+    return -1;
+  }
+  for (;;) {
+    const char *why = NULL;
+    s = reach_shared(&why);
+    if (s < 0) {
+      snprintf(why_buf, why_len, "%s", why);
+      break;
+    }
+    int h = handshake(s, &hello, rest, why_buf, why_len);
+    if (h == 0) break;
+    close(s);
+    s = -1;
+    rest->len = 0; /* nothing a refusing peer sent reaches the next server */
+    if (h != PEER_CLOSED || now_ms() >= deadline) {
+      if (h <= 0) snprintf(why_buf, why_len, "the shared server did not answer the hello");
+      break;
+    }
+    sleep_ms(20);
+  }
+  free(hello.data);
+  return s;
 }
 
 /* ---------- the copy ---------- */
@@ -734,53 +802,57 @@ static int spawn_own_child(void) {
 }
 
 /*
+ * Send the session's cached handshake to the new upstream `s` and drop its
+ * answer (bytes after it stay in `rest`): 0, PEER_CLOSED when the peer hung up
+ * meanwhile, or -1.
+ */
+static int replay(int s, buf_t *rest) {
+  if (!g_init.len) return 0;
+  errno = 0;
+  if (write_all(s, g_init.data, g_init.len) != 0) return peer_gone(errno) ? PEER_CLOSED : -1;
+  /* The answer to the replayed initialize is the first line back. */
+  buf_t line = *rest;
+  *rest = (buf_t){0};
+  int rc = read_line(s, &line, rest, 30000);
+  free(line.data);
+  if (rc != 0) return rc;
+  errno = 0;
+  if (g_inited.len && write_all(s, g_inited.data, g_inited.len) != 0) {
+    return peer_gone(errno) ? PEER_CLOSED : -1;
+  }
+  return 0;
+}
+
+/*
  * After a break: a new upstream with the handshake replayed and its answer
- * dropped; -1 when none could be made.
+ * dropped; -1 when none could be made. A shared process that hangs up between
+ * its welcome and that answer is one that is ending, as in open_shared: the
+ * next one is asked within the start budget, and after it a server of the
+ * session's own.
  */
 static int reconnect(void) {
   /* A server of this session's own that ended is reaped here. */
   while (waitpid(-1, NULL, WNOHANG) > 0) {
   }
-  const char *why = NULL;
-  int s = reach_shared(&why);
-  buf_t rest = {0};
-  char refusal[512];
-  if (s >= 0) {
-    int h = handshake(s, &rest, refusal, sizeof refusal);
-    if (h != 0) {
-      close(s);
-      s = -1;
-      rest.len = 0; /* nothing a refusing peer sent reaches the next server */
+  long deadline = now_ms() + start_budget_ms();
+  for (int again = 0;; again = 1) {
+    buf_t rest = {0};
+    char why[512];
+    int s = again && now_ms() >= deadline ? -1 : open_shared(&rest, why, sizeof why);
+    int own = s < 0;
+    if (own) {
+      note("the shared server cannot be reached; continuing with a server of this session's own");
+      s = spawn_own_child();
+      if (s < 0) return -1;
     }
+    int rc = replay(s, &rest);
+    if (rc == 0 && rest.len && from_server(rest.data, rest.len) != 0) rc = -1;
+    free(rest.data);
+    if (rc == 0) return s;
+    close(s);
+    if (own || rc != PEER_CLOSED) return -1;
+    sleep_ms(20);
   }
-  if (s < 0) {
-    note("the shared server cannot be reached; continuing with a server of this session's own");
-    s = spawn_own_child();
-    if (s < 0) return -1;
-  }
-  if (g_init.len) {
-    if (write_all(s, g_init.data, g_init.len) != 0) goto broken;
-    /* The answer to the replayed initialize is the first line back; drop it. */
-    buf_t line = {0};
-    buf_t more = rest;
-    rest.data = NULL;
-    rest.len = rest.cap = 0;
-    if (more.len) buf_add(&line, more.data, more.len);
-    free(more.data);
-    if (read_line(s, &line, &rest, 30000) != 0) {
-      free(line.data);
-      goto broken;
-    }
-    free(line.data);
-    if (g_inited.len && write_all(s, g_inited.data, g_inited.len) != 0) goto broken;
-  }
-  if (rest.len && from_server(rest.data, rest.len) != 0) goto broken;
-  free(rest.data);
-  return s;
-broken:
-  free(rest.data);
-  close(s);
-  return -1;
 }
 
 /* Bytes of each direction since its last whole line. */
@@ -903,15 +975,10 @@ int main(int argc, char **argv) {
   const char *passphrase = getenv("OPEN_SECOND_BRAIN_SECRETS_PASSPHRASE");
   if (passphrase && passphrase[0]) run_own_server("the session carries the secret store's passphrase");
   if (derive_paths(1, &why) != 0) run_own_server(why);
-  int s = reach_shared(&why);
-  if (s < 0) run_own_server(why);
   buf_t rest = {0};
   char refusal[512];
-  int h = handshake(s, &rest, refusal, sizeof refusal);
-  if (h != 0) {
-    close(s);
-    run_own_server(h > 0 ? refusal : "the shared server did not answer the hello");
-  }
+  int s = open_shared(&rest, refusal, sizeof refusal);
+  if (s < 0) run_own_server(refusal);
   if (rest.len && from_server(rest.data, rest.len) != 0) return 0;
   free(rest.data);
   return copy_loop(s);

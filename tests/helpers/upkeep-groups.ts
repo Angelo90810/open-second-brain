@@ -36,14 +36,17 @@ export const UPKEEP_GROUPS: Readonly<
   },
   dreamSteps: {
     "./maintenance/dream-pass-steps.ts": [
+      "boardDreamInputs",
       "dreamPassHost",
       "dreamPassHostAtStart",
       "dreamPassHostFor",
+      "openDreamPassGroups",
     ],
     "./heal-run.ts": ["runHealEnrichment"],
   },
   actions: {
     "./maintenance/collect.ts": [
+      "MAINTENANCE_COLLECT_POLICY_MEMBERS",
       "closedCollectError",
       "collectMaintenanceActions",
       "operatorSummaryMaintenance",
@@ -80,6 +83,7 @@ export const UPKEEP_GROUPS: Readonly<
       "buildPayloadInventory",
       "collectPayloadGarbage",
       "findOversizedContinuityRows",
+      "isNameablePlace",
     ],
     "./payload-store-references.ts": ["outsideReferences"],
   },
@@ -88,6 +92,8 @@ export const UPKEEP_GROUPS: Readonly<
   },
   storage: {
     "./storage/report.ts": ["buildStorageReport"],
+  },
+  storageSizes: {
     "./storage/forecast.ts": ["STORAGE_FORECAST_TIER", "forecastStorageUsage"],
     "./storage/usage.ts": ["measureStorageUsage"],
   },
@@ -112,6 +118,12 @@ export const UPKEEP_GROUPS: Readonly<
   vitals: {
     "./vitals.ts": ["computeVaultVitals"],
   },
+  healthBaseline: {
+    "./health-baseline.ts": ["readHealthBaseline", "writeHealthBaseline"],
+  },
+  deadWeight: {
+    "./dead-weight.ts": ["computeDeadWeight"],
+  },
   watchdog: {
     "./watchdog.ts": ["runBrainWatchdog"],
   },
@@ -120,11 +132,19 @@ export const UPKEEP_GROUPS: Readonly<
 /** The types the door forwards, by the file that declares them. */
 export const UPKEEP_TYPES: Readonly<Record<string, ReadonlyArray<string>>> = {
   "./hygiene/detectors/capture-scope.ts": ["ArchiveStampAudit"],
-  "./hygiene/types.ts": ["HygieneFinding", "HygieneScanReport", "HygieneSeverity"],
+  "./hygiene/types.ts": [
+    "HygieneFinding",
+    "HygieneScanReport",
+    "HygieneSeverity",
+    "RecompileEntry",
+    "RecompilePlan",
+    "RecompileResult",
+  ],
   "./hygiene/stale-dependency-join.ts": ["StaleDependencyRow"],
   "./maintenance/action-scorer.ts": ["ActionInputs"],
   "./maintenance/collect.ts": ["MaintenanceCollectPolicy"],
   "./maintenance/lane-tasks.ts": ["LaneTaskBuildOptions"],
+  "./maintenance/dream-pass-steps.ts": ["DreamPassMigration"],
   "./maintenance/lane.ts": ["DailyWindow", "LaneTaskId", "MaintenanceTaskResult"],
   "./maintenance/relink-anchors-task.ts": ["RelinkAnchorsReport"],
   "./dead-letter-recovery.ts": ["DeadLetterRecoveryItemVerdict", "StagedSignalsPort"],

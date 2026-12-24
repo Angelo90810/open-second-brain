@@ -81,54 +81,70 @@ import { join } from "node:path";
 import { resolveLockWaitBudgetMs } from "../brain/sync-lockfile.ts";
 import { renameWithRetry } from "../fs-atomic.ts";
 import { abandonDirLockSync } from "../fs-lock.ts";
-import { requireViewTargetHost, type ViewTargetHost } from "../paths/index.ts";
+import {
+  destinationRefused as stateDestinationRefused,
+  requirePolicyOperations,
+  requireViewTargetHost,
+  type ViewTargetHost,
+} from "../paths/index.ts";
 import { privateWithheld } from "../store/caller-reach.ts";
-import type { StorePartition } from "../store/constants.ts";
+import type { StorePartition } from "../store-engine/index.ts";
 import {
   BOARD_HTML_LOCK_MARK,
   boardHtmlLockTarget,
   removeBoardHtml,
   takeBoardHtmlLock,
 } from "../store/partition-leave.ts";
+import { heldPartitionsChecked } from "../store/store-open.ts";
+import { HeldPartitionLostError } from "../store-engine/index.ts";
+import type { StoreDescriptor } from "../store-engine/index.ts";
 import {
-  heldPartitionsChecked,
-  HeldPartitionLostError,
-  type StoreHandle,
-} from "../store/store-open.ts";
-import {
+  BOARD_HTML_REL,
   BOARD_HTML_LOCK_REL,
   BOARD_HTML_STAGE_REL,
   BOARD_HTML_STAMP_REL,
 } from "../store/store-paths.ts";
-import { REFUSAL_LOCAL_ONLY, REFUSAL_NEEDS_PRIVATE } from "../board/constants.ts";
+import type {
+  BoardSlice,
+  BoardHtmlPublication,
+  BoardHtmlPublish,
+  BoardHtmlPublishOptions,
+  BoardPages,
+  HtmlStamp,
+  BoardReadContext,
+  BoardShowRequest,
+  BoardTopicFold,
+} from "../board/index.ts";
 import {
+  BOARD_SLICES,
   NEVER_OPENED,
   REFUSAL_HTML_REFUSED,
-  type BoardHtmlPublication,
-  type BoardHtmlPublish,
-  type BoardHtmlPublishOptions,
-  type BoardPages,
-  type HtmlStamp,
-} from "../board/board-pages.ts";
+  REFUSAL_LOCAL_ONLY,
+  REFUSAL_NEEDS_PRIVATE,
+  openBoard,
+} from "../board/index.ts";
 import { noDesktopReason } from "./desktop.ts";
-import { boardHtmlPath } from "./html-paths.ts";
 import { openerProgram, openTarget } from "./opener.ts";
-import { boardHeld } from "../board/read.ts";
 import { renderBoardHtml } from "./render-html.ts";
-import { destinationRefused as stateDestinationRefused } from "../board/state-destination.ts";
-import {
-  levelSelector,
-  parseBoardLevel,
-  showBoardAnswer,
-  type BoardReadContext,
-  type BoardShowRequest,
-} from "../board/show-answer.ts";
-import { BOARD_SLICES, type BoardSlice } from "../board/slices.ts";
+
+// The publisher is synchronous, so its reads of the board are loaded with
+// this file, through the door of the board.
+const { boardHeld, boardTopicFoldOf, levelSelector, parseBoardLevel, showBoardAnswer } =
+  await openBoard().page();
+
+/**
+ * The page of a store's device state, as the door gives it to the callers
+ * that look for the page alone; the file of the opener loads this one, so
+ * nothing here imports it.
+ */
+function boardHtmlPath(store: { readonly deviceStateDir: string }): string {
+  return join(store.deviceStateDir, BOARD_HTML_REL);
+}
 
 export { NEVER_OPENED, REFUSAL_HTML_REFUSED };
 export type { BoardHtmlPublication, BoardHtmlPublish, BoardHtmlPublishOptions, HtmlStamp };
 
-function stampPath(store: StoreHandle): string {
+function stampPath(store: StoreDescriptor): string {
   return join(store.deviceStateDir, BOARD_HTML_STAMP_REL);
 }
 
@@ -154,7 +170,7 @@ function parseStamp(text: string): HtmlStamp | null {
 }
 
 /** The stamp the publisher last wrote on `store`; `null` when there is none or it cannot be read. */
-export function readHtmlStamp(store: StoreHandle): HtmlStamp | null {
+export function readHtmlStamp(store: StoreDescriptor): HtmlStamp | null {
   try {
     return parseStamp(readFileSync(stampPath(store), "utf8"));
   } catch {
@@ -168,7 +184,7 @@ export function readHtmlStamp(store: StoreHandle): HtmlStamp | null {
  * the page nor the stamp is then written (closure review of WP18, finding 5).
  */
 export function boardStateRefused(
-  store: StoreHandle,
+  store: StoreDescriptor,
   vault: string | null,
   configPath: string | undefined,
   viewTargets: ViewTargetHost,
@@ -184,13 +200,13 @@ export function boardStateRefused(
 
 /**
  * Whether the board's state folder lies in the vault, the store or the view
- * folder, links followed: the rule of `state-destination.ts`, asked for a
+ * folder, links followed: the rule of `core/paths/destination-refusal.ts`, asked for a
  * store handle (the page and its stamp are refused there; closure review of
  * WP18, finding 5).
  */
 function destinationRefused(
   dir: string,
-  store: StoreHandle,
+  store: StoreDescriptor,
   vault: string | null,
   configPath: string | undefined,
   viewTargets: ViewTargetHost,
@@ -342,7 +358,7 @@ function freshStage(stageRoot: string): void {
  * bounds the whole publication on the caller's clock.
  */
 export function publishBoardHtml(
-  store: StoreHandle,
+  store: StoreDescriptor,
   vault: string | null,
   publish: BoardHtmlPublish,
   options: BoardHtmlPublishOptions = {},
@@ -450,7 +466,7 @@ export function publishBoardHtml(
  * review of WP18, finding 5); the folder is made with the publisher's mode.
  */
 export function updateHtmlStamp(
-  store: StoreHandle,
+  store: StoreDescriptor,
   vault: string | null,
   change: (stamp: HtmlStamp | null) => HtmlStamp | null,
   options: {
@@ -504,8 +520,19 @@ function sameBoard(stamp: HtmlStamp, request: BoardShowRequest): boolean {
 }
 
 /** The context of this machine's own rewrite: its whole local board, at local reach. */
-function machineContext(nowMs: number): BoardReadContext {
-  return { readable: () => true, now: new Date(nowMs), project: null, captureProject: null };
+function machineContext(
+  nowMs: number,
+  configPath: string | undefined,
+  foldTopics: BoardTopicFold["foldTopics"],
+): BoardReadContext {
+  return {
+    readable: () => true,
+    now: new Date(nowMs),
+    project: null,
+    captureProject: null,
+    configPath,
+    foldTopics,
+  };
 }
 
 /** The level and slice of `stamp`; the common board for a stamp that names none this build reads. */
@@ -528,26 +555,28 @@ function stampedRequest(stamp: HtmlStamp | null): BoardShowRequest {
  * before anything is read.
  */
 export function refreshBoardHtml(
-  store: StoreHandle,
+  store: StoreDescriptor,
   vault: string | null,
   nowMs: number,
-  options: BoardHtmlPublishOptions & {
-    readonly configPath?: string;
-    readonly view: ViewTargetHost;
-  },
+  options: BoardHtmlPublishOptions &
+    BoardTopicFold & {
+      readonly configPath?: string;
+      readonly view: ViewTargetHost;
+    },
 ): BoardHtmlPublication | null {
   const view = requireViewTargetHost(options.view, "refreshBoardHtml");
+  requirePolicyOperations(options, ["foldTopics"], "refreshBoardHtml");
   try {
     if (privateWithheld() || !boardHeld(store)) return null;
     const page = boardHtmlPath(store);
     if (!existsSync(page)) return null;
-    const { configPath, view: _view, ...bounds } = options;
+    const { configPath, foldTopics, view: _view, ...bounds } = options;
     return publishBoardHtml(
       store,
       vault,
       {
         ...stampedRequest(readHtmlStamp(store)),
-        context: machineContext(nowMs),
+        context: machineContext(nowMs, configPath, foldTopics),
         view,
         ...(configPath !== undefined ? { configPath } : {}),
         // The board the stamp read inside the lock names (ruling 4).
@@ -580,7 +609,7 @@ export function refreshBoardHtml(
  */
 export function showWithPage(
   vault: string | null,
-  store: StoreHandle,
+  store: StoreDescriptor,
   request: BoardShowRequest,
   context: BoardReadContext,
   configPath: string | undefined,
@@ -611,6 +640,7 @@ export function showWithPage(
   if (present) {
     refreshBoardHtml(store, vault, context.now.getTime(), {
       ...(configPath !== undefined ? { configPath } : {}),
+      foldTopics: boardTopicFoldOf(context),
       view,
     });
   }

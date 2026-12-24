@@ -10,8 +10,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import type { DoctorFindings } from "../../../../src/core/brain/doctor/check.ts";
-import { dreamOwnerCheck } from "../../../../src/core/brain/doctor/dream-owner-check.ts";
 import { maintainDreamOwner } from "../../../../src/core/dream/owner/gate.ts";
 import {
   claimDreamOwner,
@@ -21,13 +19,14 @@ import {
   releaseIfRequested,
   takeDreamOwner,
 } from "../../../../src/core/dream/owner/owner.ts";
-import { TRANSPORT_REACH } from "../../../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../../../src/core/paths/index.ts";
 import { JSONRPC_VERSION } from "../../../../src/core/serving/index.ts";
 import { readStreamRecords } from "../../../../src/core/store/read/stream-read.ts";
 import { addQuarantine } from "../../../../src/core/store/shard-quarantine-write.ts";
 import { lineSha256At } from "../../../../src/core/store/shard-quarantine.ts";
 import { openStore } from "../../../../src/core/store/store-open.ts";
 import { MCPServer } from "../../../../src/mcp/index.ts";
+import { pass } from "../../../helpers/doctor-runs.ts";
 import {
   makeDreamReplayFixture,
   type DreamReplayFixture,
@@ -130,14 +129,8 @@ describe("a release whose coverage cannot be read whole", () => {
     expect(status.stdout).toContain(WAY_OUT);
     const json = await runCli(["dream", "owner", "--json", "--config", f.configPath]);
     expect(JSON.parse(json.stdout).release_blocked).toContain(SHARD);
-    const out: DoctorFindings = { issues: [], uncertain: [] };
-    dreamOwnerCheck.run(
-      { vault: f.vault, configPath: f.configPath, policy: testRulePolicy } as never,
-      out,
-    );
-    expect(out.uncertain.find((entry) => entry.code === "dream-owner-pending")?.message).toContain(
-      SHARD,
-    );
+    const pending = pass(f).uncertain?.find((entry) => entry.code === "dream-owner-pending");
+    expect(pending?.message).toContain(SHARD);
     expect(releases()).toEqual([]);
 
     writeFileSync(shard, whole);

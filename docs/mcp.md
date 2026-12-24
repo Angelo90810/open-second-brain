@@ -1158,7 +1158,10 @@ writes is the stdio payload above (`o2b mcp --vault ...`), which presents no
 credential, so the bootstrapped harness keeps its config-derived identity
 and the minted token changes nothing for it. The material authenticates
 HTTP MCP clients an operator configures by hand (`Authorization: Bearer` or
-`X-API-Key`) - the bootstrap output says the same beside every mint, and
+`X-API-Key`), and the Hermes memory provider when it is pointed at a shared
+server (see "One shared brain server" in
+[`install/hermes.md`](../install/hermes.md)) - the bootstrap output says the
+same beside every mint, and
 `o2b bootstrap --remove <target>` tears a provision down again (adapter
 uninstall, token revoked, receipt entry dropped).
 
@@ -1477,7 +1480,12 @@ once, and starts no shared process. Otherwise the forwarder:
    session's identity and the host's pipes stay with that session;
 3. sends a hello: protocol number, installed version, code root, the
    launcher's argv, its working folder and its whole environment, and
-   reads one line back;
+   reads one line back. A process that hangs up without an answer is one
+   that is ending: the forwarder connects again, within the bound of
+   step 2, and starts the next process when nothing listens any more. A
+   hello longer than the 1 MiB the process reads is never sent, since every
+   process would hang up on it: the session runs as a process of its own
+   at once;
 4. copies whole lines both ways, noting each request the session sends
    (a top-level `id`, a JSON number or string, and a top-level `method`;
    nested members and a line that is no JSON object are never taken for
@@ -1638,8 +1646,9 @@ Measured on Linux with Bun 1.4.5 (temp config and store, 120 s windows):
 while the runtime holds a connected socket of its own (`node:net` and
 `Bun.listen` alike) its event loop arms a 1 s and a 4 s housekeeping
 timer, which kept an idle shared process with one session at about 200
-wakeups a minute; a listening socket alone costs none. So the process
-takes each accepted connection over after its hello: it duplicates the
+wakeups a minute; a listening socket alone costs none. Bun 1.5.0 arms no
+such timer for an idle connection, but older versions stay supported. So
+the process takes each accepted connection over after its hello: it duplicates the
 descriptor (`dup`), lets the runtime close its socket object, and serves
 the duplicate with `Bun.file(fd).stream()` for reading and `node:fs`
 writes (an `EAGAIN` retry timer exists only while a write is blocked).
@@ -2863,8 +2872,10 @@ records, one for each recorded change in call order, with human authority
 and the agent's name, are appended after the call's board records; a
 name another device set since the call was planned answers
 `already_recorded` there, and the rest of the call's names are still
-appended; when that append fails the answer carries `name_warning` and
-the board records stand. The server reads the session's log only for a write
+appended; when that append fails after a board record of the call was
+written the answer carries `name_warning` and
+the board records stand, and with no such record the call fails or is
+refused and records nothing. The server reads the session's log only for a write
 that holds a `name` or a `rename` change. Like `pulse.project_order`, the
 setting is operator-only and the fold rejects every record of it that
 another authority wrote.
@@ -3158,10 +3169,26 @@ and every other command pass with no output. Not seen, and held by the
 instructions: a script file that runs the verb, an alias or a shell
 function, the binary held together with more words of the command in
 one variable or produced with them by one expansion, a computed program
-that is a Windows shell, and a runtime or launcher the
-matcher does not list; a line of a here-document that starts with the
-verb is denied even as data. A subagent's
-start context carries one line telling it not to write the board. Per
+that ends in the name of another file (`$D/run.sh view accept`), a computed
+program that is a Windows shell, a runtime or launcher the
+matcher does not list, and a verb whose every word is
+computed while the command speaks of it in none of the ways below
+(`"$O" "$V" "$S" page` with values from the environment, a file, an earlier
+command, another variable or a program that makes them, as in `V=$W` and
+`V=$(echo view)`, or a word cut into pieces that each stand in a default
+of their own inside one value, and so a loop that
+reads the words from a list, `while read -r v s; do "$RUN" $v $s page; done
+< list`). Such a row is refused when the command names `o2b`, its entry file, its package, a
+setting of the owner or a word for each place after the binary; when it
+gives the variable in one of those places its word, whole or in pieces
+(`V=view`, a default that is assigned as in `${V:=view}`); when the
+program's variable has `o2b` in its name (`$O2B_BIN`, not `$BIN`); or when a word of it cannot be read with certainty. Denied
+though they may be harmless: a line of a here-document that starts with the
+verb, even as data, and a command too long or nested too deeply to be
+judged in time, with that reason. The answer of a refusal names the words
+that were read as the verb and their line: words of the verb and names of
+variables that are whole words, and no other text of the command.
+A subagent's start context carries one line telling it not to write the board. Per
 host: Claude Code runs the gate for both cases; the generated Codex hook
 file carries it for `exec_command` and `shell`, though whether Codex
 reports and honours those calls is not established; grok runs it in its
@@ -4831,7 +4858,13 @@ format characters), when it contains NUL, or when it exceeds the cap.
 - Since v1.70.0 `brain_doctor` with `repair` runs the checks behind its
   plan over the pages and records the caller can read, so below local
   reach the `unfixable` counts (the removed-tool cap, the concept gaps)
-  are the counts a vault without the withheld pages gives.
+  are the counts a vault without the withheld pages gives. With `apply`, a
+  planned fix whose page is in use or whose records cannot be read whole is
+  listed in `repair.leftForLater` with its reason; the next run makes it.
+  A fix whose write fails is listed there with `failed: true`, and the
+  other fixes are made and listed in `repair.applied`. An entry there with
+  `logError` was made and not logged whole: the text says whether the log has
+  no entry of it, or has it and only the Markdown page of the day has not.
 - Since v1.70.0 `brain_tension`, `brain_lifecycle` and `brain_expire`
   answer at the caller's reach; a local caller and the CLI see no
   change. Below local reach `brain_tension` `detect` reads only the notes

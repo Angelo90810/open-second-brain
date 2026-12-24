@@ -1,3 +1,4 @@
+import { OWN_STORE } from "../helpers/own-store.ts";
 import { defaultConfigPath } from "../../src/core/config.ts";
 /**
  * The `brain_brief` views that build their envelopes themselves - daily,
@@ -33,13 +34,10 @@ import { appendLogEvent } from "../../src/core/brain/log.ts";
 import { renderDigest } from "../helpers/topic-review.ts";
 import { brainConfigPath, brainDirs } from "../../src/core/brain/paths.ts";
 import { writePreference } from "../../src/core/rules/preference.ts";
-import {
-  BRAIN_CONFIDENCE,
-  BRAIN_LOG_EVENT_KIND,
-  BRAIN_PREFERENCE_STATUS,
-} from "../../src/core/brain/types.ts";
+import { BRAIN_CONFIDENCE, BRAIN_PREFERENCE_STATUS } from "../../src/core/brain/types.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../src/core/paths/index.ts";
 import { GATE_MODE } from "../../src/core/integrity/stamp.ts";
-import { TRANSPORT_REACH } from "../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../src/core/paths/index.ts";
 import { readResource } from "../../src/mcp/resources.ts";
 import { buildToolTable } from "../../src/mcp/tools.ts";
 import type { ServerContext, ToolDefinition } from "../../src/mcp/tool-contract.ts";
@@ -513,7 +511,7 @@ describe("brain_brief view=digest answers the same caller as the digest resource
     expect(toolMarkdown).toBe(
       renderDigest(
         vault,
-        { policy: testRulePolicy, storePagesIn, until: new Date(until) },
+        { boardStore: OWN_STORE, policy: testRulePolicy, storePagesIn, until: new Date(until) },
         defaultConfigPath(),
       ).content,
     );

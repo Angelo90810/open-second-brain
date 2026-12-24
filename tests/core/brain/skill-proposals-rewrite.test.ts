@@ -22,11 +22,8 @@ import {
   isContinuityRecordKind,
 } from "../../../src/core/audit/continuity/types.ts";
 import { listContinuityRecords } from "../../../src/core/audit/continuity/store.ts";
-import {
-  parseSkillBenchmarkTasks,
-  skillBenchmarkRelPath,
-  SKILL_BENCHMARK_SPEC_FILE,
-} from "../../../src/core/surface/skill-rewrite-tasks.ts";
+import { parseSkillBenchmarkTasks } from "../../../src/core/surface/skill-rewrite-tasks.ts";
+import { skillBenchmarkRelPath, SKILL_BENCHMARK_SPEC_FILE } from "../../../src/core/paths/index.ts";
 import {
   skillBenchmarkRoundsDir,
   skillBenchmarkSpecPath,
@@ -64,10 +61,12 @@ import {
   resolveSkillRewriteJudgeCmd,
   SKILL_REWRITE_JUDGE_CMD_CONFIG_KEY,
   SKILL_REWRITE_JUDGE_CMD_ENV_KEY,
-  SKILL_REWRITE_MODE_CONFIG_KEY,
-  SKILL_REWRITE_MODE_ENV_KEY,
   resolveSkillRewriteModeConfig,
 } from "../../../src/core/config.ts";
+import {
+  SKILL_REWRITE_MODE_CONFIG_KEY,
+  SKILL_REWRITE_MODE_ENV_KEY,
+} from "../../../src/core/paths/index.ts";
 import { parseFrontmatter } from "../../../src/core/vault.ts";
 import { sha256Hex } from "../../../src/core/integrity/digest.ts";
 import { _resetHeldLocksForTests } from "../../../src/core/brain/sync-lockfile.ts";
@@ -1003,5 +1002,22 @@ describe("the benchmark paths", () => {
     expect(skillAcceptPriorContentPath(vault, "some-slug")).toBe(
       join(vault, "Brain", "skill-proposals", "accept-journal", "some-slug.prior.md"),
     );
+  });
+});
+
+describe("the reservation of an accepted page", () => {
+  test("a rewrite under another audience keeps the reservation of the skill it replaces", () => {
+    const { slug, skillPath } = seedCompletedGateRound();
+    const tagged = (path: string, visibility: string) =>
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8").replace("---\n", `---\nvisibility: ${visibility}\n`),
+      );
+    tagged(skillPath, "private");
+    tagged(pendingPathFor(slug), "team");
+    acceptSkillProposal(vault, slug, SNAPSHOT_GATE, { skillsRoot });
+    const [fm, body] = parseFrontmatter(skillPath);
+    expect(body).toContain("Candidate body");
+    expect([fm["visibility"]].flat()).toEqual(["private"]);
   });
 });

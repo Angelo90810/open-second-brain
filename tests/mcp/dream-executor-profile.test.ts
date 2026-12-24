@@ -20,7 +20,7 @@ import {
 } from "../../src/core/dream/queue/run-record.ts";
 import { dreamSessionTask } from "../../src/core/dream/queue/dream-session.ts";
 import { readStreamRecords } from "../../src/core/store/read/stream-read.ts";
-import { INSTALL_TOOL_PROFILE_NAMES } from "../../src/core/brain/policy/blocks/install.ts";
+import { INSTALL_TOOL_PROFILE_NAMES } from "../../src/core/paths/index.ts";
 import {
   DREAM_EXECUTOR_PROFILE,
   openDreamExecutor,
@@ -36,6 +36,7 @@ import {
 import { runCli } from "../helpers/run-cli.ts";
 import { closedFixture, type ClosedFixture } from "../core/topics/fixtures/closed-fixture.ts";
 import { testDreamExecutor, testDreamOperations } from "../helpers/dream-operations.ts";
+import { BOARD_TOPICS } from "../helpers/board-topics.ts";
 
 let f: ClosedFixture;
 let ops: FixtureOperations;
@@ -97,6 +98,7 @@ function newRun(
 function open(env: Record<string, string | undefined>): ReturnType<typeof openDreamExecutor> {
   return openDreamExecutor({
     preferencePageProse: testDreamOperations.preferencePageProse,
+    boardTopics: BOARD_TOPICS,
     dream: testDreamExecutor,
     env,
     configPath: f.configPath,

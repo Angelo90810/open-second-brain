@@ -1,7 +1,5 @@
 import { defaultConfigPath } from "../../../core/config.ts";
 import { searchConfigOperations } from "../../helpers.ts";
-import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
-import { resolveMarkdownNeutralizeModeForProcess } from "../../../core/runtime/markdown-neutralize-mode.ts";
 import { existsSync } from "node:fs";
 import { atomicWriteFileSync } from "../../../core/fs-atomic.ts";
 import {
@@ -12,29 +10,27 @@ import {
   type ExplorerGraph,
   type ExplorerParseFailure,
   type LiveServerHandle,
-} from "../../../core/brain/explorer.ts";
+} from "../../../core/brain/temporal/explorer.ts";
 import type { PreferenceDenial } from "../../../core/brain/portability/index.ts";
 import {
   EGRESS_OUTCOME,
   EGRESS_REDACTION_NOTICE,
   redactForEgress,
 } from "../../../core/egress/guard.ts";
+import { assertDestinationOutsideView } from "../../helpers.ts";
 import {
-  assertDestinationOutsideView,
   brainVerbContext,
-  fail,
-  info,
-  ok,
   parse,
   backlinkIndexOperation,
   openRulePolicy,
   doctorReadOperations,
   snapshotHygieneScan,
 } from "../helpers.ts";
+import { fail, info, ok } from "../../output.ts";
 import type { BacklinkIndexPort } from "../../../core/brain/link-graph/index.ts";
-import { runDoctor } from "../../../core/brain/doctor/run.ts";
 import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
+import { loadDiagnosticHost } from "../../../core/serving/index.ts";
 
 /** How many unreadable files the refusal names before it stops listing. */
 const MAX_NAMED_PARSE_FAILURES = 10;
@@ -76,6 +72,12 @@ function collectOrRefuse(vault: string, policy: BacklinkIndexPort): ExplorerGrap
   return graph;
 }
 
+/** What collecting the graph reads from the rules and the link graph. */
+async function graphReads(): Promise<BacklinkIndexPort> {
+  const { storePagesIn } = await (await import("../../../core/rules/index.ts")).openRules().pages();
+  return { ...(await backlinkIndexOperation()), storePagesIn };
+}
+
 export async function cmdBrainExplorer(argv: string[]): Promise<number> {
   const { flags } = parse(argv, {
     vault: { type: "string" },
@@ -91,15 +93,7 @@ export async function cmdBrainExplorer(argv: string[]): Promise<number> {
     await assertDestinationOutsideView(exportPath);
     if (existsSync(exportPath) && !force)
       return fail(`${exportPath} exists; pass --force to overwrite`);
-    const { storePagesIn } = await (
-      await import("../../../core/rules/index.ts")
-    )
-      .openRules()
-      .pages();
-    const collected = collectOrRefuse(vault, {
-      ...(await backlinkIndexOperation()),
-      storePagesIn,
-    });
+    const collected = collectOrRefuse(vault, await graphReads());
     if (typeof collected === "number") return collected;
     // The shared lanes' denial judgment, applied to the explorer's own
     // node kinds: a preference or retired file the privacy deny markers
@@ -150,8 +144,7 @@ export async function cmdBrainExplorer(argv: string[]): Promise<number> {
   // The live server re-reads the vault on every request, so the same
   // refusal is applied once at boot rather than per request: a browser
   // showing a silently smaller graph is the same lie as a written file.
-  const policy = { ...(await openRulePolicy()), ...(await doctorReadOperations()) };
-  const preflight = collectOrRefuse(vault, policy);
+  const preflight = collectOrRefuse(vault, await graphReads());
   if (typeof preflight === "number") return preflight;
 
   const portRaw = (flags["port"] as string | undefined) ?? "7777";
@@ -160,11 +153,22 @@ export async function cmdBrainExplorer(argv: string[]): Promise<number> {
     return fail(`invalid --port value: ${portRaw}`);
 
   let server: LiveServerHandle;
+  const policy = { ...(await openRulePolicy()), ...(await doctorReadOperations()) };
+  const diagnosticHost = await loadDiagnosticHost();
+  const { loadMarkdownNeutralizeMode, loadPermissionWarnings } =
+    await import("../../../core/runtime/index.ts");
+  const { resolveMarkdownNeutralizeModeForProcess } = await loadMarkdownNeutralizeMode();
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   const { attestationIndexStampReader } = await (
     await import("../../../core/search/index.ts")
   )
     .openSearch()
     .stamp();
+  const { runDoctor } = await (
+    await import("../../../core/brain/doctor/index.ts")
+  )
+    .openDoctor()
+    .pass();
   try {
     server = buildLiveServer(vault, port, {
       policy,
@@ -181,10 +185,12 @@ export async function cmdBrainExplorer(argv: string[]): Promise<number> {
             policy,
             env: process.env,
             ...options,
+            issuesOnly: true,
             readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
             protectToOwner: restrictToOwner,
             platformDirsEnv: processDirsEnv(),
             readIndexStamp: attestationIndexStampReader(processDirsEnv()),
+            host: diagnosticHost,
           },
           defaultConfigPath(),
         ),
@@ -192,7 +198,12 @@ export async function cmdBrainExplorer(argv: string[]): Promise<number> {
     });
   } catch (err) {
     const msg = (err as Error).message ?? String(err);
-    if (/EADDRINUSE|address already in use/i.test(msg))
+    // The runtime words the message its own way ("Is port 7777 in use?"); the
+    // code is what names the cause.
+    if (
+      (err as NodeJS.ErrnoException).code === "EADDRINUSE" ||
+      /EADDRINUSE|address already in use/i.test(msg)
+    )
       return fail(`port ${port} already in use; try --port <other>`);
     return fail(`failed to start explorer: ${msg}`);
   }

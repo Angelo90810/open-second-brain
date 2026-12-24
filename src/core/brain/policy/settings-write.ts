@@ -39,7 +39,7 @@ import { foldSettings, settingSeeded, type SettingsFold } from "../../store/fold
 import { protectionStore, StoreUnavailableError } from "../../store/read/protection-store.ts";
 import { readStreamRecords } from "../../store/read/stream-read.ts";
 import { storeOnlyMode } from "../../store/store-only.ts";
-import type { StoreHandle, StoreInspection } from "../../store/store-open.ts";
+import type { StoreDescriptor, StoreInspection } from "../../store-engine/index.ts";
 import { brainConfigPath } from "../paths.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
 import { parseBrainYaml } from "../yaml-parse.ts";
@@ -72,6 +72,7 @@ import {
 } from "./settings-entry-authority.ts";
 import {
   storeCommit,
+  storeCommitPrivate,
   type SettingsCommitContext,
   type StoreChange,
 } from "./settings-store-commit.ts";
@@ -96,7 +97,7 @@ export interface BrainSettingsReadContext {
    * settings): the settings are read from it and written to it, and the
    * configuration is not read again for the store between the two.
    */
-  readonly store?: StoreHandle;
+  readonly store?: StoreDescriptor;
 }
 
 export interface BrainSettingsWriteContext extends BrainSettingsReadContext {
@@ -217,7 +218,11 @@ function commitFrom(ctx: BrainSettingsWriteContext, read: SharedRead): SettingsC
 function rawSettingsOf(ctx: BrainSettingsReadContext, read: SharedRead): Record<string, unknown> {
   return readRawBrainSettingsFromStore({
     configPath: ctx.configPath,
-    ...(read.store !== undefined ? { store: read.store } : {}),
+    ...(ctx.store !== undefined
+      ? { store: ctx.store }
+      : read.store !== undefined
+        ? { store: read.store }
+        : {}),
   });
 }
 
@@ -481,6 +486,65 @@ export function writeSharedSettingEntries(
     });
   }
   return pending.length === 0 ? [] : storeCommit(commitFrom(ctx, read), pending);
+}
+
+/** The write context of an entry write bound to a store: the store is required. */
+export interface StoreSettingEntriesContext extends BrainSettingsWriteContext {
+  readonly store: StoreDescriptor;
+}
+
+/** One entry of a list setting, added or removed. */
+export type StoreSettingEntry = Pick<SharedSettingEntryChange, "name" | "entry" | "present">;
+
+const entryChanges = (changes: ReadonlyArray<StoreSettingEntry>): StoreChange[] =>
+  changes.map(({ name, entry, present }) => ({
+    target: resolveSettingName(name),
+    value: null,
+    entry: { text: entry, present },
+  }));
+
+function requireLentStore(ctx: StoreSettingEntriesContext, operation: string): StoreDescriptor {
+  if (ctx.store === undefined || ctx.store === null) {
+    throw new TypeError(`${operation} requires the store from the caller`);
+  }
+  return ctx.store;
+}
+
+/**
+ * Write entries of list settings to the store the caller read and checked,
+ * as one operation: the configuration is not read, so a store it names by
+ * now gets nothing. An agent is refused what
+ * {@link writeSharedSettingEntries} refuses it; the operator outranks
+ * every value. Returns the ids of the records written.
+ */
+export function writeStoreSettingEntries(
+  ctx: StoreSettingEntriesContext,
+  changes: ReadonlyArray<StoreSettingEntry>,
+): string[] {
+  const store = requireLentStore(ctx, "writeStoreSettingEntries");
+  const pending = entryChanges(changes);
+  if (ctx.authority !== "human") {
+    const read = sharedReadOf(store);
+    for (const { target, entry } of pending) {
+      refuseOperatorOnly(target, ctx.authority);
+      refuseUnseen(target, read, ctx.authority);
+      refuseOverStrongerEntry(target, read.fold, entry!.text, ctx.authority);
+    }
+  }
+  return pending.length === 0 ? [] : storeCommit(ctx, pending);
+}
+
+/**
+ * Whether {@link writeStoreSettingEntries} would refuse `changes` as
+ * `private_setting_value`, for a caller that writes something else first.
+ * Writes nothing.
+ */
+export function storeSettingEntriesPrivate(
+  ctx: StoreSettingEntriesContext,
+  changes: ReadonlyArray<StoreSettingEntry>,
+): boolean {
+  requireLentStore(ctx, "storeSettingEntriesPrivate");
+  return storeCommitPrivate(ctx, entryChanges(changes));
 }
 
 // ----- Legacy mode ------------------------------------------------------------
@@ -759,6 +823,25 @@ export function unsetBrainSetting(ctx: BrainSettingsWriteContext, name: string):
   return write(ctx, resolveSettingName(name), REMOVE_KEY);
 }
 
+/** {@link setBrainSetting} to the store the caller read and checked, which is required. */
+export function setStoreBrainSetting(
+  ctx: StoreSettingEntriesContext,
+  name: string,
+  value: unknown,
+): BrainSettingWrite {
+  requireLentStore(ctx, "setBrainSetting");
+  return setBrainSetting(ctx, name, value);
+}
+
+/** {@link unsetBrainSetting} in the store the caller read and checked, which is required. */
+export function unsetStoreBrainSetting(
+  ctx: StoreSettingEntriesContext,
+  name: string,
+): BrainSettingWrite {
+  requireLentStore(ctx, "unsetBrainSetting");
+  return unsetBrainSetting(ctx, name);
+}
+
 function write(
   ctx: BrainSettingsWriteContext,
   target: SettingTarget,
@@ -768,7 +851,9 @@ function write(
   refuseOperatorOnly(target, ctx.authority);
   const removing = value === REMOVE_KEY;
   const native = target.native !== undefined;
-  if (native || modeOf(ctx) === "store") {
+  // A store the caller gave is the only place read and written, whatever
+  // the configuration says this machine is on.
+  if (native || ctx.store !== undefined || modeOf(ctx) === "store") {
     const read = sharedRead(ctx);
     refuseUnseen(target, read, ctx.authority);
     const fold = read.fold;

@@ -28,9 +28,8 @@ import { basename, dirname, join } from "node:path";
 import { openPolicy } from "../../../src/core/brain/policy/index.ts";
 import { machinePlace } from "../../../src/core/config.ts";
 import { openDream, type DreamOptions } from "../../../src/core/dream/index.ts";
-import { BOARD_HOST } from "../../../src/core/install/board-host.ts";
-import { collectBetweenSteps } from "../../../src/core/runtime/collect-garbage.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { VIEW_PASS_HOST } from "../../../src/core/maintenance/pulse-operations.ts";
+import { collectBetweenSteps } from "../../../src/core/runtime/process-alive.ts";
 import {
   DREAM_OWNER_STATE_DIR,
   DREAM_PASS_LOCK,
@@ -45,19 +44,26 @@ import { openTopics } from "../../../src/core/topics/index.ts";
 import { openUpkeep } from "../../../src/core/upkeep/index.ts";
 import { switchDevice } from "../../core/brain/store-only/fixtures.ts";
 import { loadedBoardPageStep } from "../../helpers/board-page-step.ts";
+import { TRANSITION_IMPORT } from "../../helpers/store-migration-operations.ts";
+import { TEST_BOARD } from "../../helpers/board-dream.ts";
 import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { VIEW_BOARD, VIEW_PULSE } from "../../helpers/pulse-operations.ts";
 
 const door = await openDream().groups("owner", "creation", "pass", "operations", "replayStatus");
 const operations = await door.loadDreamOperations();
 const settings = await openPolicy({ vault: null, configPath: "unused" }).dreamSettings();
 const topics = await openTopics().groups("questions", "step");
-const { dreamPassHost } = await openUpkeep().dreamSteps();
+const { dreamPassHost, openDreamPassGroups } = await openUpkeep().dreamSteps();
 const host = dreamPassHost(
-  BOARD_HOST,
-  PULSE_VIEW_OPERATIONS,
+  TEST_BOARD,
+  VIEW_PULSE,
+  VIEW_BOARD,
+  VIEW_PASS_HOST,
   loadedBoardPageStep(),
+  await openDreamPassGroups(),
   topics.topicDreamPassStep(await topics.loadTopicPassOperations()),
   collectBetweenSteps,
+  TRANSITION_IMPORT,
 );
 
 export const DEVICE_IDS = ["dev-a", "dev-b", "dev-c"] as const;

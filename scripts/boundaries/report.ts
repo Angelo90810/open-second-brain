@@ -7,6 +7,9 @@
  */
 
 import { collectBreaches } from "./breaches.ts";
+import type { CallersInputs } from "./caller-lists.ts";
+import { reasonFigures, type ReasonFigures } from "./caller-reasons.ts";
+import type { CallerFigures } from "./callers.ts";
 import {
   EDGE_SET_NAMES,
   EDGE_SETS,
@@ -38,7 +41,7 @@ import {
 } from "./units.ts";
 
 /** The schema number of the JSON report; it rises when a key is added. */
-export const REPORT_SCHEMA = 5;
+export const REPORT_SCHEMA = 7;
 
 /** The fixed lines that close the text report. */
 export const REPORT_NOTES: ReadonlyArray<string> = [
@@ -81,6 +84,9 @@ export interface UseFigures {
   readonly byForm: Readonly<Record<string, number>>;
 }
 
+/** What one caller takes, and why its inner edges stay. */
+export type CallerReport = CallerFigures & ReasonFigures;
+
 export interface ModuleReport {
   readonly schema: number;
   readonly treeFiles: number;
@@ -122,6 +128,9 @@ export interface ModuleReport {
   readonly baseline: BaselineFigures;
   readonly modules: ModuleFigures;
   readonly cuts: CutFigures;
+  readonly callers: Readonly<Record<string, CallerReport>>;
+  /** For each scope of rule D7, whether the lists of the callers are recorded. */
+  readonly recorded: { readonly flatRoots: boolean; readonly units: boolean };
 }
 
 /** The progress numbers of the baseline: what the files under `boundaries/` hold. */
@@ -137,6 +146,7 @@ export interface ReportExtras {
   readonly store: BoundariesStore;
   readonly modules: ModuleFigures;
   readonly cuts: CutFigures;
+  readonly callers: CallersInputs | null;
 }
 
 /** The `modules` key of a tree without a declaration or a shim. */
@@ -240,6 +250,16 @@ function topDirectory(path: string): string {
   return path.slice(SOURCE_PREFIX.length).split("/")[0]!;
 }
 
+/** The figures of every caller with the reasons of its inner edges. */
+function callerReports({ analysis, tree }: CallersInputs): Record<string, CallerReport> {
+  return Object.fromEntries(
+    Object.entries(analysis.figures).map(([name, figures]) => [
+      name,
+      { ...figures, ...reasonFigures(name, tree.reasons, analysis.innerEdges) },
+    ]),
+  );
+}
+
 /** Build the report of `graph` under `policy`. */
 export function buildReport(
   graph: ModuleGraph,
@@ -337,6 +357,8 @@ export function buildReport(
     baseline: baselineFigures(extras.store),
     modules: extras.modules,
     cuts: extras.cuts,
+    callers: extras.callers === null ? {} : callerReports(extras.callers),
+    recorded: extras.callers?.tree.recorded ?? { flatRoots: false, units: false },
   };
 }
 
@@ -359,9 +381,39 @@ function textLines(prefix: string, value: unknown, into: string[]): void {
   into.push(`${prefix}: ${String(value)}`);
 }
 
-/** The text form: one `<dotted key>: <value>` line per leaf, then the notes. */
+/** The figures of one caller on one line: `<key> <value>` parts, a record as its sum. */
+function callerLine(name: string, figures: CallerReport): string {
+  const total = (record: Readonly<Record<string, number>>): number => sum(Object.values(record));
+  const parts: ReadonlyArray<readonly [string, number]> = [
+    ["doorEdges", figures.doorEdges],
+    ["innerEdges", total(figures.innerByModule)],
+    ["shimEdges", total(figures.shimByModule)],
+    ["listedTargets.flatRoots", figures.listedTargets.flatRoots],
+    ["listedTargets.units", figures.listedTargets.units],
+    ["listedEdges.flatRoots", figures.listedEdges.flatRoots],
+    ["listedEdges.units", figures.listedEdges.units],
+    ["withoutOwner", figures.withoutOwner],
+    ["unresolvedLoads", total(figures.unresolvedLoads)],
+    ["entryEdges", figures.entryEdges],
+    ...Object.entries(figures.innerByReason).map(
+      ([reason, count]) => [`inner.${reason}`, count] as const,
+    ),
+    ["innerWithoutReason", figures.innerWithoutReason],
+  ];
+  return `callers.${name}: ${parts.map(([key, value]) => `${key} ${value}`).join(", ")}`;
+}
+
+/**
+ * The text form: one `<dotted key>: <value>` line per leaf and one line
+ * per caller, then the notes.
+ */
 export function renderReportText(report: ModuleReport): string {
   const lines: string[] = [];
-  for (const [key, value] of Object.entries(report)) textLines(key, value, lines);
+  for (const [key, value] of Object.entries(report)) {
+    if (key !== "callers") textLines(key, value, lines);
+    else
+      for (const [name, figures] of Object.entries(report.callers))
+        lines.push(callerLine(name, figures));
+  }
   return `${[...lines, ...REPORT_NOTES].join("\n")}\n`;
 }

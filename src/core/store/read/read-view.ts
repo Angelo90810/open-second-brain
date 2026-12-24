@@ -20,13 +20,9 @@
  * is the pass's own; nothing else runs inside it.
  */
 
-import {
-  LOG_EVENT_KIND,
-  PREFERENCE_EVIDENCE_KIND,
-  SIGNAL_KIND,
-  type StorePartition,
-} from "../constants.ts";
-import type { StoreRecord } from "../envelope.ts";
+import { LOG_EVENT_KIND, PREFERENCE_EVIDENCE_KIND, SIGNAL_KIND } from "../constants.ts";
+import type { StorePartition } from "../../store-engine/index.ts";
+import type { StoreRecord } from "../../store-engine/index.ts";
 import { parseHlc } from "../../store-engine/index.ts";
 import type { ShardPosition } from "./shards-from.ts";
 
@@ -35,6 +31,12 @@ export const APPLY_EVIDENCE_EVENT = "apply-evidence";
 
 /** Body field of a `preference-evidence` record: when the rule was applied. */
 export const EVIDENCE_AT_FIELD = "at";
+
+/**
+ * The last moment whose ISO form has a year of four digits (ms). A later
+ * one begins with `+` and sorts, as text, before every date.
+ */
+const LAST_DATE_MS = Date.UTC(10_000, 0, 1) - 1;
 
 /** One window's view of the store. */
 export interface StoreReadView {
@@ -106,7 +108,8 @@ export function eventTimeOf(record: StoreRecord): string | null {
     const at = record.body[EVIDENCE_AT_FIELD];
     if (typeof at === "string" && Number.isFinite(Date.parse(at))) return at;
     const clock = parseHlc(record.hlc);
-    return clock === null ? null : new Date(clock.physical).toISOString();
+    // A stamp of a broken clock can lie past the last date: it stays later than every window.
+    return clock === null ? null : new Date(Math.min(clock.physical, LAST_DATE_MS)).toISOString();
   }
   return null;
 }

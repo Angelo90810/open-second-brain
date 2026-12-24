@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { sessionKey } from "../../../src/core/delivery/agent-context/session-identity.ts";
+import { sessionKey } from "../../../src/core/text/index.ts";
 import {
   PULSE_CHANGE_TEXT_MAX,
   PULSE_LINES_SESSION_KIND,
@@ -27,6 +27,7 @@ import {
   PULSE_STREAM,
   PULSE_TRANSITION_KIND,
 } from "../../../src/core/pulse/constants.ts";
+import { pulseDispatcherHost } from "../../../src/core/runtime/pulse-command.ts";
 import {
   pulseWrite,
   type PulseCaller,
@@ -52,10 +53,11 @@ import {
 } from "../../../src/core/pulse/text-shape.ts";
 import { boardTokens } from "../../../src/core/pulse/tokens.ts";
 import type { PulseSnapshot } from "../../../src/core/pulse/types.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { listShards } from "../../../src/core/store/shard-list.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
 import {
@@ -93,7 +95,8 @@ import { readPulseSnapshot230 } from "./fixtures/snapshot-230-reader.ts";
 import { linesSessionRejection240 } from "./fixtures/lines-record-240-reader.ts";
 import { repoProject } from "./fixtures/project.ts";
 import { commandCalls, commandLine, writeMachineConfig } from "./fixtures/trigger.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_HOST_FACTS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 // ---------------------------------------------------------------------------
 // The rule
@@ -1841,7 +1844,12 @@ describe("the change command's document", () => {
   });
 
   const dispatch = (): Promise<number> =>
-    runPulseDispatcher(commandHandle, { configPath: config, now: Date.now });
+    runPulseDispatcher(commandHandle, {
+      configPath: config,
+      now: Date.now,
+      host: pulseDispatcherHost(),
+      settings: PULSE_HOST_FACTS,
+    });
 
   test("a line change carries the sentence of its write: in the queue and in the document", async () => {
     writeWith({

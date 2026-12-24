@@ -68,7 +68,8 @@ import { vaultRelative } from "./path-safety.ts";
 import { type TransportReach } from "./paths/index.ts";
 import { remoteDenyVisibilityTokens } from "./paths/index.ts";
 import { REMOTE_DENY_VISIBILITY_TOKEN, isRemotelyReadable } from "./paths/index.ts";
-import type { FrontmatterMap, FrontmatterValue, VaultPage } from "./types.ts";
+import type { FrontmatterMap, FrontmatterValue } from "./text/index.ts";
+import type { VaultPage } from "./types.ts";
 import {
   SLUG_FALLBACK_HASH_LEN,
   SLUG_FALLBACK_PREFIX,
@@ -414,6 +415,107 @@ export function formatFrontmatter(metadata: FrontmatterMap, body: string): strin
     lines.push(body);
   }
   return lines.join("\n") + "\n";
+}
+
+/** A `tags` value the product writes itself; a page's other tags are its owner's. */
+function isProductTag(tag: string): boolean {
+  return tag === "brain" || tag.startsWith("brain/");
+}
+
+function tagList(value: FrontmatterMap[string] | undefined): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  return typeof value === "string" && value.trim() !== "" ? [value] : [];
+}
+
+/** A page that is there and cannot be read: what it holds is unknown, so nothing is written over it. */
+export class HeldPageUnreadableError extends Error {
+  readonly path: string;
+  /** The code of the failed read (`EACCES`, `EISDIR`). */
+  readonly code: string;
+
+  constructor(path: string, cause: unknown) {
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
+    super(`the page ${path} exists and cannot be read (${code}), so it was left as it is`, {
+      cause,
+    });
+    this.name = "HeldPageUnreadableError";
+    this.path = path;
+    this.code = code;
+  }
+}
+
+/**
+ * The fields and text of the page at `path`, for a writer about to replace
+ * it whole. A page that does not exist holds nothing. Unlike
+ * {@link parseFrontmatter}, a failed read is never an empty page here: the
+ * writer would drop the reservation it did not see.
+ *
+ * @throws {HeldPageUnreadableError} when the page exists and cannot be read.
+ */
+export function readPageToReplace(path: string): readonly [FrontmatterMap, string] {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [{}, ""];
+    throw new HeldPageUnreadableError(path, err);
+  }
+  return parseFrontmatterText(text);
+}
+
+/**
+ * `rendered` with what the page it replaces holds and the writer does not
+ * write: every key of `held` that `rendered` lacks (a hand-set `visibility`
+ * or `owner`, a key no writer knows), and the tags that are not the
+ * product's own. A writer that renders a page whole from a parsed record
+ * passes its fields through here, so a change of one field never strips the
+ * reservation of the page. `own` names the keys the writer writes only at
+ * times: their absence from `rendered` means they are gone. The same map is
+ * returned when there is nothing to keep.
+ */
+export function keepHeldFields(
+  held: FrontmatterMap,
+  rendered: FrontmatterMap,
+  own: ReadonlyArray<string> = [],
+): FrontmatterMap {
+  const kept: FrontmatterMap = {};
+  for (const [key, value] of Object.entries(held)) {
+    if (!Object.hasOwn(rendered, key) && !own.includes(key) && isFrontmatterKey(key)) {
+      kept[key] = value;
+    }
+  }
+  const tags = tagList(rendered["tags"]);
+  // A `tags` rendered as a scalar is the writer's own value (the git digest's count), no tag list.
+  const handTags = Array.isArray(rendered["tags"])
+    ? tagList(held["tags"]).filter((tag) => !isProductTag(tag) && !tags.includes(tag))
+    : [];
+  if (Object.keys(kept).length === 0 && handTags.length === 0) return rendered;
+  return {
+    ...rendered,
+    ...(handTags.length > 0 ? { tags: [...tags, ...handTags] } : {}),
+    ...kept,
+  };
+}
+
+/** {@link keepHeldFields} for a page rendered as text; the writer's own lines stay byte for byte. */
+export function keepHeldFieldsInText(
+  held: FrontmatterMap,
+  text: string,
+  own: ReadonlyArray<string> = [],
+): string {
+  const [rendered] = parseFrontmatterText(text);
+  const next = keepHeldFields(held, rendered, own);
+  if (next === rendered) return text;
+  const lines = text.split("\n");
+  const close = lines.indexOf("---", 1);
+  if (lines[0] !== "---" || close < 0) return formatFrontmatter(next, text);
+  const line = (key: string): string => `${key}: ${formatYamlValue(next[key] ?? "")}`;
+  const retag = next["tags"] !== rendered["tags"];
+  const written = lines
+    .slice(1, close)
+    .map((entry) => (retag && entry.startsWith("tags:") ? line("tags") : entry));
+  const kept = Object.keys(next).filter((key) => !Object.hasOwn(rendered, key));
+  return ["---", ...written, ...kept.map(line), ...lines.slice(close)].join("\n");
 }
 
 /**
@@ -1282,7 +1384,7 @@ export interface VaultWalkOptions {
 export interface ListVaultPagesOptions extends VaultWalkOptions {
   /**
    * How far the caller of this walk reached, minted by the transport
-   * (`src/core/graph/transport-reach.ts`). REQUIRED, and deliberately so.
+   * (`src/core/paths/transport-reach.ts`). REQUIRED, and deliberately so.
    *
    * This walker is one of the three roots every callable surface reaches
    * page content through, and the two ways to get it wrong fail in
@@ -1321,6 +1423,48 @@ const UNMEASURABLE_PAGE_VISIBILITY: ReadonlyArray<string> = Object.freeze([
   REMOTE_DENY_VISIBILITY_TOKEN,
 ]);
 
+/** The two notes a page with this frontmatter quotes: a tension quotes two, any other page none. */
+export function quotedNotes(meta: FrontmatterMap): ReadonlyArray<string> {
+  const { type, subject_a: a, subject_b: b } = meta;
+  return type === "tension" && typeof a === "string" && typeof b === "string" ? [a, b] : [];
+}
+
+/**
+ * May a remote caller read the notes a page quotes? A tension repeats a
+ * sentence of each of its two subjects, and its own `visibility:` says what
+ * theirs said when it was written. It is readable only while both are: a note
+ * reserved, deleted or moved since takes its sentence back. A note is named by
+ * its path, or by the `id:` it declares; an id that a withheld note declares
+ * too is withheld. `readable` answers false for a page that quotes itself, so
+ * two that name each other end the question.
+ */
+export function quotesReadable(
+  meta: FrontmatterMap,
+  readable: (rel: string) => boolean,
+  declaring: (id: string) => ReadonlyArray<string>,
+): boolean {
+  return quotedNotes(meta).every((subject) => {
+    if (readable(subject)) return true;
+    const notes = declaring(subject);
+    return notes.length > 0 && notes.every(readable);
+  });
+}
+
+/** Notes by the `id:` they declare. */
+export function declaredNoteIds(
+  notes: Iterable<{ readonly rel: string; readonly meta: FrontmatterMap }>,
+): ReadonlyMap<string, ReadonlyArray<string>> {
+  const byId = new Map<string, string[]>();
+  for (const { rel, meta } of notes) {
+    const id = typeof meta["id"] === "string" ? meta["id"].trim() : "";
+    if (id === "") continue;
+    const held = byId.get(id);
+    if (held === undefined) byId.set(id, [rel]);
+    else held.push(rel);
+  }
+  return byId;
+}
+
 /**
  * Walk the vault and return every Markdown page with parsed frontmatter
  * metadata. Pages are sorted by title (case-insensitive) with a
@@ -1355,6 +1499,9 @@ const UNMEASURABLE_PAGE_VISIBILITY: ReadonlyArray<string> = Object.freeze([
  * carries the read verdict beside the map (see {@link WalkedPage}) and
  * substitutes {@link UNMEASURABLE_PAGE_VISIBILITY} for it, which is the
  * same substitution those roots make.
+ *
+ * A tension page is dropped with either note it quotes
+ * ({@link quotesReadable}), over the same walk.
  */
 export function listVaultPages(vaultDir: string, opts: ListVaultPagesOptions): VaultPage[] {
   const skipDirs = new Set(opts.skipDirs ?? DEFAULT_SKIP_DIRS);
@@ -1365,16 +1512,36 @@ export function listVaultPages(vaultDir: string, opts: ListVaultPagesOptions): V
     sink: opts.notices,
     site: opts.site ?? LIST_VAULT_PAGES_SITE,
   });
-  const pages = walked
-    .filter((w) =>
-      isRemotelyReadable(
-        w.unreadable ? UNMEASURABLE_PAGE_VISIBILITY : remoteDenyVisibilityTokens(w.page.metadata),
-        opts.reach,
-      ),
-    )
-    .map((w) => w.page);
+  const readable = walked.filter((w) =>
+    isRemotelyReadable(
+      w.unreadable ? UNMEASURABLE_PAGE_VISIBILITY : remoteDenyVisibilityTokens(w.page.metadata),
+      opts.reach,
+    ),
+  );
+  const pages = withQuotesReadable(vaultDir, walked, readable, opts.reach).map((w) => w.page);
   pages.sort((a, b) => COLLATOR.compare(a.title.toLowerCase(), b.title.toLowerCase()));
   return pages;
+}
+
+/** The pages of `kept` whose quoted notes are kept too ({@link quotesReadable}), over one walk. */
+function withQuotesReadable(
+  vaultDir: string,
+  walked: ReadonlyArray<WalkedPage>,
+  kept: ReadonlyArray<WalkedPage>,
+  reach: TransportReach,
+): ReadonlyArray<WalkedPage> {
+  const quotes = (w: WalkedPage): boolean => quotedNotes(w.page.metadata).length > 0;
+  if (isRemotelyReadable([REMOTE_DENY_VISIBILITY_TOKEN], reach) || !kept.some(quotes)) return kept;
+  const relOf = (w: WalkedPage): string => vaultRelative(w.page.path, vaultDir);
+  const shown = new Set(kept.filter((w) => !quotes(w)).map(relOf));
+  const ids = declaredNoteIds(walked.map((w) => ({ rel: relOf(w), meta: w.page.metadata })));
+  return kept.filter((w) =>
+    quotesReadable(
+      w.page.metadata,
+      (rel) => shown.has(rel),
+      (id) => ids.get(id) ?? [],
+    ),
+  );
 }
 
 /** Where {@link walk} reports what it discarded, and under which name. */

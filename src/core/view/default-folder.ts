@@ -45,12 +45,11 @@ import { basename, dirname, join } from "node:path";
 
 import {
   LEGACY_VIEW_DEFAULT_DIR,
-  VIEW_PULSE_MARKER,
   VIEW_PULSE_PAGE,
   VIEW_PAGE_EXT,
   VIEW_STATE_DIR,
-  VIEW_TEMP_PREFIX,
-} from "./constants.ts";
+} from "../paths/index.ts";
+import { VIEW_PULSE_MARKER, VIEW_TEMP_PREFIX } from "./constants.ts";
 
 /** The marker every page the view writer writes starts with. */
 const VIEW_MARKER = "<!-- open-second-brain-view";
@@ -232,7 +231,8 @@ function copyOf(path: string): Buffer | "absent" | "unusable" {
  * when the new one holds every page it held and the old one holds
  * nothing but pages the view wrote. `rendered` names the pages the
  * writer wrote in this pass, so a page the writer removed (a topic that
- * left) does not keep the old folder for ever. `renderedText` says
+ * left) does not keep the old folder for ever, unless the old copy holds
+ * an edit. `renderedText` says
  * whether bytes are a text the view rendered into a page (its render
  * records), so an older render in the old folder is no edit.
  */
@@ -264,11 +264,12 @@ export function finishDefaultFolder(
   const divergent = scan.written.filter((rel) => {
     // The pulse board's page is never read as an edit, so it holds none.
     if (rel === VIEW_PULSE_PAGE) return false;
+    // Absent there when this pass removed it on purpose: it removed the new
+    // folder's copy, and never read this one.
     const other = copies.get(rel);
-    if (!(other instanceof Buffer)) return false; // removed on purpose by this pass
     const old = bytesOf(join(legacy, rel));
     if (old === null) return true;
-    return !old.equals(other) && !renderedText(rel, old);
+    return !(other instanceof Buffer && old.equals(other)) && !renderedText(rel, old);
   });
   if (divergent.length > 0) return { status: "divergent", files: divergent };
   removeScanned(legacy, scan.written);

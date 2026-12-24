@@ -81,6 +81,18 @@ export interface DreamOwnerGroup
       "configuredAgentName" | "describeDreamOwnerStatus" | "dreamOwnerStatus"
     > {}
 
+/** The owner step of a session start: the hand-over of a pending transfer, and nothing else of the role. */
+export interface DreamOwnerStepGroup extends Pick<
+  typeof import("./owner/gate.ts"),
+  "maintainDreamOwner"
+> {}
+
+/** The registry of the shared queue alone, for the host file that registers the operations of the board. */
+export interface DreamRegistryGroup extends Pick<
+  typeof import("./queue/operations.ts"),
+  "registerDreamWorkOperation"
+> {}
+
 /** The creation group: the claim made with a new store. */
 export interface DreamCreationGroup extends Pick<
   typeof import("./owner/create.ts"),
@@ -197,6 +209,35 @@ export interface DreamAgentGroup
       "dreamAgentStateDir" | "dreamAgentVerification" | "readDreamAgentLastRun"
     > {}
 
+/** The diagnostics group: what the doctor reads of the owner, the queue, the replay, the day and the scan. */
+export interface DreamDiagnosticsGroup
+  extends
+    Pick<typeof import("./dream-plan.ts"), "topicKey">,
+    Pick<typeof import("./dream-scan.ts"), "requireDreamScanOperations" | "scanInboxForArchive">,
+    Pick<typeof import("./dream-workrun.ts"), "WORKRUN_PHASE" | "scanDanglingWorkruns">,
+    Pick<typeof import("./owner/constants.ts"), "DREAM_OWNER_COMMAND" | "DREAM_OWNER_HERE_COMMAND">,
+    Pick<typeof import("./owner/status.ts"), "configuredAgentName" | "dreamOwnerStatus">,
+    Pick<typeof import("./queue/agent-config.ts"), "resolveDreamAgentConfig">,
+    Pick<
+      typeof import("./queue/agent-verified.ts"),
+      "dreamAgentStateDir" | "dreamAgentVerification" | "readDreamAgentLastRun"
+    >,
+    Pick<typeof import("./queue/constants.ts"), "DREAM_QUEUE_COMMAND" | "DREAM_WORK_BACKLOG_MS">,
+    Pick<
+      typeof import("./queue/status-view.ts"),
+      "describeWaitingGroup" | "queueStatus" | "requireDecisionReads" | "waitingByOperation"
+    >,
+    Pick<
+      typeof import("./replay/behind.ts"),
+      "DREAM_REPLAY_COMMAND" | "daysBehind" | "readConfiguredReplay"
+    >,
+    Pick<typeof import("./replay/pass.ts"), "DreamReplayUnreadableError">,
+    Pick<typeof import("./replay/plan.ts"), "policyDigest">,
+    Pick<typeof import("./replay/records.ts"), "windowBounds">,
+    Pick<typeof import("./replay/transfer.ts"), "replayWaitsForSync">,
+    Pick<typeof import("./trigger/constants.ts"), "DREAM_AUTO_ENV">,
+    Pick<typeof import("./trigger/status.ts"), "dreamDayStatus"> {}
+
 /** The executor group: what the server of an agent session serves with; loading it registers the rollup work. */
 export interface DreamExecutorGroup
   extends
@@ -245,6 +286,8 @@ export interface DreamGroups {
   readonly step: DreamStepGroup;
   readonly staged: DreamStagedGroup;
   readonly owner: DreamOwnerGroup;
+  readonly ownerStep: DreamOwnerStepGroup;
+  readonly registry: DreamRegistryGroup;
   readonly creation: DreamCreationGroup;
   readonly run: DreamRunGroup;
   readonly dayLook: DreamDayLookGroup;
@@ -255,6 +298,7 @@ export interface DreamGroups {
   readonly queueStatus: DreamQueueStatusGroup;
   readonly replayStatus: DreamReplayStatusGroup;
   readonly agent: DreamAgentGroup;
+  readonly diagnostics: DreamDiagnosticsGroup;
   readonly executor: DreamExecutorGroup;
   readonly executors: DreamExecutorsGroup;
 }
@@ -353,6 +397,18 @@ export function openDream(): DreamHandle {
         configuredAgentName: ownerStatus.configuredAgentName,
         describeDreamOwnerStatus: ownerStatus.describeDreamOwnerStatus,
         dreamOwnerStatus: ownerStatus.dreamOwnerStatus,
+      };
+    },
+    async ownerStep(): Promise<DreamOwnerStepGroup> {
+      const ownerGate = await import("./owner/gate.ts");
+      return {
+        maintainDreamOwner: ownerGate.maintainDreamOwner,
+      };
+    },
+    async registry(): Promise<DreamRegistryGroup> {
+      const queueOperations = await import("./queue/operations.ts");
+      return {
+        registerDreamWorkOperation: queueOperations.registerDreamWorkOperation,
       };
     },
     async creation(): Promise<DreamCreationGroup> {
@@ -482,6 +538,73 @@ export function openDream(): DreamHandle {
         dreamAgentStateDir: queueAgentVerified.dreamAgentStateDir,
         dreamAgentVerification: queueAgentVerified.dreamAgentVerification,
         readDreamAgentLastRun: queueAgentVerified.readDreamAgentLastRun,
+      };
+    },
+    async diagnostics(): Promise<DreamDiagnosticsGroup> {
+      const [
+        dreamPlan,
+        dreamScan,
+        dreamWorkrun,
+        ownerConstants,
+        ownerStatus,
+        queueAgentConfig,
+        queueAgentVerified,
+        queueConstants,
+        queueStatusView,
+        replayBehind,
+        replayPass,
+        replayPlan,
+        replayRecords,
+        replayTransfer,
+        triggerConstants,
+        triggerStatus,
+      ] = await Promise.all([
+        import("./dream-plan.ts"),
+        import("./dream-scan.ts"),
+        import("./dream-workrun.ts"),
+        import("./owner/constants.ts"),
+        import("./owner/status.ts"),
+        import("./queue/agent-config.ts"),
+        import("./queue/agent-verified.ts"),
+        import("./queue/constants.ts"),
+        import("./queue/status-view.ts"),
+        import("./replay/behind.ts"),
+        import("./replay/pass.ts"),
+        import("./replay/plan.ts"),
+        import("./replay/records.ts"),
+        import("./replay/transfer.ts"),
+        import("./trigger/constants.ts"),
+        import("./trigger/status.ts"),
+      ]);
+      return {
+        topicKey: dreamPlan.topicKey,
+        requireDreamScanOperations: dreamScan.requireDreamScanOperations,
+        scanInboxForArchive: dreamScan.scanInboxForArchive,
+        WORKRUN_PHASE: dreamWorkrun.WORKRUN_PHASE,
+        scanDanglingWorkruns: dreamWorkrun.scanDanglingWorkruns,
+        DREAM_OWNER_COMMAND: ownerConstants.DREAM_OWNER_COMMAND,
+        DREAM_OWNER_HERE_COMMAND: ownerConstants.DREAM_OWNER_HERE_COMMAND,
+        configuredAgentName: ownerStatus.configuredAgentName,
+        dreamOwnerStatus: ownerStatus.dreamOwnerStatus,
+        resolveDreamAgentConfig: queueAgentConfig.resolveDreamAgentConfig,
+        dreamAgentStateDir: queueAgentVerified.dreamAgentStateDir,
+        dreamAgentVerification: queueAgentVerified.dreamAgentVerification,
+        readDreamAgentLastRun: queueAgentVerified.readDreamAgentLastRun,
+        DREAM_QUEUE_COMMAND: queueConstants.DREAM_QUEUE_COMMAND,
+        DREAM_WORK_BACKLOG_MS: queueConstants.DREAM_WORK_BACKLOG_MS,
+        describeWaitingGroup: queueStatusView.describeWaitingGroup,
+        queueStatus: queueStatusView.queueStatus,
+        requireDecisionReads: queueStatusView.requireDecisionReads,
+        waitingByOperation: queueStatusView.waitingByOperation,
+        DREAM_REPLAY_COMMAND: replayBehind.DREAM_REPLAY_COMMAND,
+        daysBehind: replayBehind.daysBehind,
+        readConfiguredReplay: replayBehind.readConfiguredReplay,
+        DreamReplayUnreadableError: replayPass.DreamReplayUnreadableError,
+        policyDigest: replayPlan.policyDigest,
+        windowBounds: replayRecords.windowBounds,
+        replayWaitsForSync: replayTransfer.replayWaitsForSync,
+        DREAM_AUTO_ENV: triggerConstants.DREAM_AUTO_ENV,
+        dreamDayStatus: triggerStatus.dreamDayStatus,
       };
     },
     async executor(): Promise<DreamExecutorGroup> {

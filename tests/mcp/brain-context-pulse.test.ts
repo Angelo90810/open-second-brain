@@ -12,14 +12,14 @@ import { join, resolve } from "node:path";
 import { pulseWrite } from "../../src/core/pulse/handler.ts";
 import { PULSE_NOTICE_RULE } from "../../src/core/pulse/notice-rule.ts";
 import { withChangeText } from "../core/pulse/fixtures/change-text.ts";
-import { TRANSPORT_REACH } from "../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../src/core/paths/index.ts";
 import { toolBrainContext } from "../../src/mcp/brain/context-active-tools.ts";
 import { MCPServer } from "../../src/mcp/server.ts";
 import type { ServerContext } from "../../src/mcp/tool-contract.ts";
 import { makeStoreEnv, type StoreEnv } from "../core/store/fixtures/store-env.ts";
 import { repoProject } from "../core/pulse/fixtures/project.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../helpers/pulse-operations.ts";
 
 let env: StoreEnv;
 let alpha: string;

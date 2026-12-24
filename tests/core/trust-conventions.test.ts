@@ -14,10 +14,10 @@
  *    holding one folder per target file, each backup a stamp-named FILE
  *    inside it, stamp in UTC compact `YYYY-MM-DD-HHMMSS` form.
  *
- * The conventions live in src/core/brain/policy/trust.ts so the CLI lanes import
- * them directly. The hook wrapper imports no src/core behavior - only
- * the two directory-name constants from the path-constants leaf - and
- * re-states the receipt shape; its compliance is pinned by its own
+ * The vocabulary and the receipt live in src/core/brain/policy/trust.ts,
+ * the backup layout in src/core/install/pretool-host-backup.ts. The hook
+ * wrapper imports no src/core behavior - only the two directory-name
+ * constants from the path-constants leaf - and re-states the receipt shape; its compliance is pinned by its own
  * fixture test (tests/hooks/pretool-host-backup.test.ts), not by an
  * import.
  */
@@ -25,11 +25,13 @@
 import { describe, expect, test } from "bun:test";
 import { sep } from "node:path";
 
-import { compactRunStamp } from "../../src/core/brain/time.ts";
+import { compactRunStamp } from "../../src/core/paths/index.ts";
 import {
   BACKUP_DIR_NAME,
   backupFolderStamp,
   backupRootFor,
+} from "../../src/core/install/pretool-host-backup.ts";
+import {
   CONSENT_VERDICTS,
   type ConsentVerdict,
   formatTrustReceiptLine,

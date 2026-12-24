@@ -43,9 +43,13 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { HOST_FILE_WRITE, atomicWriteFileSync, hostFileExists } from "../../fs-atomic.ts";
+import {
+  HOST_FILE_WRITE,
+  atomicWriteFileSync,
+  hostFileExists,
+  removeTreeSync,
+} from "../../fs-atomic.ts";
 import { createJsonMcpAdapter } from "./_json-mcp.ts";
-import { payloadWithRuntimeIdentity } from "../identity.ts";
 import {
   JsoncEditError,
   hasJsoncSyntax,
@@ -56,8 +60,12 @@ import {
 import { O2B_KEY_FULL, O2B_KEY_WRITER } from "../json-merge.ts";
 import { assertManifestWritable, recordEntry, readManifest, removeEntry } from "../manifest.ts";
 import { OPENCODE_PLUGIN_FILENAME, installedPluginContent } from "../opencode-plugin-asset.ts";
-import { deepJsonEquals, expectedPayloadFromEnv } from "../payload-equals.ts";
-import { payloadForHost } from "../payload-host.ts";
+import {
+  deepJsonEquals,
+  expectedPayloadFromEnv,
+  payloadForHost,
+  payloadWithRuntimeIdentity,
+} from "../payload-host.ts";
 import { handshakeNote, probeHost, probeRefutedVerdict, probeRefutes } from "../host-probe.ts";
 import { defaultRegistry } from "../registry.ts";
 import {
@@ -863,7 +871,7 @@ export const opencodeAdapter = {
     const plugin = pluginPath(env);
     if (existsSync(plugin)) {
       try {
-        if (!opts.dryRun) rmSync(plugin, { recursive: true, force: true });
+        if (!opts.dryRun) removeTreeSync(plugin);
         return { ...result, removed_paths: [...result.removed_paths, plugin] };
       } catch (e) {
         return {

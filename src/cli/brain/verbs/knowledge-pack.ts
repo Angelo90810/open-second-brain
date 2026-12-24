@@ -21,13 +21,9 @@ import { defaultConfigPath } from "../../../core/config.ts";
 import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 import type { KnowledgePackPreview } from "../../../core/brain/portability/index.ts";
+import { assertDestinationOutsideView } from "../../helpers.ts";
 import {
-  assertDestinationOutsideView,
   brainVerbContext,
-  fail,
-  info,
-  ok,
-  okJson,
   parse,
   resolveBrainAgent,
   installedPackOperations,
@@ -35,6 +31,7 @@ import {
   packReadOperations,
   viewGuardOperations,
 } from "../helpers.ts";
+import { fail, info, ok, okJson } from "../../output.ts";
 
 const USAGE =
   "usage: o2b brain knowledge-pack export --name <name> --select <sel>[,<sel>…] --out <dir> [--version <v>] [--force] [--json]\n" +
@@ -96,14 +93,14 @@ async function exportPack(argv: string[]): Promise<number> {
   const { EGRESS_OUTCOME, EGRESS_REDACTION_NOTICE, redactForEgress } = egress;
   // A destination the caller names is no way past a migration gate.
   assertDestinationOutsideGatedVault(out);
-  const select = (flags["select"] as string[] | undefined) ?? [];
-
   const { OKF_PAGE_DIRS, sealKnowledgePack, selectKnowledgePack, writeOkfBundle } = await (
     await import("../../../core/brain/portability/index.ts")
   )
     .openPortability()
     .groups("knowledgePack", "okf");
   await assertDestinationOutsideView(out, "folder", OKF_PAGE_DIRS);
+  const select = (flags["select"] as string[] | undefined) ?? [];
+
   const selected = selectKnowledgePack(vault, select, { policy: await packReadOperations() });
   const verdict = redactForEgress("brain-knowledge-pack-export", {
     okfManifest: selected.okfManifest,

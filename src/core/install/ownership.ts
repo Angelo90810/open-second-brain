@@ -64,7 +64,7 @@
  */
 
 import { probeVaultBacking, VAULT_BACKING, type VaultBackingVerdict } from "../vault-backing.ts";
-import { describeBaseDir } from "../runtime/platform-dirs.ts";
+import { describeBaseDir } from "../runtime/index.ts";
 
 /** Locations below are printed for the platform that reads them. */
 const WINDOWS = process.platform === "win32";
@@ -190,7 +190,7 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
       "Per signal file: its name, size, modification time, id and dedup hash. No principle " +
       "text, but every signal id embeds its topic slug. Stat data is per machine, which is why " +
       "it is not kept in the vault a sync tool shares.",
-    sources: ["src/core/brain/dedup-index-cache.ts"],
+    sources: ["src/core/audit/dedup-index-cache.ts"],
   },
   {
     id: "machine_config",
@@ -592,6 +592,16 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
       "nothing outside the vault or the brain store",
   ],
   [
+    "src/mcp/brain/reach-readable.ts",
+    "it compares the start of a recorded source with the home folder's short form only to tell " +
+      "that the source names no page of the vault; it builds no path from it and writes nothing",
+  ],
+  [
+    "src/core/maintenance/pulse-operations.ts",
+    "it hands the pulse board the home folder only to compare a working folder with it, so a " +
+      "dotfiles home names no project; it writes nothing outside the vault or the brain store",
+  ],
+  [
     "src/mcp/brain/pulse-tools.ts",
     "it reads the home folder only to find the calling session's own log for a relayed rename " +
       "of the pulse board (design D3), whose quote it looks for; it reads that log and writes " +
@@ -611,12 +621,6 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
       "no file's contents and writes nothing outside the vault",
   ],
   [
-    "src/core/board/show.ts",
-    "it reads the home folder only to hand it to the Obsidian presence check of show the board " +
-      "(task-board design D11.2), which checks a file's existence; it writes nothing outside the " +
-      "vault beyond the HTML page the publisher owns",
-  ],
-  [
     "src/cli/brain/verbs/board.ts",
     "it reads the home folder only to hand it to the board's project resolver, which refuses " +
       "it as a project (task-board design D27.3); it writes nothing outside the vault",
@@ -630,6 +634,12 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
     "hooks/lib/agent-context-blocks.ts",
     "it reads the home folder only to hand it to the board's project resolver, which refuses " +
       "it as a project (task-board design D27.3); it writes nothing outside the vault",
+  ],
+  [
+    "scripts/link-ratchet.ts",
+    "a repository check: it builds a fixture brain and runs itself again with one temp-rooted " +
+      "scratch directory as its home, so its metrics stay there, and removes that directory on " +
+      "every exit path; it never runs on a user's machine as part of the product",
   ],
   [
     "scripts/pack-manifest.ts",
@@ -666,6 +676,13 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
     "scripts/released-store-fixture.ts",
     "a maintainer script: it unpacks a released tag and runs its scenario in one temp-rooted " +
       "scratch directory with a scratch home and XDG directories, writes the fixture into the " +
+      "repository's own tests folder and removes the scratch directory on every exit path; it " +
+      "never runs on a user's machine as part of the product",
+  ],
+  [
+    "scripts/stopped-migration-fixture.ts",
+    "a maintainer script: it runs an unpacked release's migration in one temp-rooted scratch " +
+      "directory with a scratch home and XDG directories, writes the fixture into the " +
       "repository's own tests folder and removes the scratch directory on every exit path; it " +
       "never runs on a user's machine as part of the product",
   ],
@@ -846,19 +863,11 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
       "the command returns. Nothing durable is left outside the vault",
   ],
   [
-    "src/core/store-migration/state-migrate.ts",
-    "it reads the home directory once, as a REFUSAL: a destination equal to $HOME itself is " +
-      "rejected, because state scattered across a home directory stops being one tree an " +
-      "operator can move, back up or delete as a unit. It never builds a path under the home " +
-      "directory, and every location it does move comes from the declared state-surface " +
-      "inventory, whose rows are enumerated in their own census",
-  ],
-  [
-    "src/core/board/dream-reads.ts",
-    "it names this machine's home folder only as the host context of the session roots " +
-      "`host-facts.ts` declares, as `discoverSessions` does, so the board's dream step can " +
-      "read the session logs there before the pass. The agent runtimes wrote those logs and " +
-      "own them; this module reads them and writes nothing",
+    "src/core/install/board-host.ts",
+    "it names this machine's home folder only as a value the task board asks its host for: the " +
+      "context of the session roots `host-facts.ts` declares, whose logs the board reads before a " +
+      "pass and the agent runtimes own, and the Obsidian presence check of show the board, which " +
+      "checks a file's existence. It builds no path and writes nothing",
   ],
   [
     "src/core/install/session-paths.ts",
@@ -872,13 +881,6 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
       "the home directory only to compare a hook payload's `transcript_path` against them as " +
       "strings when it infers the runtime. It opens, creates and deletes nothing at those roots, " +
       "which belong to the agent runtime that wrote them",
-  ],
-  [
-    "src/core/brain/sessions/discover.ts",
-    "it READS the declared session roots of every agent runtime on this machine to hash what it " +
-      "finds. The only thing it writes is the import ledger, which lives inside the vault under " +
-      "the derived store and is enrolled as a row in the state-surface inventory; nothing it " +
-      "creates is left outside the vault",
   ],
   [
     "src/core/rules/gates/durability.ts",
@@ -957,13 +959,20 @@ export const SOURCES_INVISIBLE_TO_THE_SWEEP: ReadonlyMap<string, string> = new M
       "`deviceStateDirFor`, whose root the sweep resolves from the store",
   ],
   [
+    "src/core/store-migration/auto-state.ts",
+    "the state, lock, notice and worker log of the automatic migration sit below " +
+      "`storesStateDir(dirs)` from src/core/store/store-paths.ts, whose folders arrive from the " +
+      "caller and are built by src/core/paths/platform-dirs.ts, which IS swept, so no home or " +
+      "XDG token appears in this file's own source",
+  ],
+  [
     "src/core/dream/trigger/record.ts",
     "the root of the trigger record comes from the platform folders the caller hands over, so there " +
       "is no home or XDG token in this file for the sweep to match on",
   ],
   [
     "src/core/view/auto-render.ts",
-    "the view writer's hook stamp and fail-open hook audit sit below " +
+    "the view writer's hook stamp sits below " +
       "`deviceStateDirFor(<store id>)` from `store/store-paths.ts`, so there is no home or XDG " +
       "token in this file for the sweep to match on",
   ],
@@ -974,7 +983,7 @@ export const SOURCES_INVISIBLE_TO_THE_SWEEP: ReadonlyMap<string, string> = new M
       "is no home or XDG token in this file for the sweep to match on",
   ],
   [
-    "src/core/brain/dedup-index-cache.ts",
+    "src/core/audit/dedup-index-cache.ts",
     "the cache root comes from `cacheBaseDir()` in `core/runtime/platform-dirs.ts`, or from " +
       "OPEN_SECOND_BRAIN_DEDUP_CACHE_DIR, so there is no home or XDG token in this file for the " +
       "sweep to match on",

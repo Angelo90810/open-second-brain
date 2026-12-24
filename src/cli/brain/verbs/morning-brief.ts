@@ -12,7 +12,8 @@ import {
 } from "../../../core/commitments/triggers/store.ts";
 import { renderOpenDecisionsBriefSection } from "../../../core/commitments/decisions/brief.ts";
 import { parseOptionalNumberFlag } from "../../coerce.ts";
-import { brainVerbContext, fail, localTimeFields, parse, openRulePolicy } from "../helpers.ts";
+import { brainVerbContext, localTimeFields, parse, openRulePolicy } from "../helpers.ts";
+import { fail } from "../../output.ts";
 
 /**
  * `o2b brain morning-brief` - render a read-only session-start summary:
@@ -20,6 +21,8 @@ import { brainVerbContext, fail, localTimeFields, parse, openRulePolicy } from "
  * notes. Bounded by the shared recall char budget.
  */
 export async function cmdBrainMorningBrief(argv: string[]): Promise<number> {
+  const { openMaintenance } = await import("../../../core/maintenance/index.ts");
+  const { boardStoreSource } = await openMaintenance().boardStore();
   const { flags } = parse(argv, {
     vault: { type: "string" },
     json: { type: "boolean" },
@@ -63,7 +66,7 @@ export async function cmdBrainMorningBrief(argv: string[]): Promise<number> {
         ...(perMemFlag.value !== null ? { maxCharsPerMemory: perMemFlag.value } : {}),
         ...(totalFlag.value !== null ? { maxTotalChars: totalFlag.value } : {}),
         // A CLI verb runs at local reach (change task-board, design L4.4), read by a person.
-        includePrivateBoard: true,
+        privateBoard: await boardStoreSource(config),
         boardReader: "person",
       },
       defaultConfigPath(),

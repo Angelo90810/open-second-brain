@@ -9,7 +9,7 @@ import type { AppendInput } from "../../src/core/store/appender.ts";
 import { appendRecord } from "../../src/core/store/appender.ts";
 import { foldDreamReplay, type DreamReplayState } from "../../src/core/dream/replay/fold.ts";
 import { DREAM_COVERAGE_KIND, DREAM_REPLAY_STREAM } from "../../src/core/dream/replay/records.ts";
-import type { StoreRecord } from "../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../src/core/store-engine/index.ts";
 import { readReplayRecords } from "../../src/core/dream/replay/pass.ts";
 import { openStore } from "../../src/core/store/store-open.ts";
 import { makeStoreEnv } from "../core/store/fixtures/store-env.ts";
@@ -20,7 +20,12 @@ export interface DreamReplayFixture {
   readonly storeRoot: string;
   readonly parent: string;
   readonly configPath: string;
-  append(kind: string, body: Record<string, unknown>, stream?: string): void;
+  append(
+    kind: string,
+    body: Record<string, unknown>,
+    stream?: string,
+    partition?: "shared" | "private",
+  ): void;
   /** Seed a coverage record of `day`, as if a pass had covered it. */
   cover(day: string): void;
   /** The records of the `dream-replay` stream. */
@@ -40,9 +45,14 @@ export function makeDreamReplayFixture(prefix = "o2b-dream-replay-"): DreamRepla
     env.cleanup();
     throw error;
   }
-  const append = (kind: string, body: Record<string, unknown>, stream = DREAM_REPLAY_STREAM) => {
+  const append: DreamReplayFixture["append"] = (
+    kind,
+    body,
+    stream = DREAM_REPLAY_STREAM,
+    partition = "shared",
+  ) => {
     appendRecord(store, {
-      partition: "shared",
+      partition,
       stream: stream as AppendInput["stream"],
       kind,
       agent: "o2b",

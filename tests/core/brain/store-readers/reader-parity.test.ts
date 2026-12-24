@@ -1,3 +1,4 @@
+import { OWN_STORE } from "../../../helpers/own-store.ts";
 import { readWindowEvidence, scanBrain } from "../../../helpers/dream-operations.ts";
 import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
@@ -21,7 +22,7 @@ import {
   assembleActiveContext,
 } from "../../../../hooks/lib/active-context.ts";
 import { activeDigestPathForRead, renderActive } from "../../../../src/core/rules/active.ts";
-import { collectExplorerData } from "../../../../src/core/brain/explorer.ts";
+import { collectExplorerData } from "../../../../src/core/brain/temporal/explorer.ts";
 import { scanApplyEvidence } from "../../../../src/core/dream/dream-refresh.ts";
 import { createWindowContext } from "../../../../src/core/dream/replay/window.ts";
 import { setExpiration } from "../../../../src/core/rules/expiration-set.ts";
@@ -144,6 +145,7 @@ const READERS: ReadonlyArray<Reader> = [
         renderDigest(
           env.vault,
           {
+            boardStore: OWN_STORE,
             policy: testRulePolicy,
             storePagesIn,
             format: "json",

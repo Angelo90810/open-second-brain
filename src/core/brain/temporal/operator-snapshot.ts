@@ -20,28 +20,35 @@ import type { SearchConfigOperations, SearchGroupsOf } from "../../search/index.
 import { join } from "node:path";
 
 import { withVerifiedOnceAsync } from "../../store/verified-prefixes.ts";
-import { FREEZE_NEXT_COMMAND, readFreezeMarker, type FreezeMarker } from "../freeze-marker.ts";
+import {
+  FREEZE_NEXT_COMMAND,
+  readFreezeMarker,
+  type FreezeMarker,
+} from "../../store/freeze-gate.ts";
 import { resolveSignal } from "../policy/signals/registry.ts";
 import {
   describeSelfHealUpgradeFailure,
   readSelfHealUpgradeFailure,
-  type SelfHealUpgradeFailure,
 } from "../../store-migration/upgrade-state.ts";
+import type { SelfHealUpgradeFailure } from "../../store-migration/index.ts";
 import type { HygieneFinding, HygieneScanReport } from "../../upkeep/index.ts";
-import { memoryFromStore, storePagesIn } from "../../rules/memory-pages.ts";
-import { brainDirsOf, brainManualPath, vaultRelative } from "../paths.ts";
+import { memoryFromStore } from "../../store/read/memory-ids.ts";
+import { storePagesIn } from "../../rules/memory-pages.ts";
+import { brainDirsOf, brainManualPath } from "../paths.ts";
+import { vaultRelative } from "../../path-safety.ts";
 import { loadTemporalConfigSafe } from "../policy/config-exports.ts";
 import { brainConfigExists } from "../policy/load.ts";
-import { buildReviewCandidates } from "../review-candidates.ts";
+import { buildReviewCandidates } from "./review-candidates.ts";
 import { describeManualRevisionAhead, manualRevisionAhead } from "../manifest.ts";
-import { buildTimelineIndex } from "./build-index.ts";
+import { buildTimelineIndex, type LogEntryAtReach } from "./build-index.ts";
 import { findStaleEntries } from "./stale-watch.ts";
-import type { OwnerProtection } from "../secrets/owner-protection.ts";
+import type { OwnerProtection } from "../../paths/index.ts";
 import {
   MissingOperationError,
   requirePolicyOperations,
   type PlatformDirsEnv,
 } from "../../paths/index.ts";
+import { machineStateRoot } from "../../state/machine-state.ts";
 
 /** One problem line: an issue class, its summary, and the next command. */
 export interface SnapshotProblem {
@@ -217,6 +224,7 @@ export type SnapshotHygieneScan = (
     readonly now: Date;
     readonly configPath: string;
     readonly readable?: (rel: string) => boolean;
+    readonly visible?: (ref: string) => boolean;
   },
 ) => HygieneScanReport;
 
@@ -239,8 +247,11 @@ export interface BuildOperatorSnapshotOptions {
   readonly now?: Date;
   /**
    * May the caller read the vault file at this vault-relative path? Handed
-   * to the hygiene scan (see `HygieneDetectorContext.readable`); a local
-   * caller passes nothing.
+   * to the hygiene scan (see `HygieneDetectorContext.readable`) and to the
+   * dry run behind the review queue, and asked before a page is counted or
+   * a stale entry kept, so no figure here moves with a page the caller may
+   * not read. The bound doctor pass applies the same rule to its own
+   * findings. A local caller passes nothing.
    */
   readonly readable?: (rel: string) => boolean;
   /**
@@ -251,6 +262,8 @@ export interface BuildOperatorSnapshotOptions {
    * read. A local caller passes nothing.
    */
   readonly keepFinding?: (finding: HygieneFinding) => boolean;
+  /** Handed to the hygiene scan; see `HygieneDetectorContext.visible`. */
+  readonly visible?: (ref: string) => boolean;
   /**
    * Whether the search writer lock is held at this index path. Injected
    * only by tests - the product asks `isWriterLockHeld`, and a throw from
@@ -265,6 +278,14 @@ export interface BuildOperatorSnapshotOptions {
    * partition. Default false.
    */
   readonly withholdsPrivate?: boolean;
+  /** The form of one log entry the caller may see, or `null` for none, for the stale scan. */
+  readonly entryAtReach?: LogEntryAtReach;
+  /**
+   * Whether the day-log file at this vault-relative path shows the caller
+   * something. Read only below local reach, where a file it does not vouch
+   * for is not counted as a stale one.
+   */
+  readonly logFileShown?: (rel: string) => boolean;
 }
 
 /**
@@ -294,6 +315,9 @@ async function buildOperatorSnapshotBody(
   requirePolicyOperations(opts, ["hygieneScan"], "buildOperatorSnapshot");
   const configPath = opts.configPath;
   const now = opts.now ?? new Date();
+  // The counts are the whole brain's at local reach, the owner gate on
+  // included; below it they are taken over what the caller may read.
+  const readable = opts.withholdsPrivate === true ? opts.readable : undefined;
   const problems: SnapshotProblem[] = [];
   const problem = (code: string, detail: string): void => {
     const sig = resolveSignal(code);
@@ -333,7 +357,8 @@ async function buildOperatorSnapshotBody(
 
   // --- Automatic upgrade ---
   // Both read files a vault's upgrade writes; with no vault there are none.
-  const selfHealUpgradeFailure = vault === null ? null : readSelfHealUpgradeFailure(vault);
+  const selfHealUpgradeFailure =
+    vault === null ? null : readSelfHealUpgradeFailure(vault, { stateRoot: machineStateRoot });
   if (selfHealUpgradeFailure !== null) {
     problem("self-heal-upgrade-failed", describeSelfHealUpgradeFailure(selfHealUpgradeFailure));
   }
@@ -384,6 +409,7 @@ async function buildOperatorSnapshotBody(
         now,
         configPath,
         ...(opts.readable !== undefined ? { readable: opts.readable } : {}),
+        ...(opts.visible !== undefined ? { visible: opts.visible } : {}),
       });
       const keepFinding = opts.keepFinding;
       const findings =
@@ -402,10 +428,20 @@ async function buildOperatorSnapshotBody(
   if (vault !== null) {
     try {
       const cfg = loadTemporalConfigSafe(vault, configPath);
-      const index = buildTimelineIndex(vault, { withholdsPrivate: opts.withholdsPrivate === true });
+      const index = buildTimelineIndex(vault, {
+        withholdsPrivate: opts.withholdsPrivate === true,
+        ...(opts.entryAtReach !== undefined ? { entryAtReach: opts.entryAtReach } : {}),
+      });
       const stale = findStaleEntries(index, vault, cfg, { now });
+      const pages = [...stale.stalePreferences, ...stale.staleSignals];
+      // A day file is no page a reader may ask for, so `readable` refuses
+      // it: it counts by the events it holds.
+      const logFileShown = opts.logFileShown;
       staleTotal =
-        stale.stalePreferences.length + stale.staleSignals.length + stale.staleLogFiles.length;
+        readable === undefined
+          ? pages.length + stale.staleLogFiles.length
+          : pages.filter((row) => readable(row.path)).length +
+            stale.staleLogFiles.filter((row) => logFileShown?.(row.path) === true).length;
       if (staleTotal > 0) {
         problem("stale-notes", `${staleTotal} stale entr${staleTotal === 1 ? "y" : "ies"}`);
       }
@@ -425,6 +461,7 @@ async function buildOperatorSnapshotBody(
         now,
         platformDirsEnv: opts.platformDirsEnv,
         warn: opts.warn,
+        ...(readable !== undefined ? { readable } : {}),
       },
       configPath,
     );
@@ -455,9 +492,9 @@ async function buildOperatorSnapshotBody(
 
   return Object.freeze({
     counts: Object.freeze({
-      preferences: countMarkdown(vault, brainDirsOf(vault).preferences),
-      retired: countMarkdown(vault, brainDirsOf(vault).retired),
-      inbox: countMarkdown(vault, brainDirsOf(vault).inbox),
+      preferences: countMarkdown(vault, brainDirsOf(vault).preferences, readable),
+      retired: countMarkdown(vault, brainDirsOf(vault).retired, readable),
+      inbox: countMarkdown(vault, brainDirsOf(vault).inbox, readable),
     }),
     staleTotal,
     reviewQueue,
@@ -603,14 +640,21 @@ export function renderOperatorSnapshot(snap: OperatorSnapshot): string {
 /**
  * Count `.md` files directly under `dir` (non-recursive). Missing dir = 0.
  * On a store-only machine (task 2.10): the fold's records whose page sat
- * in `dir`.
+ * in `dir`. With `readable`, the pages the caller may read.
  */
-function countMarkdown(vault: string | null, dir: string): number {
+function countMarkdown(
+  vault: string | null,
+  dir: string,
+  readable: ((rel: string) => boolean) | undefined,
+): number {
   if (vault === null || memoryFromStore(vault)) {
     // A failed probe degrades to 0 like the legacy branch, never rejects
     // the whole snapshot.
     try {
-      return storePagesIn(vault, dir).length;
+      const pages = storePagesIn(vault, dir);
+      return readable === undefined
+        ? pages.length
+        : pages.filter((page) => readable(page.rel)).length;
     } catch {
       return 0;
     }
@@ -620,8 +664,10 @@ function countMarkdown(vault: string | null, dir: string): number {
     let n = 0;
     for (const name of readdirSync(dir)) {
       if (!name.endsWith(".md")) continue;
+      const path = join(dir, name);
       try {
-        if (statSync(join(dir, name)).isFile()) n += 1;
+        if (!statSync(path).isFile()) continue;
+        if (readable === undefined || readable(vaultRelative(path, vault))) n += 1;
       } catch {
         /* race: skip */
       }

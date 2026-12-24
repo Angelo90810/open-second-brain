@@ -13,8 +13,7 @@
  */
 
 import { openDream, type DreamAgentCommand, type DreamAgentGroup } from "../../core/dream/index.ts";
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
-import { AGENT_PROGRAMS } from "../../core/runtime/run-program.ts";
+import { processDirsEnv, loadAgentPrograms } from "../../core/runtime/index.ts";
 import {
   defaultConfigPath,
   discoverConfig,
@@ -28,8 +27,8 @@ import { DREAM_AGENT_ROUTES_KEY, parseDreamAgentRoutes } from "../../core/dream/
 import { runOpenAiAgent } from "../../core/dream/queue/openai-agent.ts";
 import { CliError, parseFlags, type ParsedArgs } from "../argparse.ts";
 import { withConfigFile } from "../../core/paths/index.ts";
-import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
-import { sortedReplacer } from "../helpers.ts";
+import { restrictToOwner } from "../../core/runtime/index.ts";
+import { sortedReplacer } from "../sorted-replacer.ts";
 
 export const DREAM_AGENT_USAGE = [
   "usage: o2b dream agent [show] [--config <file>] [--json]",
@@ -206,6 +205,7 @@ async function check(
   raw: string | undefined,
   json: boolean,
 ): Promise<number> {
+  const { AGENT_PROGRAMS } = await loadAgentPrograms();
   let command: DreamAgentCommand | null;
   if (raw !== undefined) command = parseOrThrow(dream, raw, "--command");
   else {
@@ -298,6 +298,7 @@ async function checkRoute(
   const r = routes[Number(route)];
   if (r === undefined) throw new CliError(`no dream agent route ${route}`);
   if (model === undefined) throw new CliError("check --route needs --model <id> to fill {model}");
+  const { AGENT_PROGRAMS } = await loadAgentPrograms();
   const result = await dream.checkDreamAgent(r.command, {
     o2bCommand,
     place: machinePlace(configPath),

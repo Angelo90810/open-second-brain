@@ -30,7 +30,7 @@
 import { testRulePolicy } from "../../helpers/rule-policy.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { describe, expect, test } from "bun:test";
-import { defaultConfigPath } from "../../../src/core/config.ts";
+import { defaultConfigPath, readDeviceId } from "../../../src/core/config.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
@@ -50,7 +50,7 @@ import { commitExtractedSignals } from "../../../src/core/rules/extract-signals.
 import { computeDedupHash } from "../../../src/core/brain/dedup-hash.ts";
 import { importSessionRecall } from "../../../src/core/brain/session-recall.ts";
 import { DERIVED_STORE_DIR } from "../../../src/core/brain/path-constants.ts";
-import { buildReconciliationReport } from "../../../src/core/reconciliation-report.ts";
+import { buildReconciliationReport } from "../../../src/core/store-engine/index.ts";
 import { tempDirs } from "../../helpers/temp-dir.ts";
 
 const mkTemp = tempDirs();
@@ -577,6 +577,7 @@ describe("the extractor freezes its payload into the letter", () => {
           agent: "tester",
           now: NOW,
           platformDirsEnv: processDirsEnv(),
+          readDeviceId,
         },
         defaultConfigPath(),
       ),

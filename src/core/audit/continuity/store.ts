@@ -8,11 +8,12 @@ import {
   listShardedFiles,
   mergeShardedRows,
   resolveAppendShardId,
-  shardedFileName,
   type LedgerShardGrammar,
   type ShardedRow,
 } from "../../brain/ledger-shards.ts";
-import { BRAIN_LOG_REL, ensureInsideVault } from "../../brain/paths.ts";
+import { shardedFileName } from "../../paths/index.ts";
+import { BRAIN_LOG_REL } from "../../brain/path-constants.ts";
+import { ensureInsideVault } from "../../path-safety.ts";
 import { acquireLockSync } from "../../brain/sync-lockfile.ts";
 import { assertVaultIdentityForWrite } from "../../brain/vault-identity.ts";
 import { safeContinuityPayload } from "./redaction.ts";
@@ -333,6 +334,21 @@ export function listContinuityRecords(
   return Object.freeze(readAllRecords(vault, filter).filter((record) => matches(record, filter)));
 }
 
+/**
+ * Whether every page or record `record` names as a source is shown to the
+ * caller. The kind the record stores for a source tells what its id names;
+ * a path always names a page.
+ */
+export function recordRefsShown(
+  record: ContinuityRecord,
+  refShown: (ref: string, kind?: string) => boolean,
+): boolean {
+  return record.sourceRefs.every(
+    (ref) =>
+      refShown(ref.id, ref.kind ?? ref.type) && (ref.path === undefined || refShown(ref.path)),
+  );
+}
+
 export function paginateContinuityRecords(
   vault: string,
   opts: ContinuityPaginationOptions,
@@ -426,9 +442,13 @@ export function continuityRowRecord(
 /**
  * Whether one continuity record belongs in `private`: flagged private, or
  * its text names a page that is private or cannot be judged. The one rule
- * the single-record, batch and migration writers share.
+ * the single-record, batch and migration writers share, and a count below
+ * local reach asks.
  */
-function continuityRecordIsPrivate(record: ContinuityRecord, judge: RowPrivacyJudge): boolean {
+export function continuityRecordIsPrivate(
+  record: ContinuityRecord,
+  judge: RowPrivacyJudge,
+): boolean {
   return record.private === true || judge(record);
 }
 

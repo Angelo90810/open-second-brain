@@ -32,6 +32,8 @@ import {
   makeFixture,
   type Fixture,
 } from "../helpers/rules-output-fixture.ts";
+import { buildRouteIndex } from "../helpers/search-route-fixture.ts";
+import { startedReindexRuns } from "../helpers/self-heal-children.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -44,6 +46,13 @@ interface Route {
   readonly args: ReadonlyArray<string>;
   /** What the JSON answer holds when the command reached its notes operation. */
   readonly answer: Record<string, unknown>;
+  /**
+   * The command reads the search index. A first search builds a missing one
+   * in a detached process and answers once the file is there, while that
+   * process still ends, in the folder of the command: Windows refuses to
+   * remove a folder a process works in. So the index is built before.
+   */
+  readonly searches?: true;
   /** Whether the route opens the notes door. */
   readonly opens: boolean;
   /** The files the route loads in a fresh process on this head, and on the base. */
@@ -57,7 +66,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "note", "route pin note", "--json"],
     answer: { ok: true, logged_at: "2026-11-15T12:00:00Z" },
     opens: true,
-    pin: 369,
+    pin: 324,
     base: 457,
   },
   {
@@ -65,7 +74,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "writes", "list", "--json"],
     answer: { ok: true, writes: [], count: 0 },
     opens: true,
-    pin: 376,
+    pin: 357,
     base: 401,
   },
   {
@@ -73,7 +82,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "writes", "destinations", "--json"],
     answer: { ok: true, destinations: [], total_matched: 0 },
     opens: true,
-    pin: 376,
+    pin: 357,
     base: 401,
   },
   {
@@ -81,7 +90,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "writes", "revert", "--agent", "nobody", "--json"],
     answer: { ok: true, selector: { agent: "nobody" }, entries: [] },
     opens: true,
-    pin: 376,
+    pin: 357,
     base: 401,
   },
   {
@@ -89,7 +98,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "writes", "prune-images", "--dry-run", "--json"],
     answer: { ok: true, removed: [], dry_run: true },
     opens: true,
-    pin: 376,
+    pin: 357,
     base: 401,
   },
   {
@@ -97,7 +106,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "session", "list", "--json"],
     answer: { ok: true, sessions: [] },
     opens: true,
-    pin: 384,
+    pin: 364,
     base: 409,
   },
   {
@@ -105,7 +114,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "session", "open", "--target", "Brain/notes/route-pin.md", "--json"],
     answer: { ok: true },
     opens: true,
-    pin: 384,
+    pin: 364,
     base: 409,
   },
   {
@@ -113,7 +122,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "panel", "personas", "--json"],
     answer: { ok: true, source: "default" },
     opens: true,
-    pin: 384,
+    pin: 364,
     base: 409,
   },
   {
@@ -121,7 +130,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "pending", "list", "--json"],
     answer: { ok: true, pending: [], total: 0 },
     opens: true,
-    pin: 397,
+    pin: 378,
     base: 425,
   },
   {
@@ -129,7 +138,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "note-lifecycle", "rename", "Notes/a.md", "Notes/b.md", "--json"],
     answer: { ok: true, action: "rename", from: "Notes/a.md", to: "Notes/b.md", applied: false },
     opens: true,
-    pin: 522,
+    pin: 494,
     base: 695,
   },
   {
@@ -138,7 +147,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "scaffold-stub", "list", "--json"],
     answer: { ok: true, state: "index_missing", targets: [] },
     opens: false,
-    pin: 404,
+    pin: 379,
     base: 650,
   },
   {
@@ -146,7 +155,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "scaffold-stub", "write", "Ghost", "--json"],
     answer: { ok: true, target: "Ghost", path: "Ghost.md", applied: false },
     opens: true,
-    pin: 413,
+    pin: 389,
     base: 447,
   },
   {
@@ -154,7 +163,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "scan-inline", "--path", "Notes", "--json"],
     answer: { ok: true, scanned: 1, found: 0 },
     opens: true,
-    pin: 449,
+    pin: 428,
     base: 482,
   },
   {
@@ -162,7 +171,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "apply-markers", "--path", "Notes", "--json"],
     answer: { ok: true, apply: false, applied: 0 },
     opens: true,
-    pin: 398,
+    pin: 377,
     base: 429,
   },
   {
@@ -170,7 +179,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "tension", "detect", "--json"],
     answer: { ok: true, created: 0, updated: 0 },
     opens: true,
-    pin: 409,
+    pin: 388,
     base: 438,
   },
   {
@@ -179,7 +188,7 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "tension", "list", "--json"],
     answer: { ok: true, tensions: [] },
     opens: false,
-    pin: 332,
+    pin: 310,
     base: 363,
   },
   {
@@ -187,15 +196,16 @@ const ROUTES: ReadonlyArray<Route> = [
     args: ["brain", "import-session", "--propose-backlog", "--json"],
     answer: { ok: true, undistilled: 0, proposals: [] },
     opens: true,
-    pin: 455,
+    pin: 435,
     base: 491,
   },
   {
     label: "search without a hit, of the search module",
     args: ["search", "zzzqqq", "--json"],
     answer: { results: [], total: 0 },
+    searches: true,
     opens: true,
-    pin: 802,
+    pin: 601,
     base: 894,
   },
 ];
@@ -230,12 +240,15 @@ describe("the command routes of the notes door", () => {
       const saved = new Map(Object.entries(process.env));
       try {
         Object.assign(process.env, envFor(f));
+        if (route.searches === true) buildRouteIndex(f.vault, f.configPath, envFor(f), f.root);
         const result = await runInProcess(main, [...route.args], {
           env: { ...(process.env as Record<string, string>) },
           cwd: f.root,
         });
         expect([route.label, result.returncode]).toEqual([route.label, 0]);
         expect(JSON.parse(result.stdout)).toMatchObject(route.answer);
+        // No background build works in the folder this test removes.
+        expect(startedReindexRuns(f.vault)).toEqual([]);
       } finally {
         for (const key of Object.keys(process.env)) {
           if (!saved.has(key)) delete process.env[key];
@@ -251,6 +264,7 @@ describe("the command routes of the notes door", () => {
       const trace = traceCliRoute(route.args, envFor(f), f.root, ROUTE_NOW_ISO);
       console.log(`${route.label} loads ${trace.files.length} src files (before ${route.base})`);
       expect(trace.exitCode).toBe(0);
+      expect(startedReindexRuns(f.vault)).toEqual([]);
       expect([trace.files.includes(DOOR), trace.files.includes(OPENER)]).toEqual([
         route.opens,
         route.opens,

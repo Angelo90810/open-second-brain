@@ -4,7 +4,7 @@ import {
   matchEvidenceForSlug,
   type CollectEvidenceOptions,
 } from "./evidence.ts";
-import { logDayReader } from "../brain/log-days.ts";
+import { logDayReader } from "../audit/log-days.ts";
 import type { BrainLogEntry } from "../brain/log.ts";
 
 export interface EvidenceDay {
@@ -36,9 +36,13 @@ export function listLogDays(vault: string): string[] {
 }
 
 /** Whether a private event can count toward the named preference. */
-export function privateEvidenceCounts(slug: string): boolean {
+export function privateEvidenceCounts(
+  slug: string,
+  entryOf: (slug: string) => ReturnType<typeof storePreferenceEntry> = (each) =>
+    storePreferenceEntry(each),
+): boolean {
   try {
-    return storePreferenceEntry(slug)?.private === true;
+    return entryOf(slug)?.private === true;
   } catch {
     return false;
   }
@@ -61,5 +65,5 @@ export function collectEvidenceForSlug(
   } catch {
     return { applied: [], violated: [] };
   }
-  return matchEvidenceForSlug(events, slug, opts, privateEvidenceCounts);
+  return matchEvidenceForSlug(events, slug, opts, (each) => privateEvidenceCounts(each));
 }

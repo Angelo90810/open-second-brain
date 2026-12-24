@@ -10,7 +10,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { sourcePath, sourceProgram } from "../helpers/source-program.ts";
 
@@ -132,35 +132,6 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
     values: ["inVault", "isInViewFolder", "viewFolderRefusalFor", "viewFolderRefusalWith"],
     types: [],
   },
-  "./gates/view-names.ts": {
-    values: [
-      "VIEW_ABOUT_ME_PAGE",
-      "VIEW_DECISIONS_DIR",
-      "VIEW_DECISIONS_PAGE",
-      "VIEW_HISTORY_DIR",
-      "VIEW_PROJECTS_DIR",
-      "VIEW_PULSE_PAGE",
-      "VIEW_REPORTS_DIR",
-      "VIEW_RULES_PAGE",
-      "VIEW_SOURCES_DIR",
-      "VIEW_TOPIC_ARCHIVE_PAGE",
-      "VIEW_TOPIC_ARCHIVE_SUFFIX_SPACED",
-      "VIEW_TOPIC_PAGE",
-    ],
-    types: [],
-  },
-  "./gates/view-paths.ts": {
-    values: [
-      "RESERVED_DEVICE_NAME_RE",
-      "isRetiringPageShape",
-      "isTopicArchivePage",
-      "isTopicMainPage",
-      "pageFileInside",
-      "retiringPageFile",
-      "topicPageNames",
-    ],
-    types: [],
-  },
   "./lessons-promotion.ts": {
     values: [
       "LESSONS_APPROVALS_FILE",
@@ -276,6 +247,7 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
       "isRetiredEntry",
       "preferenceLockTarget",
       "preferencesStoreOnly",
+      "storePreferenceEntries",
       "storePreferenceEntry",
     ],
     types: [],
@@ -314,7 +286,7 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
       "wouldRewritePreference",
       "writePreference",
     ],
-    types: ["WritePreferenceInput"],
+    types: ["PreferencePlanReads", "WritePreferenceInput"],
   },
   "./preferences-collect.ts": {
     values: [
@@ -530,8 +502,6 @@ const INVENTORY: Readonly<Record<string, Forwarded>> = {
 const GROUP_FILES: Readonly<Record<string, ReadonlyArray<string>>> = {
   facts: [
     "./gates/repair-key.ts",
-    "./gates/view-names.ts",
-    "./gates/view-paths.ts",
     "./preference-provenance.ts",
     "./signal-archive.ts",
     "./trust/assess-rule-quality.ts",
@@ -637,9 +607,13 @@ const OPENER_TYPES: ReadonlyArray<string> = [
   "RulesSubjectsGroup",
   "RulesTrustGroup",
   "RulesVaultMapGroup",
+  "RulesDocumentDenyGroup",
+  "RulesEditHistoryGroup",
   "RulesRetrievalGroup",
   "RulesRecordReadsGroup",
   "RulesPinnedReadGroup",
+  "RulesPreferenceTextGroup",
+  "RulesPersonRulesGroup",
   "RulesDreamPassGroup",
   "RulesDreamScanGroup",
   "RulesUpkeepScanGroup",
@@ -673,7 +647,13 @@ const READ_GROUPS: Readonly<Record<string, Readonly<Record<string, ReadonlyArray
     "./lifecycle/tombstone-read.ts": ["buildChainLookup"],
     "./expiration.ts": ["filterExpired", "isExpired"],
   },
+  documentDeny: { "./write-disposition.ts": ["refuseDocumentDeny"] },
+  editHistory: { "./lifecycle/edit-history.ts": ["readEditHistory", "renderEditHistory"] },
   pinnedRead: { "./preference.ts": ["parsePinned"] },
+  preferenceText: { "./preference-body.ts": ["preferencePageBody", "withPreferenceProse"] },
+  personRules: {
+    "./rule-subject.ts": ["PERSON_FACETS", "foldRuleSubjects", "heldBackFromAboutMe"],
+  },
   dreamPass: {
     "./active.ts": ["regenerateActiveQuiet"],
     "./confidence.ts": ["BAND_RANK", "computeConfidence", "rebandConfidence"],
@@ -683,7 +663,12 @@ const READ_GROUPS: Readonly<Record<string, Readonly<Record<string, ReadonlyArray
     "./lessons.ts": ["computeLessons", "regenerateLessonsQuiet"],
     "./memory-pages.ts": ["storePagesIn"],
     "./preference-body.ts": ["preferencePageProse"],
-    "./preference-store.ts": ["isRetiredEntry", "preferencesStoreOnly", "storePreferenceEntry"],
+    "./preference-store.ts": [
+      "isRetiredEntry",
+      "preferencesStoreOnly",
+      "storePreferenceEntries",
+      "storePreferenceEntry",
+    ],
     "./preference-txn.ts": ["writePreferenceTxn"],
     "./preference.ts": [
       "loadPreference",
@@ -879,7 +864,7 @@ function innerRuleImports(
 }
 
 /** The members of the first twenty groups, each in exactly one of them. */
-const MEMBER_COUNT = 300;
+const MEMBER_COUNT = 282;
 
 describe("the door of core/rules", () => {
   test("the inventory holds the measured members", () => {

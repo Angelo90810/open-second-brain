@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import { readFreezeMarker, resetFreezeMarkerCache } from "../../../src/core/brain/freeze-marker.ts";
+import { readFreezeMarker, resetFreezeMarkerCache } from "../../../src/core/store/freeze-gate.ts";
 import { configuredStoreId, migrationLocalRoot } from "../../../src/core/state/layout.ts";
 import {
   forgetMachineStateCache,
@@ -23,7 +23,7 @@ import { vaultStoreRoot } from "../../../src/core/store/store-paths.ts";
 import { IS_WINDOWS } from "../../helpers/platform.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
 
-const { createProfile, switchProfile } = await openPortability().groups("profiles");
+const { createProfile, switchProfile } = await openPortability().profiles();
 
 let env: StoreEnv;
 beforeEach(() => {

@@ -33,7 +33,7 @@ import { basename, dirname } from "node:path";
 
 import { compareCodeUnits } from "../store/compare.ts";
 import type { StoreHandle } from "../store/store-open.ts";
-import type { ViewCatchUp } from "./catch-up.ts";
+import type { ViewCatchUp } from "../store/catch-up.ts";
 import { VIEW_RENDER_KIND, VIEW_RETIRING_DIRS } from "./constants.ts";
 import { pageLines } from "./corrections.ts";
 import {
@@ -42,7 +42,7 @@ import {
   pageFileInside,
   retiringPageFile,
   topicPageNames,
-} from "./page-path.ts";
+} from "../paths/index.ts";
 import {
   capturePage,
   conflictCopies,
@@ -63,6 +63,7 @@ import {
   type RenderBase,
   type ReplacedReason,
 } from "./view-records.ts";
+import { isMissingOperation } from "./ports.ts";
 
 /** What retiring needs from the render pass it runs in. */
 export interface RetireContext {
@@ -72,6 +73,8 @@ export interface RetireContext {
   /** The pages the store renders now (rebuilt after an ingest). */
   models(): ReadonlyMap<string, PageModel>;
   readonly stats: PageStats;
+  /** Asked before each group of writes into the view folder; throws while a migration holds it. */
+  readonly admit: () => void;
   /** Store a version that is not the writer's own render; returns the records written. */
   ingest(page: string, base: RenderBase | null, text: string, reason: ReplacedReason): number;
 }
@@ -166,6 +169,7 @@ function retireOne(
   path: string,
   options: { readonly keepFolder: boolean; readonly companions?: ReadonlySet<string> },
 ): RetireReport | null {
+  ctx.admit();
   const copies = conflictCopies(path);
   if (readPage(path) === null && copies.length === 0) {
     // The page went before its companions did (a pass that died between).
@@ -188,6 +192,7 @@ function retireOne(
     // the page is: one a sync tool writes again meanwhile is left for the
     // next pass, never removed.
     readPage(copy);
+    ctx.admit();
     const captured = capturePage(copy);
     if (captured === null) continue;
     try {
@@ -200,6 +205,7 @@ function retireOne(
     }
     captured.discard();
   }
+  ctx.admit();
   const captured = capturePage(path);
   if (captured !== null) {
     try {
@@ -354,6 +360,7 @@ export function retirePages<R>(
       });
       if (report !== null) reports.push(report);
     } catch (err) {
+      if (isMissingOperation(err)) throw err;
       reports.push(onFailure(page, err));
     }
   };

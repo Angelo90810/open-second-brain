@@ -28,18 +28,19 @@ import type { PulseChangeInput } from "../../../src/core/pulse/outcomes.ts";
 import { pulseProjectOf } from "../../../src/core/pulse/identity.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
 import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
-import { compareRecords, type StoreRecord } from "../../../src/core/store/envelope.ts";
+import { compareRecords, type StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { readStreamRecords } from "../../../src/core/store/read/stream-read.ts";
 import { listShards } from "../../../src/core/store/shard-list.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { tempDirs } from "../../helpers/temp-dir.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
 import { appendForeignItem, appendHeldItem } from "./fixtures/foreign-item.ts";
 import { repoProject } from "./fixtures/project.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_HOST_FACTS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 const DEVICE = "dev-a";
 const mkTemp = tempDirs();
@@ -191,7 +192,7 @@ describe("the store", () => {
   test("every record goes to shared, also from an unlinked folder and on a shared-only store", () => {
     const folder = join(mkTemp("o2b-pulse-unlinked-"), "Unlinked Repo");
     mkdirSync(join(folder, ".git"), { recursive: true });
-    const project = pulseProjectOf(folder, null);
+    const project = pulseProjectOf(folder, null, PULSE_HOST_FACTS);
     expect(project).toEqual({ origin: "repository", name: "Unlinked Repo", key: "unlinked-repo" });
     raised(notice("from an unlinked repository"), { ...agent(), project });
     expect(records("shared").map((r) => r.kind)).toEqual(["pulse-project", "pulse-raise"]);

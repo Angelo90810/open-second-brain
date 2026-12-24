@@ -22,7 +22,7 @@
 import { lstatSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 
-import { oneLine } from "../../../core/project-history/architect/manifests.ts";
+import { oneLine } from "../../../core/sources/ingest/one-line.ts";
 import {
   formatPartLine,
   HTML_EXTRACT_MAX_SOURCE_BYTES,
@@ -32,11 +32,8 @@ import {
   extractSource,
   type SourceExtraction,
 } from "../../../core/sources/ingest/extract-source.ts";
-import {
-  appendedExtractionDelta,
-  readSourceBounded,
-  type SourceUnread,
-} from "../../../core/sources/ingest/ingest.ts";
+import { appendedExtractionDelta } from "../../../core/sources/ingest/ingest.ts";
+import { readSourceBounded, type SourceUnread } from "../../../core/sources/ingest/source-read.ts";
 import { canonicalNotePath } from "../../../core/path-safety.ts";
 import {
   SOURCE_EXTRACT_SKIP_REASON,
@@ -46,7 +43,9 @@ import {
   sourceFormatSpec,
   type SourceExtractSkipReason,
 } from "../../../core/sources/ingest/source-formats.ts";
-import { brainVerbContext, CliError, fail, ok, okJson, parse, usageError } from "../helpers.ts";
+import { brainVerbContext, parse, usageError } from "../helpers.ts";
+import { CliError } from "../../argparse.ts";
+import { fail, ok, okJson } from "../../output.ts";
 
 const USAGE = "usage: o2b brain extract <file> [--json] [--vault <vault>]";
 /** The bytes handed to the dispatch for a format answered by name. */

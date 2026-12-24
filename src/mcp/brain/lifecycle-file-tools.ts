@@ -29,8 +29,7 @@ import { defaultConfigPath } from "../../core/config.ts";
  * next move.
  */
 
-import { absoluteVaultRoot } from "../../core/runtime/connection-context.ts";
-import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
+import { absoluteVaultRoot, loadPermissionWarnings } from "../../core/runtime/index.ts";
 import {
   NoteLifecycleError,
   NOTE_LIFECYCLE_ACTIONS,
@@ -45,9 +44,9 @@ import type {
   NoteReferenceReport,
   FolderLifecycleResult,
 } from "../../core/brain/notes/index.ts";
-import { CountGuardError } from "../../core/brain/count-guard.ts";
-import { gatedOwnerScopeView } from "../../core/brain/owner-scope-view.ts";
-import { pageSlice } from "../../core/brain/offset-cursor.ts";
+import { CountGuardError } from "../../core/answers/count-guard.ts";
+import { gatedOwnerScopeView } from "../../core/sources/owner-scope-view.ts";
+import { pageSlice } from "../../core/answers/offset-cursor.ts";
 import { MCPError } from "../protocol.ts";
 import { INTERNAL_ERROR, INVALID_PARAMS } from "../../core/serving/index.ts";
 import { MCP_PREVIEW_BUDGET } from "../preview-budget.ts";
@@ -57,8 +56,8 @@ import { coerceBoolOptional, coerceStr, unknownOperationError } from "../coerce.
 import { coerceNonNegativeInteger, readCountGuardArgs } from "./shared.ts";
 import { readableAtContextReachOrUndefined } from "./reach-readable.ts";
 import { cursorOffsetArg, CURSOR_SCHEMA } from "./pagination.ts";
-import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import { restrictToOwner } from "../../core/runtime/index.ts";
+import { processDirsEnv } from "../../core/runtime/index.ts";
 import { withDestructiveSnapshot } from "../../core/snapshots/snapshot-gate.ts";
 import { traceNoteDerivations } from "../../core/sources/source-cleanup.ts";
 
@@ -329,7 +328,8 @@ const STUB_TOOL = "brain_scaffold_stub";
 
 /** Starts the detached stale-index refresh through the host launch module. */
 async function hostFreshenSpawn(args: string[]): Promise<void> {
-  const { spawnFreshenChild } = await import("../../core/maintenance/o2b-command.ts");
+  const { openMaintenance } = await import("../../core/maintenance/index.ts");
+  const { spawnFreshenChild } = await openMaintenance().programs();
   spawnFreshenChild(args);
 }
 
@@ -420,6 +420,7 @@ async function toolBrainScaffoldStub(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   const action = coerceStr(args, "action", true)!;
   if (!isStubScaffoldAction(action)) {
     throw unknownOperationError(

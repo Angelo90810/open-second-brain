@@ -34,12 +34,11 @@ import {
   BrainSettingError,
   setBrainSetting,
 } from "../../../../src/core/brain/policy/settings-write.ts";
-import {
-  resolveWriteDisposition,
-  WriteRefusedError,
-} from "../../../../src/core/rules/write-disposition.ts";
+import { resolveWriteDisposition } from "../../../../src/core/rules/write-disposition.ts";
+import { WriteRefusedError } from "../../../../src/core/paths/index.ts";
 import { appendRecord } from "../../../../src/core/store/appender.ts";
-import { AUTHORITY_FIELD, SETTING_SET_KIND } from "../../../../src/core/store/constants.ts";
+import { AUTHORITY_FIELD } from "../../../../src/core/store-engine/index.ts";
+import { SETTING_SET_KIND } from "../../../../src/core/store/constants.ts";
 import { openStore } from "../../../../src/core/store/store-open.ts";
 import { CHMOD_CANNOT_DENY } from "../../../helpers/platform.ts";
 import { makeStoreEnv, type StoreEnv } from "../../store/fixtures/store-env.ts";
@@ -48,6 +47,7 @@ import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/ru
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../../helpers/diagnostic-host.ts";
 import { createPermissionWarningWriter } from "../../../../src/core/runtime/permission-warnings.ts";
 import { searchOperations } from "../../../helpers/search-ports.ts";
 
@@ -371,6 +371,7 @@ function doctorContext(e: StoreEnv): DoctorCheckContext {
     policy: testRulePolicy,
     protectToOwner: restrictToOwner,
     readIndexStamp: attestationIndexStamp,
+    host: diagnosticHost,
     platformDirsEnv: processDirsEnv(),
     readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
     vault: e.vault,

@@ -44,13 +44,14 @@ import { appendLogEvent } from "../../../../src/core/brain/log.ts";
 import { brainDirs, preferencePath, retiredPath } from "../../../../src/core/brain/paths.ts";
 import { moveToRetired, writePreference } from "../../../../src/core/rules/preference.ts";
 import { auditStaleDependencies } from "../../../../src/core/upkeep/stale-dependency.ts";
-import { BRAIN_LOG_EVENT_KIND } from "../../../../src/core/brain/types.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../../../src/core/paths/index.ts";
 import { atomicWriteFileSync } from "../../../../src/core/fs-atomic.ts";
 import { CHMOD_CANNOT_DENY } from "../../../helpers/platform.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../../helpers/diagnostic-host.ts";
 import { searchOperations } from "../../../helpers/search-ports.ts";
 
 let vault: string;
@@ -441,6 +442,7 @@ describe("staleDependencyCheck inside the doctor pass", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -468,6 +470,7 @@ describe("staleDependencyCheck inside the doctor pass", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -492,6 +495,7 @@ describe("staleDependencyCheck inside the doctor pass", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -522,6 +526,7 @@ describe("staleDependencyCheck inside the doctor pass", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,

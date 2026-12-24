@@ -10,9 +10,11 @@
  * stream, never the clean one.
  */
 
+import { doctorRulePolicy as testRulePolicy } from "../../../helpers/doctor-policy.ts";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../../helpers/diagnostic-host.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,11 +32,8 @@ import type { DoctorUncertainEntry } from "../../../../src/core/brain/doctor/rep
 import { DOCTOR_EXIT_EXCLUSIONS } from "../../../../src/core/brain/doctor/exits.ts";
 import { bootstrapBrain } from "../../../../src/core/install/init.ts";
 import { hookAuditDir } from "../../../../src/core/state/machine-state-paths.ts";
-import {
-  emitRecallTelemetry,
-  RECALL_CHANNEL,
-  type RecallChannel,
-} from "../../../../src/core/search/recall-telemetry.ts";
+import { emitRecallTelemetry } from "../../../../src/core/search/recall-telemetry.ts";
+import { RECALL_CHANNEL, type RecallChannel } from "../../../../src/core/audit/gate-telemetry.ts";
 import type { DoctorIssue } from "../../../../src/core/brain/types.ts";
 import { atomicWriteFileSync } from "../../../../src/core/fs-atomic.ts";
 import { CHMOD_CANNOT_DENY } from "../../../helpers/platform.ts";
@@ -100,9 +99,11 @@ function run(): RunResult {
   const uncertain: DoctorUncertainEntry[] = [];
   recallChannelCoverageCheck.run(
     {
+      policy: testRulePolicy,
       protectToOwner: restrictToOwner,
       platformDirsEnv: processDirsEnv(),
       readIndexStamp: attestationIndexStamp,
+      host: diagnosticHost,
       vault,
       now: NOW,
       configPath,

@@ -30,7 +30,7 @@ import {
   type UnitCommandResult,
   type UnitCommandRunner,
 } from "../../src/cli/install/pulse-watch-unit.ts";
-import type { PlatformDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
+import type { PlatformDirsEnv } from "../../src/core/paths/index.ts";
 import { startPulseWatch, type PulseWatchService } from "../../src/core/pages/pulse/watch.ts";
 import {
   PULSE_WATCH_STATE_SCHEMA,
@@ -48,7 +48,7 @@ import { OPEN_SECOND_BRAIN_VERSION } from "../../src/core/version.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
 import type { TestStore } from "../helpers/test-store.ts";
 import { enterMachine, TestClock, watchedMachine } from "../core/pulse/fixtures/watch.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../helpers/pulse-operations.ts";
 
 const mkTemp = tempDirs();
 const stores: TestStore[] = [];

@@ -27,7 +27,7 @@ import {
   stripPrivateRegions,
 } from "../../redactor.ts";
 import { countChunkTokens } from "../../text/index.ts";
-import type { FrontmatterMap } from "../../types.ts";
+import type { FrontmatterMap } from "../../text/index.ts";
 import { SOURCE_FORMAT, sourceFormatOf } from "./source-formats.ts";
 
 /** Data rows rendered at most; the rest are counted, not shown. */
@@ -502,6 +502,15 @@ export function tableNote(path: string, bytes: Uint8Array): TableNoteResult {
     section: blocks.join(BLOCK_SEPARATOR),
   };
 }
+
+/** Every key {@link tableNoteFrontmatter} can write. */
+export const TABLE_NOTE_KEYS: ReadonlyArray<string> = Object.freeze([
+  "table_delimiter",
+  "table_columns",
+  "table_rows",
+  "table_rows_rendered",
+  "table_truncated",
+]);
 
 /**
  * The frontmatter keys a rendered table adds to its summary page, in the

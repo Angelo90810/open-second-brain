@@ -43,8 +43,14 @@ import type {
   ClaimsSchemaPackGroup,
   SchemaPack,
 } from "../../claims/index.ts";
-import { OPERATION, progressCounter, withProgress, type ProgressCounter } from "../progress.ts";
-import { assertLaneWrite, readLaneText, writeLaneText } from "../../store/lane-pages.ts";
+import { OPERATION } from "../policy/index.ts";
+import { progressCounter, withProgress, type ProgressCounter } from "../../answers/progress.ts";
+import {
+  assertLaneWrite,
+  readLaneText,
+  rewriteLaneText,
+  writeLaneText,
+} from "../../store/lane-pages.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
 
 export const BRIDGE_DEFAULT_MIN_SIMILARITY = 0.8;
@@ -87,7 +93,7 @@ export interface DiscoverBridgesOptions {
    * same boundaries the deadline is checked at; absence means nobody
    * asked and the scan behaves exactly as before.
    */
-  readonly onProgress?: import("../progress.ts").ProgressSink;
+  readonly onProgress?: import("../../answers/progress.ts").ProgressSink;
 }
 
 /** The one stage this scan has: it walks candidates and compares them. */
@@ -266,7 +272,7 @@ export function writeBridgeProposals(
     },
     lines.join("\n"),
   );
-  writeLaneText(vault, path, content);
+  rewriteLaneText(vault, path, content);
   return path;
 }
 

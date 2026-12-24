@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { annotateDedupFindings } from "../../../src/core/upkeep/hygiene/dedup-verdicts.ts";
 import { runHygieneScan } from "../../../src/core/upkeep/hygiene/scan.ts";
 import { annotateEntityAliasIssues } from "../../../src/core/brain/doctor/entity-alias-verdicts.ts";
+import { personPage } from "../../helpers/private-entry-pair.ts";
 import { runDoctor } from "../../../src/core/brain/doctor/run.ts";
 import { upsertEntity } from "../../../src/core/claims/entities/registry.ts";
 import { listDecisionModelCalls } from "../../../src/core/decision-model/record.ts";
@@ -39,8 +40,9 @@ import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runti
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../helpers/diagnostic-host.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
-import { hygieneScanPort, dedupVerdictPort } from "../../helpers/upkeep-ports.ts";
+import { aliasVerdictPort, hygieneScanPort, dedupVerdictPort } from "../../helpers/upkeep-ports.ts";
 
 let server: FakeSystemOne;
 let root: string;
@@ -351,6 +353,7 @@ describe("entity alias candidates in the doctor output", () => {
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
           readIndexStamp: attestationIndexStamp,
+          host: diagnosticHost,
           configPath: defaultConfigPath(),
           env: process.env,
           readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -383,6 +386,7 @@ describe("entity alias candidates in the doctor output", () => {
           thresholdsPath: decisionThresholdsPathFor(process.env, defaultConfigPath()),
         },
         defaultConfigPath(),
+        aliasVerdictPort,
       );
       expect(annotated).not.toBeNull();
       expect(annotated!.map((a) => a.item.message).toSorted()).toEqual(
@@ -399,6 +403,65 @@ describe("entity alias candidates in the doctor output", () => {
     });
   });
 
+  test("a reader's candidates are not displaced by records it does not see", async () => {
+    entity("Acme LLC");
+    entity("Acme Inc");
+    const hidden = join(vault, "Brain/entities/hidden");
+    mkdirSync(hidden, { recursive: true });
+    // As many as `ENTITY_DEDUP_CANDIDATE_CAP` takes, with ids that sort first.
+    for (let n = 0; n < 500; n += 1) {
+      const id = `aaa-${n}`;
+      writeFileSync(
+        join(hidden, `${id}.md`),
+        personPage(id, `Name${n}`, { reserved: true }).replace(
+          "category: people",
+          `category: c${n}`,
+        ),
+      );
+    }
+    const keep = (e: { readonly path: string }): boolean => !e.path.startsWith(hidden);
+    await withEntityDedup(async () => {
+      const { warnings } = runDoctor(
+        vault,
+        {
+          searchOperations,
+          policy: testRulePolicy,
+          protectToOwner: restrictToOwner,
+          platformDirsEnv: processDirsEnv(),
+          readIndexStamp: attestationIndexStamp,
+          configPath: defaultConfigPath(),
+          env: process.env,
+          readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
+          host: diagnosticHost,
+          readable: (rel) => keep({ path: join(vault, rel) }),
+          withholdsPrivate: true,
+        },
+        defaultConfigPath(),
+      );
+      const warning = warnings.find((w) => w.code === "entity-alias-candidate")!;
+      expect(warning).toBeDefined();
+      const annotated = await annotateEntityAliasIssues(
+        vault,
+        [warning],
+        {
+          configPath: defaultConfigPath(),
+          markSource: processDirsEnv(),
+          protectToOwner: restrictToOwner,
+          config: cfgWith("enforce"),
+          provider: new FakeChoiceProvider(() => ({ choice: "same", p: 0.9 })),
+          env: process.env,
+          resolveSecret: resolveNamedSecret,
+          thresholdsPath: decisionThresholdsPathFor(process.env, defaultConfigPath()),
+          keep,
+        },
+        defaultConfigPath(),
+        aliasVerdictPort,
+      );
+      expect(annotated?.[0]?.verdict).not.toBeNull();
+      expect(annotated).toHaveLength(1);
+    });
+  });
+
   test("off: null and nothing sent; a private entity is never sent", async () => {
     entity("Acme LLC");
     makePrivate(entity("Acme Inc"));
@@ -411,6 +474,7 @@ describe("entity alias candidates in the doctor output", () => {
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
           readIndexStamp: attestationIndexStamp,
+          host: diagnosticHost,
           configPath: defaultConfigPath(),
           env: process.env,
           readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -435,6 +499,7 @@ describe("entity alias candidates in the doctor output", () => {
             thresholdsPath: decisionThresholdsPathFor(process.env, defaultConfigPath()),
           },
           defaultConfigPath(),
+          aliasVerdictPort,
         ),
       ).toBeNull();
       expect(provider.requests).toHaveLength(0);
@@ -453,6 +518,7 @@ describe("entity alias candidates in the doctor output", () => {
           thresholdsPath: decisionThresholdsPathFor(process.env, defaultConfigPath()),
         },
         defaultConfigPath(),
+        aliasVerdictPort,
       );
       expect(annotated!.every((a) => a.verdict === null)).toBe(true);
       expect(provider.requests).toHaveLength(0);

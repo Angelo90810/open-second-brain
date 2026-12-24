@@ -7,57 +7,46 @@ import { defaultConfigPath } from "../../core/config.ts";
  * the public CONTEXT_TOOLS surface.
  */
 
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import { MissingOperationError } from "../../core/paths/index.ts";
+import { processDirsEnv, loadVaultPathField } from "../../core/runtime/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { brainDirsOf, brainStandingRulesPath } from "../../core/brain/paths.ts";
 import {
-  brainDirsOf,
-  brainStandingRulesPath,
   BRAIN_ACTIVE_FILE,
-  BRAIN_ROOT_REL,
   BRAIN_SCOPED_RULES_DIR,
   BRAIN_STANDING_RULES_FILE,
-} from "../../core/brain/paths.ts";
+} from "../../core/brain/path-constants.ts";
+import { BRAIN_ROOT_REL } from "../../core/fs/index.ts";
 import {
   readStandingRules,
   renderStandingRules,
   renderStandingRulesFailure,
-  type StandingRules,
 } from "../../core/rules/standing-rules.ts";
+import type { StandingRules } from "../../core/rules/index.ts";
 import {
   loadBrainConfig,
   resolveScopedRulesMaxChars,
   resolveStandingRulesMaxChars,
 } from "../../core/brain/policy/config-exports.ts";
-import {
-  readScopedRules,
-  SCOPED_RULES_HEADER,
-  type ScopedRuleIdentity,
-  type ScopedRules,
-} from "../../core/rules/scoped-rules.ts";
+import { readScopedRules, SCOPED_RULES_HEADER } from "../../core/rules/scoped-rules.ts";
+import type { ScopedRuleIdentity, ScopedRules } from "../../core/rules/index.ts";
 import { projectKeyOf } from "../../core/brain/project-identity.ts";
 import { resolveHostScope, type HostDeviceInput } from "../../core/brain/scope-identity.ts";
-import { ConfigReadError, resolveDeviceId } from "../../core/config.ts";
+import { ConfigReadError } from "../../core/paths/index.ts";
+import { resolveDeviceId } from "../../core/config.ts";
 import type { BrainConfig } from "../../core/brain/types.ts";
-import {
-  regenerateActive,
-  readerNarrowsActive,
-  renderActiveForReader,
-  type RegenerateActiveResult,
-} from "../../core/rules/active.ts";
-import {
-  compiledDigestPath,
-  digestsRenderedOnDemand,
-} from "../../core/rules/compiled-digest-path.ts";
+import { openRules } from "../../core/rules/index.ts";
+import type { RegenerateActiveResult } from "../../core/rules/index.ts";
 import { computeMaintenanceOverdueFlag } from "../../core/delivery/status.ts";
-import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../core/paths/index.ts";
 import { parseFrontmatter } from "../../core/vault.ts";
 import { readVaultInstructionFile } from "../../core/brain/vault-instruction-file.ts";
 import { readPinnedContext } from "../../core/delivery/pinned.ts";
-import { VaultUnexaminableError } from "../../core/vault-unexaminable.ts";
-import { pulseSessionBlock } from "../../core/pulse/session-block.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../core/maintenance/pulse-operations.ts";
-import { servedPulseWebAddress } from "../../core/pages/pulse/watch-state.ts";
+import { VaultUnexaminableError } from "../../core/fs/index.ts";
+import { openPulse } from "../../core/pulse/index.ts";
+import { openMaintenance } from "../../core/maintenance/index.ts";
+import { servedPulseWebAddress } from "../../core/pages/index.ts";
 import {
   contextReach,
   contextVault,
@@ -66,7 +55,7 @@ import {
   type VaultUnreachable,
   openRulePolicy,
 } from "../tool-contract.ts";
-import { vaultPathField } from "../../core/runtime/vault-path-field.ts";
+import { reachView } from "../../core/sources/reach-view.ts";
 import { deliveryView } from "./reach-events.ts";
 import { readableAtContextReachOrUndefined } from "./reach-readable.ts";
 import { toolPath } from "./device-path.ts";
@@ -84,6 +73,29 @@ export const EMPTY_CONTEXT_COUNTS: BrainContextCounts = {
   retired_recent: 0,
   most_applied_30d: 0,
 };
+
+/**
+ * The pulse block of the server's group, or "" with the name of the member
+ * on standard error when the board lacks an operation: the rules of the
+ * answer never wait for the board.
+ */
+async function pulseBlockOf(ctx: ServerContext, vault: string | null): Promise<string> {
+  const { pulseViewOperations } = await openMaintenance().pulse();
+  const { pulseSessionBlock } = await openPulse().block();
+  try {
+    return pulseSessionBlock({
+      vault,
+      workspaceDir: ctx.ruleScope?.workspaceDir ?? null,
+      view: await pulseViewOperations(),
+      webAddress: servedPulseWebAddress,
+      ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
+    });
+  } catch (err) {
+    if (!(err instanceof MissingOperationError)) throw err;
+    process.stderr.write(`brain_context: ${err.message}\n`);
+    return "";
+  }
+}
 
 /**
  * Pull-bootstrap of `Brain/active.md` + the active-preference counts.
@@ -110,6 +122,10 @@ export const EMPTY_CONTEXT_COUNTS: BrainContextCounts = {
  *                                        body is returned verbatim.
  */
 export async function toolBrainContext(ctx: ServerContext): Promise<Record<string, unknown>> {
+  const { compiledDigestPath, digestsRenderedOnDemand } = await openRules().digests();
+  const { regenerateActive, readerNarrowsActive, renderActiveForReader } =
+    await openRules().digests();
+  const { vaultPathField } = await loadVaultPathField();
   // `null` on a server with no vault (design D14): the digest renders from
   // the store's folds into the device-local cache, and there is no vault
   // file to read (standing rules, scoped rules, the instruction file).
@@ -131,20 +147,14 @@ export async function toolBrainContext(ctx: ServerContext): Promise<Record<strin
   // session start hook injects, for hosts without hooks; "" when empty,
   // with no group or off the store. Computed before the memory layer is
   // looked at, so every return below carries it.
-  const pulse = pulseSessionBlock({
-    vault,
-    workspaceDir: ctx.ruleScope?.workspaceDir ?? null,
-    view: PULSE_VIEW_OPERATIONS,
-    webAddress: servedPulseWebAddress,
-    ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
-  });
+  const pulse = await pulseBlockOf(ctx, vault);
   let activePath: string;
   let onDemand: boolean;
   try {
     // `Brain/active.md` on an unswitched machine; on a store-only one the
     // device-local cache the digest is rendered into on demand (D14 item 7).
-    activePath = compiledDigestPath(vault, "active");
-    onDemand = digestsRenderedOnDemand(vault);
+    activePath = compiledDigestPath(vault, "active", ctx.configPath ?? undefined);
+    onDemand = digestsRenderedOnDemand(vault, ctx.configPath ?? undefined);
   } catch (err) {
     if (!(err instanceof VaultUnexaminableError)) throw err;
     // Neither the legacy tree nor the store can be read as this vault's
@@ -170,7 +180,7 @@ export async function toolBrainContext(ctx: ServerContext): Promise<Record<strin
       ...scopedRulesField(scoped),
     };
   }
-  const pinned = readPinnedContext(vault);
+  const pinned = readPinnedContext(vault, ctx.configPath);
   // The request's delivery binding, resolved ONCE and used for the active
   // body AND the pinned scratchpad beside it (delivery-trust, lane A): one
   // frontmatter cache serves the whole assembly, instead of the pinned
@@ -180,9 +190,11 @@ export async function toolBrainContext(ctx: ServerContext): Promise<Record<strin
   // `computeMaintenanceOverdueFlag`'s docblock for the cost bound. This
   // is the always-loaded path, so the full `maintenance_debt` derivation
   // on `computeBrainStatus` never runs here.
-  const maintenanceOverdue = computeMaintenanceOverdueFlag(vault, {
-    withholdsPrivate: contextReach(ctx) !== TRANSPORT_REACH.local,
-  });
+  const reach = contextReach(ctx);
+  const maintenanceOverdue = computeMaintenanceOverdueFlag(
+    vault,
+    reach === TRANSPORT_REACH.local ? {} : { refs: reachView(vault, reach) },
+  );
 
   // The operator's standing rules, resolved before anything else this
   // surface assembles - INCLUDING the no-Brain return below. `brain_context`
@@ -278,7 +290,7 @@ export async function toolBrainContext(ctx: ServerContext): Promise<Record<strin
       restricted: contextReach(ctx) !== TRANSPORT_REACH.local,
       ...(ctx.agentName !== undefined ? { agentScope: ctx.agentName } : {}),
     };
-    if (readerNarrowsActive(vault, reader, defaultConfigPath())) {
+    if (readerNarrowsActive(vault, reader, ctx.configPath ?? defaultConfigPath())) {
       const narrowed = renderActiveForReader(vault, reader, ctx.configPath ?? defaultConfigPath());
       content = narrowed.document;
       counts = narrowed.counts;

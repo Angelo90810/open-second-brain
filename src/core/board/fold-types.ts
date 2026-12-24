@@ -3,8 +3,10 @@
  * D1 to D3, D26 `foldBoard`). `fold.ts` re-exports every one of them.
  */
 
-import type { Authority, StorePartition } from "../store/constants.ts";
-import type { StoreRecord } from "../store/envelope.ts";
+import type { Authority } from "../store/constants.ts";
+import type { StorePartition } from "../store-engine/index.ts";
+import type { StoreRecord } from "../store-engine/index.ts";
+import type { TopicsGroupsOf } from "../topics/index.ts";
 import type {
   BoardActor,
   BoardColumn,
@@ -23,7 +25,13 @@ export interface BoardPlacedRecord {
   readonly partition: StorePartition;
 }
 
-export interface FoldBoardOptions {
+/**
+ * The fold of the topic records, from the group `reads` of the topics door:
+ * a synchronous fold cannot load it, so its caller hands it over.
+ */
+export type BoardTopicFold = Pick<TopicsGroupsOf<"fold">, "foldTopics">;
+
+export interface FoldBoardOptions extends BoardTopicFold {
   /** `board.inbox_expiry_days`, for the expiry rule; the default when absent. */
   readonly inboxExpiryDays?: number;
   /**

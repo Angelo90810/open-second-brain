@@ -42,19 +42,19 @@ import {
  */
 function tickClock(root: string, device: string, now: () => number = () => Date.now()): Hlc {
   const local = readClock(root, device) ?? HLC_ZERO;
-  return observeClock(root, device, sendHlc(local, now()), now);
+  return observeClock(root, device, sendHlc(local, now()), now)!;
 }
 import {
   acquireDirLock,
   BACKGROUND_LOCK_WAIT_MS,
   describeLockHolder,
   LOCK_HOLDER_SUFFIX,
-  LockBusyError,
   STORE_LOCK_STALE_MS,
   storeLockWaitMs,
   withBackgroundLockWait,
   withLocalLock,
 } from "../../../src/core/store/local-lock.ts";
+import { LockBusyError } from "../../../src/core/store-engine/index.ts";
 import { acquireProcessLock } from "../../../src/core/store/process-lock.ts";
 
 const LOCAL_LOCK = resolve(import.meta.dir, "../../../src/core/store/local-lock.ts");

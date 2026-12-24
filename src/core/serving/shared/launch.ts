@@ -5,8 +5,8 @@
 
 import type { ToolScope } from "../scopes.ts";
 import type { RuntimeCapabilityWindow } from "../serving-types.ts";
-import type { HarnessId } from "../../rules/scoped-rules.ts";
-import type { InstallTargetId } from "../../runtime/host-facts.ts";
+import type { HarnessId } from "../../rules/index.ts";
+import type { InstallTargetId } from "../../paths/index.ts";
 
 /**
  * What `o2b mcp <flags>` asks for, resolved and checked, or the exit code

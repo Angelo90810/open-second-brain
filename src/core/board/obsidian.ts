@@ -36,12 +36,12 @@
 import { join } from "node:path";
 
 import type { StoreHandle } from "../store/store-open.ts";
-import { isPathInsideResolved } from "../store/store-paths.ts";
+import { isPathInsideResolved } from "../fs/index.ts";
 import { boardFamilyNames, projectPageName } from "./board-names.ts";
 import { catchUpWhere } from "../store/catch-up.ts";
 import { VIEW_RENDER_KIND } from "./constants.ts";
 import { matchFrontmatterBlock } from "../vault.ts";
-import { isOwnDirectory, isOwnRegularFile, readOwnRegularFile } from "./regular-file.ts";
+import { isOwnDirectory, isOwnRegularFile, readOwnRegularFile } from "../fs/index.ts";
 import type { BoardObsidianPage } from "./machine-settings.ts";
 import type { BoardLevel } from "./projection.ts";
 

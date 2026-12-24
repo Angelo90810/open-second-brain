@@ -45,7 +45,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 
-import type { FrontmatterMap } from "../types.ts";
+import type { FrontmatterMap } from "../text/index.ts";
 import type { DestructiveSnapshotGate } from "../brain/types.ts";
 import {
   formatFrontmatter,
@@ -60,21 +60,19 @@ import {
   locateTitledPage,
   parseFrontmatterText,
   titleIdentity,
-  titleSlug,
   type TitledPageLocation,
   type TitledPageLookup,
 } from "../vault.ts";
+import { titleSlug } from "../text/index.ts";
+import { pledgePath, pledgesArchiveDir, pledgesDir, validateIsoDate } from "../brain/paths.ts";
+import { BRAIN_PLEDGES_REL } from "../brain/path-constants.ts";
 import {
-  pledgePath,
-  pledgesArchiveDir,
-  pledgesDir,
-  validateIsoDate,
-  BRAIN_PLEDGES_REL,
-} from "../brain/paths.ts";
-import { strictestVisibilityOf } from "../graph/visibility.ts";
-import { remoteDenyVisibilityTokens } from "../graph/privacy-markers.ts";
+  remoteDenyVisibilityTokens,
+  strictestVisibilityOf,
+  withConfigFile,
+} from "../paths/index.ts";
 import { PROMISED_TO_RELATION } from "../graph/relation-vocab.ts";
-import { isoDate, isoSecond } from "../brain/time.ts";
+import { isoDate, isoSecond } from "../paths/index.ts";
 import {
   normalizeForQuoteComparison,
   quoteHaystack,
@@ -84,16 +82,17 @@ import {
   acquireLaneLock,
   assertLaneWrite,
   lanePageExists,
-  lanePagesInStore,
   laneStems,
   listLaneFiles,
   moveLanePage,
   parseLanePage,
+  readLanePageToReplace,
   readLaneText,
   removeLanePage,
   writeLaneText,
-  readLaneBase,
 } from "../store/lane-pages.ts";
+import { lanePagesInStore } from "../store/lane-entry-store.ts";
+import { readLaneBase } from "../store/lane-standing.ts";
 import {
   pledgeCreateMatches as createMatchesOf,
   slotReservedAtReach,
@@ -174,6 +173,8 @@ export interface FulfillPledgeInput {
    * with the `no pledge` error an absent page gets, naming the same slug.
    */
   readonly readable?: (rel: string) => boolean;
+  /** The machine config this call reads and writes under; the running operation's when absent. */
+  readonly configPath?: string;
 }
 
 export interface RemovePledgeInput {
@@ -245,6 +246,26 @@ export function normalizePledgeSource(source: string): string {
 /** The vault-relative page of a pledge slug, as the reach predicate sees it. */
 export function pledgeRel(slug: string): string {
   return posix.join(BRAIN_PLEDGES_REL, `${slug}.md`);
+}
+
+/**
+ * `readable` narrowed by the source each pledge quotes: a pledge page it
+ * admits is refused when `sourceShown` refuses the source. It is asked as the
+ * page spells it, since the brackets of a link tell a page from free text, and
+ * normalized. A path that names no pledge page is answered by `readable`.
+ */
+export function readableWithPledgeSource(
+  vault: string,
+  readable: (rel: string) => boolean,
+  sourceShown: (source: string) => boolean,
+): (rel: string) => boolean {
+  return (rel) => {
+    if (!readable(rel)) return false;
+    if (posix.dirname(rel) !== BRAIN_PLEDGES_REL) return true;
+    const source = parsePage(vault, posix.basename(rel, ".md"))?.source ?? "";
+    if (source.trim() === "") return true;
+    return sourceShown(source) && sourceShown(normalizePledgeSource(source));
+  };
 }
 
 /** Length of the pledge identity digest: a 12-hex sha256 prefix, the 48-bit idiom. */
@@ -570,7 +591,7 @@ export function rewritePledgeFrontmatter(
   page: Pick<PledgePage, "path">,
   mutate: (meta: FrontmatterMap) => void,
 ): string {
-  const [meta, body] = parseLanePage(vault, page.path);
+  const [meta, body] = readLanePageToReplace(vault, page.path);
   mutate(meta);
   return formatFrontmatter(meta, body);
 }
@@ -859,6 +880,10 @@ export function addPledge(vault: string, input: AddPledgeInput): PledgePage {
 
 /** Stamp a pledge fulfilled. A one-off stays stamped: a second stamp refuses. */
 export function fulfillPledge(vault: string, input: FulfillPledgeInput): PledgePage {
+  return withConfigFile(input.configPath, () => fulfillUnderConfig(vault, input));
+}
+
+function fulfillUnderConfig(vault: string, input: FulfillPledgeInput): PledgePage {
   // Lane write guard: the vault identity guard on an unswitched machine,
   // the store identity check on a store-only one (design D14 item 13).
   assertLaneWrite(vault);
@@ -952,6 +977,8 @@ export interface ListPledgesInput {
    * refuses is never parsed, so it spends no budget.
    */
   readonly scanCap?: number;
+  /** The machine config this call reads and writes under; the running operation's when absent. */
+  readonly configPath?: string;
 }
 
 /**
@@ -963,6 +990,10 @@ export interface ListPledgesInput {
  * with the number of pledge pages on disk.
  */
 export function listPledges(vault: string, input: ListPledgesInput): ReadonlyArray<PledgeListItem> {
+  return withConfigFile(input.configPath, () => listUnderConfig(vault, input));
+}
+
+function listUnderConfig(vault: string, input: ListPledgesInput): ReadonlyArray<PledgeListItem> {
   const dir = pledgesDir(vault);
   if (!lanePageExists(vault, dir)) return [];
   const today = isoDate(input.now);

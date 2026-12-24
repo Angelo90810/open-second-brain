@@ -6,6 +6,7 @@
     "core/brain/secrets",
     "core/claims",
     "core/decision-model",
+    "core/fs",
     "core/integrity",
     "core/paths",
     "core/store-engine",
@@ -13,8 +14,20 @@
   ],
   "exceptions": [
     {
-      "imports": "core/agent-identity.ts",
-      "until": "core/paths claims this file and the import uses its door"
+      "imports": "core/answers/llm-step.ts",
+      "until": "core/answers claims this file and the import uses its door"
+    },
+    {
+      "imports": "core/answers/response-checks.ts",
+      "until": "core/answers claims this file and the import uses its door"
+    },
+    {
+      "imports": "core/answers/response-shape.ts",
+      "until": "core/answers claims this file and the import uses its door"
+    },
+    {
+      "imports": "core/answers/route-scope.ts",
+      "until": "core/answers claims this file and the import uses its door"
     },
     {
       "imports": "core/audit/attestation/store-facts.ts",
@@ -45,6 +58,10 @@
       "until": "core/audit claims this file and the import uses its door"
     },
     {
+      "imports": "core/audit/log-days.ts",
+      "until": "core/audit claims this file and the import uses its door"
+    },
+    {
       "imports": "core/audit/observed-use.ts",
       "until": "core/audit claims this file and the import uses its door"
     },
@@ -58,15 +75,15 @@
     },
     {
       "imports": "core/brain/artifact-ref-resolve.ts",
-      "until": "a module claims this file and the import uses its door"
+      "until": "core/store-engine claims this file and the import uses its door"
     },
     {
       "imports": "core/brain/artifact-ref-view.ts",
-      "until": "a module claims this file and the import uses its door"
+      "until": "core/store-engine claims this file and the import uses its door"
     },
     {
       "imports": "core/brain/dedup-hash.ts",
-      "until": "core/integrity claims this file and the import uses its door"
+      "until": "core/paths claims this file and the import uses its door"
     },
     {
       "imports": "core/brain/idempotency-ledger.ts",
@@ -74,14 +91,6 @@
     },
     {
       "imports": "core/brain/ledger-shards.ts",
-      "until": "core/store-engine claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/brain/llm-step.ts",
-      "until": "a module claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/brain/log-days.ts",
       "until": "core/store-engine claims this file and the import uses its door"
     },
     {
@@ -114,19 +123,11 @@
     },
     {
       "imports": "core/brain/record-name.ts",
-      "until": "a module claims this file and the import uses its door"
+      "until": "core/store-engine claims this file and the import uses its door"
     },
     {
       "imports": "core/brain/record-origin.ts",
-      "until": "a module claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/brain/response-checks.ts",
-      "until": "a module claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/brain/response-shape.ts",
-      "until": "a module claims this file and the import uses its door"
+      "until": "core/store-engine claims this file and the import uses its door"
     },
     {
       "imports": "core/brain/sync-lockfile.ts",
@@ -165,19 +166,7 @@
       "until": "core/fs claims this file and the import uses its door"
     },
     {
-      "imports": "core/graph/agent-scope.ts",
-      "until": "core/graph claims this file and the import uses its door"
-    },
-    {
       "imports": "core/graph/relation-vocab.ts",
-      "until": "core/graph claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/graph/transport-reach.ts",
-      "until": "core/graph claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/graph/visibility.ts",
       "until": "core/graph claims this file and the import uses its door"
     },
     {
@@ -189,20 +178,12 @@
       "until": "core/fs claims this file and the import uses its door"
     },
     {
-      "imports": "core/reconciliation-report.ts",
-      "until": "core/store-engine claims this file and the import uses its door"
-    },
-    {
       "imports": "core/record-path.ts",
       "until": "core/paths claims this file and the import uses its door"
     },
     {
       "imports": "core/redactor.ts",
       "until": "core/egress claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/route-scope.ts",
-      "until": "a module claims this file and the import uses its door"
     },
     {
       "imports": "core/state/layout.ts",
@@ -230,10 +211,6 @@
     },
     {
       "imports": "core/store/dual-write.ts",
-      "until": "core/store-engine claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/store/envelope.ts",
       "until": "core/store-engine claims this file and the import uses its door"
     },
     {
@@ -349,20 +326,12 @@
       "until": "core/store-engine claims this file and the import uses its door"
     },
     {
-      "imports": "core/store/store-open.ts",
-      "until": "core/store-engine claims this file and the import uses its door"
-    },
-    {
       "imports": "core/store/store-paths.ts",
       "until": "core/store-engine claims this file and the import uses its door"
     },
     {
       "imports": "core/store/store-write.ts",
       "until": "core/store-engine claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/types.ts",
-      "until": "core/paths claims this file and the import uses its door"
     },
     {
       "imports": "core/vault.ts",

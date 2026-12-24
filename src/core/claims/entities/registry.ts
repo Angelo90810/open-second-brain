@@ -21,7 +21,7 @@ import { entityBaseId } from "./batch-allocation.ts";
 import { join } from "node:path";
 import { statSync } from "node:fs";
 
-import type { FrontmatterMap } from "../../types.ts";
+import type { FrontmatterMap } from "../../text/index.ts";
 import { isKnownRelation, normalizeRelation } from "../../graph/relation-vocab.ts";
 import { normalizeRelationTarget } from "../../graph/frontmatter-relations.ts";
 import { stampKey } from "../../fs/index.ts";
@@ -58,6 +58,8 @@ import {
 } from "./person-variants.ts";
 import {
   buildEntityIndex,
+  entityIndexOver,
+  type EntityKeep,
   conflictClaimants,
   ENTITY_CONFLICT_KIND,
   findEntityConflict,
@@ -87,11 +89,10 @@ import {
 import {
   assertLaneWrite,
   lanePageExists,
-  lanePagesInStore,
   laneStoreStamp,
   writeLanePage,
-  type LaneEntrySnapshot,
 } from "../../store/lane-pages.ts";
+import { lanePagesInStore, type LaneEntrySnapshot } from "../../store/lane-entry-store.ts";
 import { privateWithheld, withPrivateShown } from "../../store/caller-reach.ts";
 import { assertEntryShareableAtReach } from "../../store/lane-reach-guard.ts";
 import { isoSecondAt } from "../../paths/index.ts";
@@ -161,6 +162,8 @@ export interface UpsertEntityResult {
 export interface ListEntitiesOptions {
   readonly category?: string;
   readonly status?: BrainEntityStatus;
+  /** May the reader see this entity's page? Absent: every page. */
+  readonly keep?: EntityKeep;
 }
 
 export interface RelateEntitiesInput {
@@ -382,9 +385,16 @@ function personNicknameFileSignature(vault: string): string {
  * of per call. An unusable nickname file is captured as
  * `nicknameError` (consumers keep their documented degradations); any
  * other fault propagates.
+ *
+ * With `keep` the index is taken over the entities it admits; a build that
+ * leaves one out belongs to one reader and is not kept for the next.
  */
-export function resolvePersonDerivedIndex(vault: string): PersonDerivedIndex {
+export function resolvePersonDerivedIndex(vault: string, keep?: EntityKeep): PersonDerivedIndex {
   const entityIndex = buildEntityIndex(vault);
+  if (keep !== undefined) {
+    const admitted = entityIndexOver(entityIndex, keep);
+    if (admitted !== entityIndex) return derivedIndexOver(vault, admitted);
+  }
   const nicknameSignature = personNicknameFileSignature(vault);
   const cached = PERSON_DERIVED_CACHE.get(vault);
   if (
@@ -394,6 +404,17 @@ export function resolvePersonDerivedIndex(vault: string): PersonDerivedIndex {
   ) {
     return cached.value;
   }
+  const value = derivedIndexOver(vault, entityIndex);
+  if (PERSON_DERIVED_CACHE.size >= PERSON_DERIVED_CACHE_MAX && !PERSON_DERIVED_CACHE.has(vault)) {
+    const oldest = PERSON_DERIVED_CACHE.keys().next().value;
+    if (oldest !== undefined) PERSON_DERIVED_CACHE.delete(oldest);
+  }
+  PERSON_DERIVED_CACHE.set(vault, { entityIndex, nicknameSignature, value });
+  return value;
+}
+
+/** The person variants of the entities of `entityIndex`, over the vault's nickname map. */
+function derivedIndexOver(vault: string, entityIndex: EntityIndex): PersonDerivedIndex {
   let map: PersonNicknameMap;
   let nicknameError: PersonNicknameConfigError | null = null;
   try {
@@ -403,17 +424,11 @@ export function resolvePersonDerivedIndex(vault: string): PersonDerivedIndex {
     nicknameError = err;
     map = EMPTY_PERSON_NICKNAME_MAP;
   }
-  const value = buildPersonDerivedIndex(
+  return buildPersonDerivedIndex(
     entityIndex,
     map.size > 0 ? invertPersonNicknameMap(map) : EMPTY_PERSON_NICKNAME_INDEX,
     nicknameError,
   );
-  if (PERSON_DERIVED_CACHE.size >= PERSON_DERIVED_CACHE_MAX && !PERSON_DERIVED_CACHE.has(vault)) {
-    const oldest = PERSON_DERIVED_CACHE.keys().next().value;
-    if (oldest !== undefined) PERSON_DERIVED_CACHE.delete(oldest);
-  }
-  PERSON_DERIVED_CACHE.set(vault, { entityIndex, nicknameSignature, value });
-  return value;
 }
 
 /**
@@ -554,14 +569,18 @@ export function resolveWriteTarget(
  * operator-data fault, not a read outage, so read resolution degrades
  * to exact-only (the posture `PersonNicknameConfigError`'s docblock
  * pins for every consumer).
+ *
+ * `keep` is asked about each entity page before the name is resolved, for
+ * a reader who may not see every page; absent, every page answers.
  */
-export function getEntity(vault: string, ref: EntityRef): BrainEntity | null {
-  const index = buildEntityIndex(vault);
+export function getEntity(vault: string, ref: EntityRef, keep?: EntityKeep): BrainEntity | null {
+  const whole = buildEntityIndex(vault);
+  const index = keep === undefined ? whole : entityIndexOver(whole, keep);
   const exact = resolveActive(index, ref);
   if (exact !== null) return exact;
   let derived: PersonDerivedIndex;
   try {
-    derived = resolvePersonDerivedIndex(vault);
+    derived = resolvePersonDerivedIndex(vault, keep);
   } catch {
     return null;
   }
@@ -579,6 +598,7 @@ export function listEntities(vault: string, opts: ListEntitiesOptions = {}): Bra
   return buildEntityIndex(vault).entities.filter(
     (e) =>
       (category === undefined || e.category === category) &&
+      (opts.keep === undefined || opts.keep(e)) &&
       (opts.status === undefined
         ? entityStatusInScope(e.status, ENTITY_STATUS_SCOPE.readable)
         : e.status === opts.status),

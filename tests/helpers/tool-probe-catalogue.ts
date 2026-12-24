@@ -27,12 +27,13 @@ import { defaultConfigPath } from "../../src/core/config.ts";
 import { runHygieneScan } from "../../src/core/upkeep/hygiene/scan.ts";
 import { scanTriggers } from "../../src/core/commitments/triggers/scan.ts";
 import { transitionTrigger } from "../../src/core/commitments/triggers/store.ts";
-import { TRANSPORT_REACH, type TransportReach } from "../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH, type TransportReach } from "../../src/core/paths/index.ts";
 import { runDoctor } from "../../src/core/brain/doctor/run.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "./host-inputs.ts";
+import { diagnosticHost } from "./diagnostic-host.ts";
 import { searchOperations } from "./search-ports.ts";
 import { hygieneScanPort } from "./upkeep-ports.ts";
 
@@ -362,6 +363,7 @@ export function triggerQueueArgs(
             protectToOwner: restrictToOwner,
             platformDirsEnv: processDirsEnv(),
             readIndexStamp: attestationIndexStamp,
+            host: diagnosticHost,
             configPath: defaultConfigPath(),
             env: process.env,
             ...options,

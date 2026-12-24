@@ -9,36 +9,27 @@
 
 import { isAbsolute, join } from "node:path";
 
-import { parseFrontmatterWithNotices } from "../../vault.ts";
+import {
+  declaredNoteIds,
+  listVaultNotePaths,
+  parseFrontmatterWithNotices,
+  quotedNotes,
+  quotesReadable,
+} from "../../vault.ts";
 import { pathIsInside, posixRel } from "../../path-safety.ts";
-import { isBrainLogRel, isCompiledDigestRel } from "../../brain/paths.ts";
+import { isBrainLogRel, isCompiledDigestRel } from "../../brain/path-constants.ts";
 import { DEGRADATION_CODE } from "../../integrity/index.ts";
-import type { FrontmatterMap } from "../../types.ts";
-import { REMOTE_DENY_VISIBILITY_TOKEN, isRemotelyReadable } from "../../graph/visibility.ts";
+import type { FrontmatterMap } from "../../text/index.ts";
+import { REMOTE_DENY_VISIBILITY_TOKEN, isRemotelyReadable } from "../../paths/index.ts";
 import { isOwnerVisible, pageOwner, remoteDenyVisibilityTokens } from "../../paths/index.ts";
-import { TRANSPORT_REACH, type TransportReach } from "../../graph/transport-reach.ts";
-import { storeRecordPages, type StoreMemoryPage } from "../../rules/memory-pages.ts";
+import { TRANSPORT_REACH, type TransportReach } from "../../paths/index.ts";
+import { storeRecordPages } from "../../rules/memory-pages.ts";
+import type { StoreMemoryPage } from "../../rules/index.ts";
 import { memoryFromStore } from "../../store/read/memory-ids.ts";
+import type { CachedFrontmatter, FrontmatterCache } from "../../brain/artifact-ref-view.ts";
 import { isStoreRecordPath } from "./store-record-path.ts";
 
-/**
- * A cached frontmatter read, plus whether the file could be read at all.
- *
- * The two are inseparable because `parseFrontmatter` resolves an
- * unreadable file to EMPTY metadata, which is byte-indistinguishable from
- * a genuinely field-less page. Every fail-open filter is right to ignore
- * the difference; the ownership boundary is not, and would leak an
- * owner-private page the moment its file is deleted, renamed, or made
- * unreadable after the last index run.
- */
-export interface CachedFrontmatter {
-  readonly meta: FrontmatterMap;
-  /** True when the file itself could not be READ, so nothing is known. */
-  readonly unreadable: boolean;
-}
-
-/** Per-`search()`-call frontmatter read cache, keyed by vault-relative path. */
-export type FrontmatterCache = Map<string, CachedFrontmatter>;
+export type { CachedFrontmatter, FrontmatterCache };
 
 /**
  * One frontmatter read per (vault, path) pair, shared across every filter
@@ -234,6 +225,10 @@ const FRONTMATTER_CACHE_SITE = "search.result-filters";
  * be measured for it, and its body may name the same reserved ids a log
  * page does. Store records reach local callers only until the store has
  * per-record visibility of its own.
+ *
+ * A tension page is judged by the two notes it quotes as well
+ * ({@link quotedNotesReadable}), unless `asksQuotes` says that the caller asks
+ * about them itself.
  */
 export function isPathReadableAtReach(
   vault: string | null,
@@ -241,6 +236,7 @@ export function isPathReadableAtReach(
   reach: TransportReach,
   frontmatterCache: FrontmatterCache,
   indexedTags: ReadonlyArray<string> = [],
+  asksQuotes = false,
 ): boolean {
   if (vault !== null && !pathIsInside(join(vault, path), vault)) return false;
   if (
@@ -251,7 +247,79 @@ export function isPathReadableAtReach(
   }
   const entry = readCachedFrontmatterEntry(frontmatterCache, vault, path);
   const tags = entry.unreadable ? UNMEASURABLE_VISIBILITY : remoteDenyVisibilityTokens(entry.meta);
-  return isRemotelyReadable(tags, reach) && isRemotelyReadable(indexedTags, reach);
+  return (
+    isRemotelyReadable(tags, reach) &&
+    isRemotelyReadable(indexedTags, reach) &&
+    (asksQuotes || quotedNotesReadable(vault, entry.meta, reach, frontmatterCache))
+  );
+}
+
+/**
+ * May a caller at `reach` read the notes a page with this frontmatter
+ * quotes? {@link quotesReadable} over the notes of `vault`; a page that
+ * quotes none is answered without a read.
+ */
+export function quotedNotesReadable(
+  vault: string | null,
+  meta: FrontmatterMap,
+  reach: TransportReach,
+  cache: FrontmatterCache,
+): boolean {
+  if (reach === TRANSPORT_REACH.local || quotedNotes(meta).length === 0) return true;
+  if (vault === null) return false;
+  return quotesReadable(
+    meta,
+    (rel) =>
+      quotedNotes(readCachedFrontmatterEntry(cache, vault, rel).meta).length === 0 &&
+      isPathReadableAtReach(vault, rel, reach, cache),
+    (id) => notesByDeclaredId(vault, cache).get(id) ?? [],
+  );
+}
+
+/**
+ * The visibility tokens that say whether the page at `path` may be sent to a
+ * model outside this machine, or `null` when it may not be told: the page
+ * cannot be read, or it quotes a note a remote caller may not read. The tokens
+ * fold in an informal privacy marker's reservation (`paths/privacy-markers.ts`),
+ * so a marker-only page, which has no caller-scope token at all, is withheld
+ * like a formal one.
+ */
+export function sendableVisibility(
+  vault: string | null,
+  path: string,
+  cache: FrontmatterCache,
+): ReadonlyArray<string> | null {
+  const entry = readCachedFrontmatterEntry(cache, vault, path);
+  if (entry.unreadable) return null;
+  if (!quotedNotesReadable(vault, entry.meta, TRANSPORT_REACH.remote, cache)) return null;
+  return remoteDenyVisibilityTokens(entry.meta);
+}
+
+/** The notes of a vault by the `id:` they declare, read once per call (one cache) and vault. */
+const DECLARED_IDS = new WeakMap<
+  FrontmatterCache,
+  Map<string, ReadonlyMap<string, ReadonlyArray<string>>>
+>();
+
+function notesByDeclaredId(
+  vault: string,
+  cache: FrontmatterCache,
+): ReadonlyMap<string, ReadonlyArray<string>> {
+  let byVault = DECLARED_IDS.get(cache);
+  if (byVault === undefined) {
+    byVault = new Map();
+    DECLARED_IDS.set(cache, byVault);
+  }
+  const known = byVault.get(vault);
+  if (known !== undefined) return known;
+  const notes = declaredNoteIds(
+    listVaultNotePaths(vault, { skipFiles: [] }).map((rel) => ({
+      rel,
+      meta: readCachedFrontmatterEntry(cache, vault, rel).meta,
+    })),
+  );
+  byVault.set(vault, notes);
+  return notes;
 }
 
 /**

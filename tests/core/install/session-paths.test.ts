@@ -21,16 +21,16 @@ import { join } from "node:path";
 import { registerAllAdapters } from "../../../src/core/install/adapters/all.ts";
 import { sessionPathsFor } from "../../../src/core/install/session-paths.ts";
 import type { InstallEnv } from "../../../src/core/install/types.ts";
+import { isInstallTargetId, type InstallTargetId } from "../../../src/core/paths/index.ts";
 import {
-  isInstallTargetId,
   isSessionRuntimeId,
   resolveSessionRootsFor,
   RUNTIME_FACTS,
   SESSION_ROOTS,
   SESSION_RUNTIME_ID,
-  type InstallTargetId,
 } from "../../../src/core/runtime/host-facts.ts";
 import { isSessionAdapterId } from "../../../src/core/brain/sessions/types.ts";
+import { loadInstallBlockSafe } from "../../helpers/install-settings.ts";
 
 const HOME = "/home/operator";
 
@@ -41,6 +41,7 @@ function envFor(extra: Readonly<Record<string, string>> = {}): InstallEnv {
     cwd: "/srv/projects/example",
     env: extra,
     now: new Date("2026-08-16T09:00:00.000Z"),
+    loadInstallBlockSafe,
   };
 }
 

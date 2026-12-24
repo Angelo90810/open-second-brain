@@ -41,7 +41,7 @@ import { basename, join } from "node:path";
 
 import { atomicCreateFileSyncExclusive } from "../../fs-atomic.ts";
 import { canonicalJson, digestVerifies, sealWithDigest } from "../../integrity/index.ts";
-import { WRITE_LANE } from "../../brain/freeze-marker.ts";
+import { WRITE_LANE } from "../../store/freeze-gate.ts";
 import { parseShardedName, resolveAppendShardId } from "../../brain/ledger-shards.ts";
 import { LOG_HEAD_GRAMMAR } from "../../brain/log.ts";
 import { acquireLockSync } from "../../brain/sync-lockfile.ts";
@@ -53,8 +53,8 @@ import {
 } from "./digest.ts";
 import { machineStatePath } from "../../state/machine-state.ts";
 import { DERIVED_STORE_DIR } from "../../brain/path-constants.ts";
-import { STORE_PARTITIONS } from "../../store/constants.ts";
-import { compareRecords, type StoreRecord } from "../../store/envelope.ts";
+import { STORE_PARTITIONS } from "../../store-engine/index.ts";
+import { compareRecords, type StoreRecord } from "../../store-engine/index.ts";
 import { withLocalLock } from "../../store/local-lock.ts";
 import { protectionStoreUnavailable } from "../../store/read/protection-store.ts";
 import { readSource } from "../../store/read/read-context.ts";
@@ -62,7 +62,8 @@ import { trackSeenShards } from "../../store/seen-shards.ts";
 import { readShard, shardReadGap } from "../../store/reader.ts";
 import { listShards } from "../../store/shard-list.ts";
 import { isStoreOnly } from "../../store/store-only.ts";
-import { partitionDir, storesStateDir } from "../../store/store-paths.ts";
+import { partitionDir } from "../../store-engine/index.ts";
+import { storesStateDir } from "../../store/store-paths.ts";
 import { storeWrite } from "../../store/store-write.ts";
 import { type PlatformDirsEnv, requirePlatformDirsEnv } from "../../paths/index.ts";
 
@@ -320,11 +321,18 @@ export interface AttestationEntry {
  * first for an id, then the files of the device-local directory that no
  * record carries; a store shard that cannot be read lists last, as an
  * entry {@link readAttestationEntry} refuses.
+ *
+ * `withholdPrivate` is for an answer below local reach: only the `shared`
+ * partition, the one attestations are signed into, is read, so damage to the
+ * `private` one is not among the entries.
  */
-export function listAttestationRecordFiles(vault: string): ReadonlyArray<AttestationEntry> {
+export function listAttestationRecordFiles(
+  vault: string,
+  options: { readonly withholdPrivate?: boolean } = {},
+): ReadonlyArray<AttestationEntry> {
   const entries = new Map<string, AttestationEntry>();
   if (isStoreOnly({ vault })) {
-    for (const entry of storeAttestationEntries(vault)) {
+    for (const entry of storeAttestationEntries(vault, options.withholdPrivate === true)) {
       if (!entries.has(entry.name)) entries.set(entry.name, entry);
     }
   }
@@ -360,7 +368,7 @@ export function readAttestationEntry(entry: AttestationEntry): AttestationRecord
  * which holds every log event too, hides nothing but itself. A reader of
  * the newest entry (doctor, verify) therefore meets the damage first.
  */
-function storeAttestationEntries(vault: string): AttestationEntry[] {
+function storeAttestationEntries(vault: string, withholdPrivate = false): AttestationEntry[] {
   const source = readSource({ vault });
   if (source.kind !== "store") return [];
   if (source.store === null) {
@@ -377,6 +385,7 @@ function storeAttestationEntries(vault: string): AttestationEntry[] {
   const unreadable: { path: string; rel: string }[] = [];
   for (const partition of STORE_PARTITIONS) {
     if (!source.store.partitions.has(partition)) continue;
+    if (withholdPrivate && partition === "private") continue;
     const partitionRoot = partitionDir(root, partition);
     let shards: ReturnType<typeof listShards>;
     try {

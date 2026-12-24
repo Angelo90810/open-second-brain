@@ -45,26 +45,16 @@
  * every path exits 0 - flag off is an immediate no-op with zero output.
  */
 
-import {
-  isConfiguredAgentName,
-  resolveAgentName,
-  resolveDeviceId,
-  resolveLogCatchupEnabled,
-} from "../src/core/config.ts";
+import { isConfiguredAgentName } from "../src/core/paths/index.ts";
+import { resolveAgentName, resolveDeviceId, resolveLogCatchupEnabled } from "../src/core/config.ts";
 import { listLogShardFiles, readLogDay } from "../src/core/brain/log-jsonl.ts";
 import type { BrainLogEntry } from "../src/core/brain/log.ts";
-import {
-  fenceUntrustedContent,
-  neutralizeSingleLine,
-} from "../src/core/brain/policy/untrusted-source.ts";
+import { fenceUntrustedContent, neutralizeSingleLine } from "../src/core/text/index.ts";
 import {
   renderActivityTimeline,
   type ActivityItem,
 } from "../src/core/brain/temporal/render/activity-line.ts";
-import {
-  LOG_CATCHUP_MAX_CHARS,
-  LOG_CATCHUP_MAX_LINES,
-} from "../src/core/brain/policy/blocks/active.ts";
+import { openPolicy } from "../src/core/brain/policy/index.ts";
 import { armProcessCeiling, resolveHookCeilingMs } from "./lib/process-ceiling.ts";
 import { asHookPayload, readHookInput } from "./lib/stdin.ts";
 import { isContextEventName } from "./lib/context-events.ts";
@@ -78,7 +68,7 @@ import {
   type LogCatchupCursor,
 } from "./lib/log-cursor-state.ts";
 import { resolveHookTarget } from "./lib/hook-vault.ts";
-import { logDaysWithDevices } from "../src/core/brain/log-days.ts";
+import { logDaysWithDevices } from "../src/core/audit/log-days.ts";
 import { isStoreOnly } from "../src/core/store/store-only.ts";
 import { fitHostContextFor } from "./lib/host-context-ceiling.ts";
 import { armHookLockWait } from "./lib/lock-wait.ts";
@@ -251,6 +241,10 @@ async function main(): Promise<void> {
         : "SessionStart";
     // Default-closed: only an additionalContext-eligible event may emit.
     if (!isContextEventName(hookEventName)) return;
+    const { LOG_CATCHUP_MAX_CHARS, LOG_CATCHUP_MAX_LINES } = await openPolicy({
+      vault: null,
+      configPath: "unused",
+    }).catchupLimits();
 
     // With no vault the hook does its store-side part (design D14, task 2.10).
     const target = resolveHookTarget();

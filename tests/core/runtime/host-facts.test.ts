@@ -29,11 +29,13 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { IS_WINDOWS } from "../../helpers/platform.ts";
-import { isSessionAdapterId, SESSION_ADAPTER_ID } from "../../../src/core/brain/sessions/types.ts";
+import { isSessionAdapterId, SESSION_ADAPTER_ID } from "../../../src/core/paths/index.ts";
 import {
   INSTALL_TARGET_ID,
   INSTALL_TARGET_IDS,
   isInstallTargetId,
+} from "../../../src/core/paths/index.ts";
+import {
   isToolCeilingKind,
   resolveSessionRoots,
   runtimeFactsFor,
@@ -472,6 +474,9 @@ describe("the module stays a leaf that reads nothing", () => {
     // graph from.
     // Each specifier once: the re-exports of the paths door name the same edge.
     expect([...new Set([...source.matchAll(/from\s+"(\.[^"]+)"/g)].map((m) => m[1]!))]).toEqual([
+      // The files door declares the real path helpers this module reads and
+      // forwards; it imports nothing of the install subsystem either.
+      "../fs/index.ts",
       // The session-adapter vocabulary, a leaf fact of the paths door
       // since group 1 of `cut-remaining-cycles` moved it below both this
       // module and the adapters that re-export it.

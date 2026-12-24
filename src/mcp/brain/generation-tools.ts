@@ -26,14 +26,16 @@ import {
   type GenerationHandoffKind,
   type GenerationReportFilter,
   type GenerationUsage,
-} from "../../core/brain/generation-reports.ts";
-import { isCanonicalUtcTimestamp } from "../../core/audit/continuity/store.ts";
+} from "../../core/audit/generation-reports.ts";
+import { isCanonicalUtcTimestamp, recordRefsShown } from "../../core/audit/continuity/store.ts";
+import { TRANSPORT_REACH } from "../../core/paths/index.ts";
 import type { ContinuitySourceRef } from "../../core/audit/continuity/types.ts";
-import { pageSlice } from "../../core/brain/offset-cursor.ts";
+import { pageSlice } from "../../core/answers/offset-cursor.ts";
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
-import type { ServerContext, ToolDefinition } from "../tool-contract.ts";
-import { vaultPathField } from "../../core/runtime/vault-path-field.ts";
+import { contextReach, type ServerContext, type ToolDefinition } from "../tool-contract.ts";
+import { sourceRefShown } from "./reach-events.ts";
+import { loadVaultPathField } from "../../core/runtime/index.ts";
 import { MCP_PREVIEW_BUDGET } from "../preview-budget.ts";
 import { coercePositiveInteger, optionalStringArg, requiredStringArg } from "./shared.ts";
 import { cursorOffsetArg, CURSOR_SCHEMA } from "./pagination.ts";
@@ -45,10 +47,11 @@ async function toolBrainGenerationReports(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const action = optionalStringArg(TOOL, args, "action");
-  if (action === "record") return recordAction(ctx, args);
+  if (action === "record") return recordAction(ctx, args, vaultPathField);
   if (action === "list") {
-    const filter = readFilter(args);
+    const filter = { ...readFilter(args), ...reportsAtReach(ctx) };
     const offset = cursorOffsetArg(TOOL, args);
     // The full filtered set is read and one page is cut here, so `total`
     // stays the exact count matching the filter across all pages and the
@@ -63,12 +66,29 @@ async function toolBrainGenerationReports(
     };
   }
   if (action === "summary") {
-    return { ...summarizeGenerationReports(ctx.vault, readFilter(args)) };
+    return {
+      ...summarizeGenerationReports(ctx.vault, { ...readFilter(args), ...reportsAtReach(ctx) }),
+    };
   }
   throw unknownOperationError(`${TOOL}: action must be record, list, or summary`);
 }
 
-function recordAction(ctx: ServerContext, args: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Below local reach a report that is private, or that names a page the
+ * caller may not read, is neither listed nor counted. The reports measure
+ * the work of the machine, so local reach sees them all.
+ */
+function reportsAtReach(ctx: ServerContext): Pick<GenerationReportFilter, "shown"> {
+  if (contextReach(ctx) === TRANSPORT_REACH.local) return {};
+  const refShown = sourceRefShown(ctx);
+  return { shown: (record) => record.private !== true && recordRefsShown(record, refShown) };
+}
+
+function recordAction(
+  ctx: ServerContext,
+  args: Record<string, unknown>,
+  vaultPathField: Awaited<ReturnType<typeof loadVaultPathField>>["vaultPathField"],
+): Record<string, unknown> {
   const handoffKind = handoffKindArg(args["handoff_kind"]);
   const ref = requiredStringArg(TOOL, args, "ref");
   const agent = requiredStringArg(TOOL, args, "agent");

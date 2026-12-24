@@ -59,18 +59,15 @@ import {
   TOOL_PROFILE_FLAG,
 } from "../../../src/core/install/payload-host.ts";
 import { buildPayload } from "../../../src/core/install/payload.ts";
-import {
-  INSTALL_TARGET_IDS,
-  RUNTIME_FACTS,
-  TOOL_CEILING_KIND,
-  type InstallTargetId,
-} from "../../../src/core/runtime/host-facts.ts";
+import { INSTALL_TARGET_IDS, type InstallTargetId } from "../../../src/core/paths/index.ts";
+import { RUNTIME_FACTS, TOOL_CEILING_KIND } from "../../../src/core/runtime/host-facts.ts";
 import type {
   ApplyOpts,
   InstallAdapter,
   InstallEnv,
   SessionPathsResult,
 } from "../../../src/core/install/types.ts";
+import { loadInstallBlockSafe } from "../../helpers/install-settings.ts";
 
 let vault: string;
 let home: string;
@@ -143,6 +140,7 @@ function installEnv(): InstallEnv {
     cwd: home,
     env: { VAULT_AGENT_NAME: "claude-vps", VAULT_TIMEZONE: "UTC" },
     now: new Date("2026-05-20T12:00:00.000Z"),
+    loadInstallBlockSafe,
   };
 }
 

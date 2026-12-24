@@ -9,7 +9,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { measureTree } from "../../scripts/boundaries/measure-save.ts";
 import { openUpkeep } from "../../src/core/upkeep/index.ts";
@@ -32,6 +32,8 @@ const CLOSURE_SIZES: Readonly<Record<string, number>> = {
   captureScope: 2,
   consolidate: 1,
   deadLetters: 1,
+  deadWeight: 1,
+  healthBaseline: 1,
   dreamSteps: 3,
   hygieneApply: 6,
   hygieneScan: 13,
@@ -46,6 +48,7 @@ const CLOSURE_SIZES: Readonly<Record<string, number>> = {
   staleDependencies: 2,
   staleness: 1,
   storage: 3,
+  storageSizes: 2,
   vitals: 1,
   watchdog: 1,
 };
@@ -75,14 +78,20 @@ function closureOf(group: string): string[] {
 }
 
 describe("the load shape of the upkeep door", () => {
-  test("the door loads itself and the opener, and nothing holds it statically", () => {
+  test("the door loads itself and the opener, and only the entries of the server hold it statically", () => {
     const measured = measureTree(REPO);
     if ("errors" in measured) throw new Error(measured.errors.join("\n"));
     const holders = [...measured.measurement.loads].filter(([, load]) =>
       [...load.files].includes(DOOR),
     );
-    expect(holders.map(([point]) => point)).toEqual([DOOR]);
-    expect([...holders[0]![1].files].toSorted()).toEqual([DOOR, OPENER]);
+    expect(holders.map(([point]) => point).toSorted()).toEqual([
+      DOOR,
+      // The tools open a group on demand, so the entries of the server hold the two light files.
+      "src/mcp/index.ts",
+      "src/mcp/server.ts",
+      "src/mcp/tools.ts",
+    ]);
+    expect([...measured.measurement.loads.get(DOOR)!.files].toSorted()).toEqual([DOOR, OPENER]);
   });
 
   test("the opener has no static value import, and each group imports exactly its files", () => {
@@ -106,7 +115,15 @@ describe("the load shape of the upkeep door", () => {
     );
     // The reach of one payload is answered without the scan for its references.
     expect(closures.get("payloadReach")).toEqual(["payload-reach.ts"]);
-    for (const group of ["storage", "admission", "watchdog", "vitals", "actions", "payloads"]) {
+    for (const group of [
+      "storage",
+      "storageSizes",
+      "admission",
+      "watchdog",
+      "vitals",
+      "actions",
+      "payloads",
+    ]) {
       const heavy = closures
         .get(group)!
         .filter((file) => file.startsWith("hygiene/") || file.startsWith("maintenance/lane"));

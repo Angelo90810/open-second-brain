@@ -25,10 +25,11 @@
  */
 
 import { legacyVaultOf } from "../brain/no-vault.ts";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { assertVaultIdentityForWrite } from "../brain/vault-identity.ts";
+import { removeTreeSync } from "../fs-atomic.ts";
 import { canonicalJson } from "../integrity/index.ts";
 import { ledgerRowRecord } from "../store/dual-write-records.ts";
 import { readLedgerRows } from "../store/read/ledger-rows.ts";
@@ -36,7 +37,7 @@ import { rowNamesPrivatePage } from "../store/reference-privacy.ts";
 import { isStoreOnly } from "../store/store-only.ts";
 import { storeWrite } from "../store/store-write.ts";
 import { dedupeIdentical, fnv1aHex } from "./feedback.ts";
-import type { BrainSearchResult } from "./types.ts";
+import type { BrainSearchResult } from "./search-result.ts";
 
 /** Maximum additive boost a fully-reinforced path receives. */
 export const REINFORCE_BOOST_CAP = 0.05;
@@ -202,7 +203,7 @@ export function resetReinforce(vault: string | null, opts: RecordReinforceOption
     return;
   }
   if (vault !== null) assertVaultIdentityForWrite(vault);
-  rmSync(reinforceDir(vault), { recursive: true, force: true });
+  removeTreeSync(reinforceDir(vault));
 }
 
 /**

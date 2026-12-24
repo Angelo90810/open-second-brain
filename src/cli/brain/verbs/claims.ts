@@ -16,15 +16,9 @@
 
 import { defaultConfigPath } from "../../../core/config.ts";
 import type { ClaimGraph, ClaimGraphStorePages, ClaimNode } from "../../../core/claims/index.ts";
-import { storeRecordPages } from "../../../core/rules/memory-pages.ts";
-import {
-  brainVaultFor,
-  normalizeFlagString,
-  ok,
-  okJson,
-  parse,
-  resolveBrainVault,
-} from "../helpers.ts";
+import { brainVaultFor, parse, resolveBrainVault } from "../helpers.ts";
+import { normalizeFlagString } from "../../helpers.ts";
+import { ok, okJson } from "../../output.ts";
 
 const USAGE_ERROR_EXIT = 2;
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -53,8 +47,11 @@ function renderNode(n: ClaimNode): Record<string, unknown> {
  * The read of the store's memory pages the claim graph builds from, every
  * signal state included (`ClaimGraphStorePages`).
  */
-export const claimGraphStorePages: ClaimGraphStorePages = (vault) =>
-  storeRecordPages(vault, { signalStates: "all" });
+export async function openClaimGraphStorePages(): Promise<ClaimGraphStorePages> {
+  const { openRules } = await import("../../../core/rules/index.ts");
+  const { storeRecordPages } = await openRules().pages();
+  return (vault) => storeRecordPages(vault, { signalStates: "all" });
+}
 
 export async function cmdBrainClaims(argv: string[]): Promise<number> {
   const { flags } = parse(argv, {
@@ -85,6 +82,7 @@ export async function cmdBrainClaims(argv: string[]): Promise<number> {
     whatContests,
     whatReplaced,
   } = await (await import("../../../core/claims/index.ts")).openClaims().groups("claimGraph");
+  const claimGraphStorePages = await openClaimGraphStorePages();
   // Load the persisted projection, or build a fresh in-memory one.
   const resolveGraph = (vault: string): ClaimGraph =>
     loadClaimGraph(vault) ?? buildClaimGraph(vault, { storePages: claimGraphStorePages });

@@ -29,8 +29,8 @@ import {
   JSONL_LEDGER_EXT,
   readShardLinesByShard,
   resolveAppendShardId,
-  shardedFileName,
 } from "../../brain/ledger-shards.ts";
+import { shardedFileName } from "../../paths/index.ts";
 import { appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -45,7 +45,7 @@ import {
 } from "../../audit/attestation/store-facts.ts";
 import { acquireLockSyncWithRetry, ingestLockRemedy } from "../../brain/sync-lockfile.ts";
 import { assertVaultIdentityForWrite } from "../../brain/vault-identity.ts";
-import { processDirsEnv } from "../../runtime/platform-dirs.ts";
+import { processDirsEnv } from "../../runtime/index.ts";
 import { machineStatePath } from "../../state/machine-state.ts";
 import { dualWrite, type DualWriteRecord } from "../../store/dual-write.ts";
 import { withLocalLock } from "../../store/local-lock.ts";

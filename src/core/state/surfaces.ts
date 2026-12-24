@@ -80,7 +80,6 @@ import {
   BRAIN_LOG_REL,
   BRAIN_PROCEDURAL_MEMORY_REL,
   BRAIN_ROLLUP_LEDGER_FILE,
-  BRAIN_ROOT_REL,
   BRAIN_SKILL_ACCEPT_JOURNAL_REL,
   BRAIN_SNAPSHOTS_REL,
   BRAIN_STATE_REL,
@@ -88,8 +87,10 @@ import {
   DERIVED_STORE_FILE,
   HOOK_AUDIT_DIR,
 } from "../brain/path-constants.ts";
+import { BRAIN_ROOT_REL } from "../fs/index.ts";
 import { WATCHDOG_FALLBACK_AUDIT_DIR } from "../brain/audit-dirs.ts";
-import { JSONL_LEDGER_EXT, jsonlLedgerGrammar, parseShardedName } from "../brain/ledger-shards.ts";
+import { JSONL_LEDGER_EXT } from "../brain/path-constants.ts";
+import { jsonlLedgerGrammar, parseShardedName } from "../brain/ledger-shards.ts";
 import {
   CAPTURE_DECISION_LEDGER_STEM,
   QUERY_DEMAND_LEDGER_STEM,
@@ -1467,17 +1468,15 @@ export const STATE_SURFACES: ReadonlyArray<StateSurface> = Object.freeze([
  */
 export const STATE_SURFACE_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Map([
   [
-    "src/core/brain/secrets/owner-only-copy.ts",
-    "it only NAMES the two folders whose files are secrets and signing keys, so that a move or " +
-      "a restore of the state tree copies them owner-only; the surfaces of those folders are " +
-      "the rows above",
+    "src/core/store-migration/auto-probe.ts",
+    "it only STATS the directory: whether a legacy root is still in the vault, which a " +
+      "switched machine's start reads before it asks for the automatic removal of the legacy " +
+      "tree; the surfaces of that folder are the rows above",
   ],
   [
     "src/core/store-migration/removal.ts",
-    "it only STATS the directory: whether a legacy root is still in the vault, which a " +
-      "switched machine's start reads before it asks for the automatic removal of the legacy " +
-      "tree. The removal moves the roots the migration catalogue names; the surfaces of that " +
-      "folder are the rows above",
+    "it only MOVES the directory out of the vault with the legacy tree, and removes one that " +
+      "holds no file; the surfaces of that folder are the rows above",
   ],
   [
     "src/core/brain/doctor/migration-check.ts",

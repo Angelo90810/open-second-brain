@@ -14,24 +14,22 @@ import {
   appendRecord,
   appendRecords,
   appendedBeforeFailure,
-  PartitionUnavailableError,
 } from "../../../src/core/store/appender.ts";
+import { PartitionUnavailableError } from "../../../src/core/store-engine/index.ts";
 import { noteObservedClock } from "../../../src/core/store/clock-floor.ts";
 import {
   STORE_LINE_CAP_BYTES,
   STORE_LOCKS_DIR,
   STORE_RELOCATED_FILE,
-  STORE_ROOT_ENV,
-} from "../../../src/core/store/constants.ts";
+} from "../../../src/core/store-engine/index.ts";
+import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
 import { compareHlc, parseHlc } from "../../../src/core/store-engine/index.ts";
 import * as localLock from "../../../src/core/store/local-lock.ts";
 import { initStore } from "../../../src/core/store/store-init.ts";
 import { describeConfiguredStoreLocation } from "../../../src/core/delivery/store-location.ts";
-import {
-  inspectStore,
-  openStore,
-  RelocatedStoreUnavailableError,
-} from "../../../src/core/store/store-open.ts";
+import { inspectStore } from "../../../src/core/store/store-inspect.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import { RelocatedStoreUnavailableError } from "../../../src/core/store-engine/index.ts";
 import { relocateStore } from "../../../src/core/store/store-relocation.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
 import {
@@ -41,6 +39,7 @@ import {
   staleHandle,
   type OldDefaultMachine,
 } from "./fixtures/old-default-store.ts";
+import { migrationSite } from "../../helpers/store-migration-site.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -61,7 +60,7 @@ describe("a write through a handle opened before the move", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     const stale = staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     const real = localLock.withLocalLock;
     let replaced = false;
     const spy = spyOn(localLock, "withLocalLock").mockImplementation(((target, fn, budget) => {
@@ -84,7 +83,7 @@ describe("a write through a handle opened before the move", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     const stale = staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     rmSync(join(a.vaultStore, "private"), { recursive: true, force: true });
     expect(() => appendRecord(stale, { ...EVENT, partition: "private" })).toThrow(
       PartitionUnavailableError,
@@ -99,7 +98,7 @@ describe("a write through a handle opened before the move", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     // The configuration still names the old root: the open follows the
     // redirect, and the write through that fresh handle lands where the
     // open settled. (A handle anchored at the handed root instead could
@@ -116,7 +115,7 @@ describe("a write through a handle opened before the move", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     const stale = staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     let caught: unknown;
     try {
       appendRecords(
@@ -145,7 +144,7 @@ describe("a write through a handle opened before the move", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     const stale = staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     // A peer's record, stamped an hour ahead, read from the new root.
     const ahead = { physical: Date.now() + 3_600_000, counter: 3 };
     noteObservedClock(a.vaultStore, ahead);
@@ -186,7 +185,7 @@ describe("an open of the old root", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     const replacing = replaceAfterCheck(a.vaultStore);
     try {
       expect(() => inspectStore(a.externalStore)).toThrow(RelocatedStoreUnavailableError);
@@ -201,7 +200,7 @@ describe("an open of the old root", () => {
       machine = machineOnOldDefault();
       const { a } = machine;
       staleHandle(a);
-      expect(relocateStore().kind).toBe("relocated");
+      expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
       const replacing = replaceAfterCheck(a.vaultStore);
       try {
         expect(() => openStore({ root: a.externalStore, device: "dev-a" })).toThrow(
@@ -237,7 +236,7 @@ describe("a large record whose root was settled just before the move committed",
     ) => {
       if (!moved && typeof path === "number") {
         moved = true;
-        expect(relocateStore().kind).toBe("relocated");
+        expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
       }
       return (realWrite as (...args: unknown[]) => unknown)(path, ...rest);
     }) as typeof fs.writeFileSync);
@@ -263,7 +262,7 @@ describe("two copies whose markers point at each other", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     const marker = JSON.parse(readFileSync(join(a.externalStore, STORE_RELOCATED_FILE), "utf8"));
     // A restore put a marker into the vault folder that points back.
     const back = join(a.vaultStore, STORE_RELOCATED_FILE);
@@ -280,7 +279,7 @@ describe("two copies whose markers point at each other", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     const stale = staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     const before = recordIds(a.vaultStore);
     const marker = JSON.parse(readFileSync(join(a.externalStore, STORE_RELOCATED_FILE), "utf8"));
     const back = join(a.vaultStore, STORE_RELOCATED_FILE);
@@ -302,7 +301,7 @@ describe("a vault folder holding a marker that names the vault folder itself", (
     machine = machineOnOldDefault();
     const { a } = machine;
     const stale = staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     // The recovery copy's marker, copied back into the folder it names.
     const marker = readFileSync(join(a.externalStore, STORE_RELOCATED_FILE), "utf8");
     writeFileSync(join(a.vaultStore, STORE_RELOCATED_FILE), marker);
@@ -319,7 +318,7 @@ describe("the status of a store root that names the recovery copy", () => {
     machine = machineOnOldDefault();
     const { a } = machine;
     staleHandle(a);
-    expect(relocateStore().kind).toBe("relocated");
+    expect(relocateStore({ place: migrationSite() }).kind).toBe("relocated");
     process.env[STORE_ROOT_ENV] = a.externalStore;
     try {
       const report = describeConfiguredStoreLocation();

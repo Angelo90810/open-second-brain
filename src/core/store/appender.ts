@@ -40,16 +40,18 @@ import {
   legacyStoreResources,
   observedClockFloor as legacyObservedClockFloor,
 } from "./clock-floor.ts";
-import type { StorePartition } from "./constants.ts";
+import type { StorePartition } from "../store-engine/index.ts";
 import { withLocalLock } from "./local-lock.ts";
 import { processLockHeld } from "./process-lock.ts";
 import { assertStoreTargetNotFrozen } from "./content-write-gates.ts";
 import { isAuditLaneStoreWrite, isViewLogStoreWrite } from "./freeze-gate.ts";
-import { followRelocation, waitForRelocation } from "./relocation-marker.ts";
+import { followRelocation } from "./relocation-target.ts";
+import { waitForRelocation } from "./relocation-marker.ts";
 import type { StoreHandle } from "./store-handle.ts";
 
 export type { StoreHandle };
-import { nativeStorePath, type StreamRef } from "./store-paths.ts";
+import { nativeStorePath } from "./store-paths.ts";
+import type { StreamRef } from "../store-engine/index.ts";
 import { assertIsolatedTestWrite } from "./test-isolation.ts";
 import { newUlid } from "./ulid.ts";
 
@@ -287,12 +289,12 @@ function bridgeFloor(store: StoreHandle, handle: EngineStoreHandle): void {
   const followed = followRelocation(handle.root, handle.storeId);
   if (followed.kind === "moved") roots.add(nativeStorePath(followed.to));
   let floor: Hlc | null = null;
+  const storesDir = storesDirOf(store);
   for (const root of roots) {
-    const seen = legacyObservedClockFloor(root);
+    const seen = legacyObservedClockFloor(root, { storesStateDir: storesDir });
     if (seen !== null) floor = floor === null ? seen : maxHlc(floor, seen);
   }
   if (floor === null) return;
-  const storesDir = storesDirOf(store);
   for (const root of roots) {
     noteEngineFloor(
       legacyStoreResources(),

@@ -11,15 +11,15 @@ import { resolveConfiguredSecret } from "../../core/config.ts";
  */
 
 import { contextVault, openRulePolicy } from "../tool-contract.ts";
-import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
-import { loadDedupIndex } from "../../core/audit/dedup-telemetry.ts";
-import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
-import { ResponseCheckError } from "../../core/brain/response-checks.ts";
-import { ResponseShapeError } from "../../core/brain/response-shape.ts";
+import { loadDedupIndex } from "../../core/audit/dedup-index-cache.ts";
+import { TRANSPORT_REACH } from "../../core/paths/index.ts";
+import { ResponseCheckError } from "../../core/answers/response-checks.ts";
+import { ResponseShapeError } from "../../core/answers/response-shape.ts";
 import {
+  defaultConfigPath,
+  readDeviceId,
   resolveAgentName,
   resolveTokenImpactLedgerEnabled,
-  defaultConfigPath,
 } from "../../core/config.ts";
 import { coerceStr } from "../coerce.ts";
 import { MCPError } from "../protocol.ts";
@@ -28,9 +28,9 @@ import { MCP_PREVIEW_BUDGET } from "../preview-budget.ts";
 import { contextReach, type ServerContext, type ToolDefinition } from "../tool-contract.ts";
 import { wrapToolErrors } from "./shared.ts";
 import { toolPath } from "./device-path.ts";
-import { callerEnv } from "../../core/runtime/connection-context.ts";
-import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import { callerEnv, loadPermissionWarnings } from "../../core/runtime/index.ts";
+import { restrictToOwner } from "../../core/runtime/index.ts";
+import { processDirsEnv } from "../../core/runtime/index.ts";
 
 const TOOL = "brain_extract_signals";
 
@@ -54,6 +54,7 @@ async function toolBrainExtractSignals(
     TOOL,
     [rules.ExtractSignalsError, ResponseShapeError, ResponseCheckError],
     async () => {
+      const { permissionWarningSinkFor } = await loadPermissionWarnings();
       // Absent `items` is the plan phase. An empty array is NOT: it is an
       // answer claiming the session states nothing, and it goes through the
       // validators like any other so the caller gets one contract.
@@ -197,6 +198,7 @@ async function toolBrainExtractSignals(
           configPath: ctx.configPath ?? defaultConfigPath(),
           env: callerEnv(),
           platformDirsEnv: host,
+          readDeviceId,
           warn: permissionWarningSinkFor(contextVault(ctx), ctx.configPath),
           now,
           dedup: await loadDedupIndex(ctx.vault),

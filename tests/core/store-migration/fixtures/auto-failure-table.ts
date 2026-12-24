@@ -76,6 +76,7 @@
  * claim and the save of `phase: done`), so one row covers both.
  */
 import { testRulePolicy } from "../../../helpers/rule-policy.ts";
+import { readDeviceId } from "../../../../src/core/config.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, expect, spyOn } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -83,7 +84,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { bootstrapBrain } from "../../../../src/core/install/init.ts";
-import { resetFreezeMarkerCache } from "../../../../src/core/brain/freeze-marker.ts";
+import { resetFreezeMarkerCache } from "../../../../src/core/store/freeze-gate.ts";
 import { writeSignal } from "../../../../src/core/rules/signal.ts";
 import { resetVaultIdentityPins } from "../../../../src/core/brain/vault-identity.ts";
 import { atomicWriteFileSync } from "../../../../src/core/fs-atomic.ts";
@@ -93,7 +94,8 @@ import { forgetMachineStateCache } from "../../../../src/core/state/machine-stat
 import { STORE_ROOT_ENV } from "../../../../src/core/store/constants.ts";
 import { readPartition } from "../../../../src/core/store/state-digest.ts";
 import { deviceSwitchedHere, storeOnlyMode } from "../../../../src/core/store/store-only.ts";
-import { inspectStore, openStore } from "../../../../src/core/store/store-open.ts";
+import { inspectStore } from "../../../../src/core/store/store-inspect.ts";
+import { openStore } from "../../../../src/core/store/store-open.ts";
 import { listMetrics } from "../../../../src/core/audit/metrics.ts";
 import * as probe from "../../../../src/core/store-migration/auto-probe.ts";
 import { autoMigrationReport } from "../../../../src/core/store-migration/auto-report.ts";
@@ -115,12 +117,13 @@ import {
 } from "../../../../src/core/store-migration/journal.ts";
 import * as migrate from "../../../../src/core/store-migration/migrate.ts";
 import { runStateOf } from "./run-state.ts";
-import { migratedMark } from "../../../../src/core/store-migration/migration-records.ts";
+import { migratedMark } from "../../../../src/core/store/lane-records.ts";
 import { updateStoreMigration } from "./update-step.ts";
 import { vaultBindingStatus } from "../../../../src/core/vault-adapter/vault-binding.ts";
 import { runCli } from "../../../helpers/run-cli.ts";
 import { dropUnparseable } from "./migration-env.ts";
-import { readViewWriter } from "../../../../src/core/view/writer.ts";
+import { readViewWriter } from "../../../helpers/view-writer.ts";
+import { migrationSite } from "../../../helpers/store-migration-site.ts";
 
 const KILL_CHILD = join(import.meta.dir, "auto-kill-child.ts");
 const RELEASE_BUSY_CHILD = join(import.meta.dir, "auto-release-busy-child.ts");
@@ -217,7 +220,7 @@ function setUp(): void {
       date: "2026-11-17",
       slug: "legacy-signal",
     },
-    { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+    { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
   );
   signalPath = written.path;
   signalText = readFileSync(signalPath, "utf8");
@@ -428,7 +431,7 @@ function agentWrite(layout: Layout): void {
       date: "2026-11-18",
       slug: `oracle-${writes}`,
     },
-    { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+    { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
   );
 }
 
@@ -439,15 +442,18 @@ function oracle(label: string): Layout {
   forgetMachineStateCache();
   const ctx = `${label}`;
   expect([ctx, readMigrationGate()]).toEqual([ctx, null]);
-  expect([ctx, readAutoMigrationRunning(vault)]).toEqual([ctx, null]);
+  expect([ctx, readAutoMigrationRunning(vault, migrationSite())]).toEqual([ctx, null]);
   const store = inspectStore(storeRoot);
   const switched = store !== null && deviceSwitchedHere(storeHandle(), DEVICE);
   if (switched) {
     expect([ctx, runStateOf(migrationDir(storeHandle()))?.phase]).toEqual([ctx, "done"]);
     expect([ctx, vaultBindingStatus(vault, { configPath }).state]).toEqual([ctx, "match"]);
     expect([ctx, readViewWriter(storeHandle()).writer]).toEqual([ctx, DEVICE]);
-    expect([ctx, readAutoMigrationFailure(vault)]).toEqual([ctx, null]);
-    expect([ctx, autoMigrationReport({ vault, configPath }).state]).toEqual([ctx, "done"]);
+    expect([ctx, readAutoMigrationFailure(vault, migrationSite())]).toEqual([ctx, null]);
+    expect([ctx, autoMigrationReport({ vault, at: migrationSite(configPath) }).state]).toEqual([
+      ctx,
+      "done",
+    ]);
     const byKey = migratedByKey();
     expect([ctx, byKey.size > 0]).toEqual([ctx, true]);
     for (const [key, records] of byKey) {
@@ -478,8 +484,8 @@ function oracle(label: string): Layout {
 
 /** The notice, as a session start shows it: counted once and cleared. */
 function showNotice(): number {
-  if (readAutoMigrationNotice(vault) === null) return 0;
-  clearAutoMigrationNotice(vault);
+  if (readAutoMigrationNotice(vault, migrationSite()) === null) return 0;
+  clearAutoMigrationNotice(vault, migrationSite());
   return 1;
 }
 
@@ -637,10 +643,10 @@ export const NEXT_STEPS: ReadonlyArray<NextStep> = [
 
 /** A refusal leaves its failure record and the manual command. */
 function refusalReported(label: string): void {
-  const failure = readAutoMigrationFailure(vault);
+  const failure = readAutoMigrationFailure(vault, migrationSite());
   expect([label, failure !== null, failure?.attempt]).toEqual([label, true, false]);
   expect([label, typeof failure?.manualCommand]).toEqual([label, "string"]);
-  const report = autoMigrationReport({ vault, configPath });
+  const report = autoMigrationReport({ vault, at: migrationSite(configPath) });
   expect([label, report.state, report.manualCommand !== null]).toEqual([label, "failed", true]);
 }
 
@@ -658,7 +664,7 @@ export async function checkNext(boundary: string, next: NextStep): Promise<void>
     const first = oracle(`after ${next.name}`);
     if (next.refuses === true && first === "legacy") refusalReported(`after ${next.name}`);
     if (next.manual === true && first === "switched") {
-      expect(readAutoMigrationNotice(vault)).toBeNull();
+      expect(readAutoMigrationNotice(vault, migrationSite())).toBeNull();
       shown += 1;
     }
     shown += showNotice();
@@ -706,7 +712,7 @@ interface Published {
 }
 
 function published(): Published {
-  return { rows: appliedRows(), notice: readAutoMigrationNotice(vault) };
+  return { rows: appliedRows(), notice: readAutoMigrationNotice(vault, migrationSite()) };
 }
 
 /**
@@ -719,9 +725,9 @@ function published(): Published {
 function pending(label: string, before: Published, unreadable: boolean): void {
   forgetMachineStateCache();
   expect([label, published()]).toEqual([label, before]);
-  const failure = readAutoMigrationFailure(vault);
+  const failure = readAutoMigrationFailure(vault, migrationSite());
   expect([label, failure?.attempt]).toEqual([label, true]);
-  const report = autoMigrationReport({ vault, configPath });
+  const report = autoMigrationReport({ vault, at: migrationSite(configPath) });
   if (unreadable) expect([label, report.state]).not.toEqual([label, "done"]);
   else expect([label, report.nextStart]).toEqual([label, expect.stringContaining("last records")]);
 }

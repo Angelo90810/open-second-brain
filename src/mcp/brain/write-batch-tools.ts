@@ -17,12 +17,11 @@ import { defaultConfigPath } from "../../core/config.ts";
  * brain_append_note tools.
  */
 
-import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import { processDirsEnv, loadPermissionWarnings } from "../../core/runtime/index.ts";
 import { contextRecordOrigin } from "./shared.ts";
 import { resolveAgentName } from "../../core/config.ts";
-import { normalizeAgentArgument } from "../../core/agent-identity.ts";
-import { BRAIN_ROLES } from "../../core/rules/trust/role.ts";
+import { normalizeAgentArgument } from "../../core/paths/index.ts";
+import { openRules, type RulesFactsGroup } from "../../core/rules/index.ts";
 import type { BrainApplyOutcome, BrainApplyResult } from "../../core/brain/types.ts";
 import {
   MAX_BATCH_OPERATIONS,
@@ -52,7 +51,7 @@ import { refuseAgentClaim, tokenAgent } from "./agent-claim.ts";
 import { readableAtContextReach } from "./reach-readable.ts";
 import { toolPath } from "./device-path.ts";
 import { unknownOperationError } from "../coerce.ts";
-import { nextCommandField } from "../../core/brain/next-step.ts";
+import { nextCommandField } from "../../core/answers/next-step.ts";
 
 /** Recognised batch operation discriminators. */
 const OP_KINDS = [
@@ -98,6 +97,7 @@ function mapOperation(
   raw: unknown,
   index: number,
   resolveAgent: (override?: string) => string,
+  BRAIN_ROLES: RulesFactsGroup["BRAIN_ROLES"],
 ): WriteOperation {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new MCPError(INVALID_PARAMS, `brain_write_batch: operations[${index}] must be an object`);
@@ -245,6 +245,8 @@ async function toolBrainWriteBatch(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
+  const { BRAIN_ROLES } = await openRules().facts();
   const rawOps = args["operations"];
   if (!Array.isArray(rawOps)) {
     throw new MCPError(INVALID_PARAMS, "brain_write_batch: 'operations' must be an array");
@@ -262,7 +264,9 @@ async function toolBrainWriteBatch(
       resolveAgentName(ctx.configPath ?? undefined)
     );
   };
-  const operations = rawOps.map((raw, index) => mapOperation(raw, index, resolveAgent));
+  const operations = rawOps.map((raw, index) =>
+    mapOperation(raw, index, resolveAgent, BRAIN_ROLES),
+  );
   const requestId = optionalStr(args, "request_id");
 
   // An update or append whose target the caller may not read at its

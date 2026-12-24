@@ -26,10 +26,19 @@ import {
 } from "../../helpers/rule-policy.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { CHMOD_CANNOT_DENY } from "../../helpers/platform.ts";
 import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { BrainSnapshotError } from "../../../src/core/snapshots/snapshot.ts";
 import { brainDirs } from "../../../src/core/brain/paths.ts";
@@ -38,15 +47,14 @@ import { atomicWriteFileSync, FileAlreadyExistsError } from "../../../src/core/f
 import { PermissionsDocumentError } from "../../../src/core/brain/policy/permissions/document.ts";
 import { queryDecisionLedger } from "../../../src/core/brain/policy/permissions/ledger.ts";
 import { freezeVault } from "../../../src/core/brain/policy/freeze.ts";
-import { requireNextStep } from "../../../src/core/brain/next-step.ts";
-import { WRITE_REFUSAL_NEXT_COMMAND } from "../../../src/core/brain/policy/write-refusal-exit.ts";
+import { requireNextStep } from "../../../src/core/answers/next-step.ts";
+import { WRITE_REFUSAL_NEXT_COMMAND } from "../../../src/core/text/index.ts";
 import { createNote } from "../../../src/core/brain/notes/create-note.ts";
 import { applyWriteBatch } from "../../../src/core/brain/notes/write-batch.ts";
 import {
   InvalidPendingIdError,
   PendingApplyConflictError,
   PendingSignalNotFoundError,
-  PendingStageConflictError,
   PendingTargetPathError,
   applyPendingLane,
   decodePendingTargetPath,
@@ -55,6 +63,7 @@ import {
   rejectPendingLane,
   stageForReview,
 } from "../../../src/core/brain/notes/pending/pending-lanes.ts";
+import { PendingStageConflictError } from "../../../src/core/paths/index.ts";
 import { WRITE_REFUSAL_CODES, WriteRefusedError } from "../../../src/core/paths/index.ts";
 import { stagePendingSignal } from "../../helpers/pending-signals.ts";
 
@@ -526,6 +535,20 @@ describe("rejectPendingLane", () => {
     expect(meta["retired_reason"]).toBe("not useful");
     expect(meta["o2b_pending_lane"]).toBe("notes");
     expect(meta["title"]).toBe("Doomed");
+  });
+
+  test.skipIf(CHMOD_CANNOT_DENY)("a staged note that cannot be read stays staged", () => {
+    enableNotes();
+    const bytes = formatFrontmatter({ title: "Mine", visibility: "private" }, "body");
+    const staged = stageForReview(vault, "notes", "Notes/Mine.md", () => bytes);
+    const before = readFileSync(staged.path, "utf8");
+    chmodSync(staged.path, 0o000);
+    expect(() =>
+      rejectPendingLane(vault, staged.pendingId, "no", SNAPSHOT_GATE, { policy: testRulePolicy }),
+    ).toThrow("cannot be read");
+    chmodSync(staged.path, 0o600);
+    expect(readFileSync(staged.path, "utf8")).toBe(before);
+    expect(existsSync(join(brainDirs(vault).retired, `${staged.pendingId}.md`))).toBe(false);
   });
 
   test("a reject dry run runs the checks and writes nothing", () => {

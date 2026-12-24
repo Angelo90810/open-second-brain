@@ -28,7 +28,7 @@ import {
 import { buildLaneTasks } from "../../helpers/dream-assembly.ts";
 import { LANE_TASK } from "../../../src/core/upkeep/maintenance/lane.ts";
 import { resolveSearchConfig } from "../../../src/core/search/search-config.ts";
-import { claimSettled, claimViewWriter, readViewWriter } from "../../../src/core/view/writer.ts";
+import { claimSettled, claimViewWriter, readViewWriter } from "../../helpers/view-writer.ts";
 import {
   claimDreamOwner,
   claimSettled as claimOwnerSettled,
@@ -47,7 +47,7 @@ import { startFakeSystemOne, type FakeSystemOne } from "../../helpers/fake-decis
 import { initStore } from "../../../src/core/store/store-init.ts";
 import { MCPServer, PROTOCOL_VERSION } from "../../../src/mcp/index.ts";
 import { JSONRPC_VERSION } from "../../../src/core/serving/index.ts";
-import { TRANSPORT_REACH } from "../../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../../src/core/paths/index.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";

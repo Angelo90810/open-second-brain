@@ -25,7 +25,7 @@ import { defaultConfigPath } from "../../core/config.ts";
  * first, where the owner's words are looked for (`readCallerTranscript`).
  */
 
-import { callerEnv } from "../../core/runtime/connection-context.ts";
+import { callerEnv } from "../../core/runtime/index.ts";
 import { homedir } from "node:os";
 
 import {
@@ -36,27 +36,15 @@ import {
   PULSE_PREVIEW_BUDGET,
   PULSE_WAITING,
 } from "../../core/pulse/constants.ts";
-import {
-  pulseRead,
-  pulseWrite,
-  type PulseCaller,
-  type PulseWriteInput,
-} from "../../core/pulse/handler.ts";
-import {
-  pulseEarlierProjectOf,
-  pulseFolderKeyOf,
-  pulseProjectOf,
-  pulseSessionOf,
-} from "../../core/pulse/identity.ts";
+import { openPulse, type PulseCaller, type PulseWriteInput } from "../../core/pulse/index.ts";
 import { PULSE_ASK_RULE } from "../../core/pulse/ask-rule.ts";
 import { PULSE_LANGUAGE_RULE } from "../../core/pulse/language-rule.ts";
 import { PULSE_NOTICE_RULE } from "../../core/pulse/notice-rule.ts";
-import type { PulseChangeInput } from "../../core/pulse/outcomes.ts";
+import type { PulseChangeInput } from "../../core/pulse/index.ts";
 import { PULSE_REPLACES_MAX } from "../../core/pulse/replace-plan.ts";
-import { readCallerTranscript } from "../../core/pulse/rename.ts";
-import { BOARD_HOST } from "../../core/install/board-host.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../core/maintenance/pulse-operations.ts";
-import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
+import { openInstall } from "../../core/install/index.ts";
+import { openMaintenance } from "../../core/maintenance/index.ts";
+import { TRANSPORT_REACH } from "../../core/paths/index.ts";
 import { coerceStr, unknownOperationError } from "../coerce.ts";
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
@@ -270,17 +258,20 @@ const isLocal = (ctx: ServerContext): boolean =>
  * server's, and the session the host started this server for (none below
  * local reach or under a token).
  */
-function callerOf(ctx: ServerContext): PulseCaller {
+async function callerOf(ctx: ServerContext): Promise<PulseCaller> {
+  const { PULSE_HOST_FACTS } = await openMaintenance().pulse();
+  const { pulseEarlierProjectOf, pulseFolderKeyOf, pulseProjectOf, pulseSessionOf } =
+    await openPulse().call();
   const session = isLocal(ctx) ? pulseSessionOf(callerEnv(), ctx.ruleScope?.harness ?? null) : null;
   const agent = ctx.requestIdentity?.via === "token" ? ctx.requestIdentity.agent : ctx.agentName;
   const dir = ctx.ruleScope?.workspaceDir ?? null;
   const vault = contextVault(ctx);
   return {
-    project: pulseProjectOf(dir, vault),
+    project: pulseProjectOf(dir, vault, PULSE_HOST_FACTS),
     // The 2.2.0 key of the same folder, whose old group a write adopts (design D4.3).
-    folderKey: pulseFolderKeyOf(dir, vault),
+    folderKey: pulseFolderKeyOf(dir, vault, PULSE_HOST_FACTS),
     // The group an earlier release gave the folder, kept while the board holds it.
-    earlier: pulseEarlierProjectOf(dir, vault),
+    earlier: pulseEarlierProjectOf(dir, vault, PULSE_HOST_FACTS),
     ...(agent !== undefined ? { agent } : {}),
     session,
     authority: "agent",
@@ -298,36 +289,51 @@ const homeDir = (): string =>
  * refused naming `quote`.
  */
 async function transcriptFor(ctx: ServerContext, input: PulseWriteInput) {
+  const { pulseQuoteOperations, PULSE_HOST_FACTS } = await openMaintenance().pulse();
+  const { BOARD_HOST } = await openInstall().boardHost();
   if (!(input.changes ?? []).some((c) => c.action === "rename" || c.action === "name"))
     return undefined;
-  if (!isLocal(ctx)) return null;
-  return await readCallerTranscript({
+  if (!isLocal(ctx)) return { transcript: null };
+  const { readCallerTranscript } = await openPulse().quote();
+  const quotes = await pulseQuoteOperations();
+  const transcript = await readCallerTranscript({
     env: callerEnv(),
     harness: ctx.ruleScope?.harness ?? null,
     home: homeDir(),
     sessions: BOARD_HOST.sessions,
+    quotes,
+    host: PULSE_HOST_FACTS,
     ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
   });
+  return { transcript, quotes };
 }
 
 async function toolBrainPulse(ctx: ServerContext, args: Record<string, unknown>): Promise<unknown> {
+  const { pulseViewOperations, pulseSettingsOperations } = await openMaintenance().pulse();
   const op = coerceStr(args, "op", true)!;
   if (!(OPS as ReadonlyArray<string>).includes(op))
     throw unknownOperationError(`${TOOL}: 'op' must be one of ${OPS.join(", ")}`);
   const configPath = { configPath: ctx.configPath ?? defaultConfigPath() };
+  const { pulseRead, pulseWrite } = await openPulse().call();
   if (op === "read")
     return pulseRead(
-      { caller: callerOf(ctx), ...configPath, view: PULSE_VIEW_OPERATIONS },
+      { caller: await callerOf(ctx), ...configPath, view: await pulseViewOperations() },
       readInput(args),
     );
   const input = writeInput(args);
-  const transcript = await transcriptFor(ctx, input);
-  const caller = callerOf(ctx);
+  const relay = await transcriptFor(ctx, input);
+  const caller = await callerOf(ctx);
+  // A relayed display name is the one change that writes a setting.
+  const settings = (input.changes ?? []).some((c) => c.action === "name")
+    ? { settings: await pulseSettingsOperations({ vault: contextVault(ctx), ...configPath }) }
+    : {};
   return pulseWrite(
     {
-      caller: transcript === undefined ? caller : { ...caller, transcript },
+      caller: relay === undefined ? caller : { ...caller, transcript: relay.transcript },
+      ...(relay?.quotes !== undefined ? { quotes: relay.quotes } : {}),
       ...configPath,
-      view: PULSE_VIEW_OPERATIONS,
+      view: await pulseViewOperations(),
+      ...settings,
       vault: contextVault(ctx),
     },
     input,

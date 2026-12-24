@@ -55,10 +55,8 @@ import {
   templateRevisionOf,
 } from "../../../src/core/brain/manifest.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
-import {
-  runSelfHealUpgrade,
-  SELF_HEAL_UPGRADE_OUTCOME,
-} from "../../../src/core/maintenance/self-heal-upgrade.ts";
+import { SELF_HEAL_UPGRADE_OUTCOME } from "../../../src/core/maintenance/self-heal-upgrade.ts";
+import { runSelfHealUpgrade } from "../../helpers/upgrade.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
 
 // Tests here spawn processes; see tests/helpers/cli-timeout.ts.
@@ -155,10 +153,14 @@ function buildNewerRelease(dir: string): string {
     runner,
     [
       'import { bootstrapBrain } from "./src/core/install/init.ts";',
+      'import { openPolicy } from "./src/core/brain/policy/index.ts";',
+      'import { openInstall } from "./src/core/install/index.ts";',
       'import { runSelfHealUpgrade } from "./src/core/maintenance/self-heal-upgrade.ts";',
       "const [verb, vault, configPath] = process.argv.slice(2);",
       'if (verb === "bootstrap") bootstrapBrain(vault!, { configPath: configPath! });',
-      "else process.stdout.write(runSelfHealUpgrade(vault!).outcome);",
+      'const { loadBrainConfig } = await openPolicy({ vault: null, configPath: "" }).settingReads();',
+      "const reads = { loadBrainConfig, ...(await openInstall().configTemplate()) };",
+      'if (verb !== "bootstrap") process.stdout.write(runSelfHealUpgrade(vault!, reads).outcome);',
       "",
     ].join("\n"),
   );

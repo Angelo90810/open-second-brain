@@ -20,11 +20,11 @@ import { PULSE_ASK_RULE } from "../../../src/core/pulse/ask-rule.ts";
 import { pulseWrite } from "../../../src/core/pulse/handler.ts";
 import { PULSE_LANGUAGE_RULE } from "../../../src/core/pulse/language-rule.ts";
 import { pulseSessionBlock } from "../../../src/core/pulse/session-block.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { acquireDirLock, STORE_LOCK_STALE_MS } from "../../../src/core/store/local-lock.ts";
 import { listShards } from "../../../src/core/store/shard-list.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { makeTestStore } from "../../helpers/test-store.ts";
 import { utf16Length, utf8Bytes } from "../../../hooks/lib/host-context-ceiling.ts";
@@ -47,7 +47,7 @@ import {
 import { repoProject } from "./fixtures/project.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
 import { MY_APP_ID, namedBoardRecords } from "./fixtures/named-board.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 /**
  * The session block of `group` for `records` at `now`, through

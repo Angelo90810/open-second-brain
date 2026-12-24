@@ -22,6 +22,7 @@ import {
   SELF_HEAL_SPAWN,
 } from "../../src/core/maintenance/self-heal-reindex.ts";
 import { selfHealUpgradeLockPath } from "../../src/core/maintenance/self-heal-upgrade-state.ts";
+import { migrationSite } from "./store-migration-site.ts";
 
 /** A cold Bun start plus a rebuild of a near-empty vault, with headroom for a slow runner. */
 const CHILD_BUDGET_MS = 60_000;
@@ -34,6 +35,13 @@ function unpairedRunIds(vault: string): string[] {
     .filter((r) => r.decision === SELF_HEAL_SPAWN.spawned && r.runId !== null)
     .map((r) => r.runId as string)
     .filter((id) => !done.has(id));
+}
+
+/** The run ids of every reindex child started for `vault`, finished or not. */
+export function startedReindexRuns(vault: string): string[] {
+  return readSelfHealReindexRows(vault)
+    .filter((r) => r.decision === SELF_HEAL_SPAWN.spawned)
+    .map((r) => r.runId ?? "");
 }
 
 export async function waitForSelfHealChildren(
@@ -69,7 +77,7 @@ export async function waitForSelfHealUpgradeWorker(
   budgetMs = CHILD_BUDGET_MS,
 ): Promise<void> {
   const deadline = Date.now() + budgetMs;
-  const lock = selfHealUpgradeLockPath(vault);
+  const lock = selfHealUpgradeLockPath(vault, migrationSite());
   while (existsSync(lock) && Date.now() < deadline) {
     // eslint-disable-next-line no-await-in-loop
     await Bun.sleep(POLL_INTERVAL_MS);

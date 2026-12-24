@@ -29,6 +29,7 @@ import {
   PULSE_RENUMBER_KIND,
   PULSE_STREAM,
 } from "../../../src/core/pulse/constants.ts";
+import { pulseDispatcherHost } from "../../../src/core/runtime/pulse-command.ts";
 import { foldPulse, recordMs } from "../../../src/core/pulse/fold.ts";
 import { adoptPulseGroup } from "../../../src/core/pulse/adopt.ts";
 import { pulseWrite, type PulseCaller } from "../../../src/core/pulse/handler.ts";
@@ -36,9 +37,10 @@ import { pulseSessionBlock } from "../../../src/core/pulse/session-block.ts";
 import { pulseSnapshotPath, refreshPulse } from "../../../src/core/pulse/snapshot.ts";
 import { pulseTriggerFiles } from "../../../src/core/pulse/trigger.ts";
 import { runPulseDispatcher } from "../../../src/core/pulse/trigger-run.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { readStreamRecords } from "../../../src/core/store/read/stream-read.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
@@ -47,7 +49,8 @@ import { foldPulse as fold220 } from "./fixtures/fold-220/fold.ts";
 import { putRecords } from "./fixtures/machines.ts";
 import { answerRec, itemRec, linesRec, ref, slotRec } from "./fixtures/records.ts";
 import { commandCalls, commandLine, writeMachineConfig } from "./fixtures/trigger.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_HOST_FACTS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -190,7 +193,14 @@ const records = (): StoreRecord[] =>
 const entry = {
   dispatcher: async (): Promise<void> => {
     holdDispatcher();
-    expect(await runPulseDispatcher(handle, { configPath: config, now: Date.now })).toBe(0);
+    expect(
+      await runPulseDispatcher(handle, {
+        configPath: config,
+        now: Date.now,
+        host: pulseDispatcherHost(),
+        settings: PULSE_HOST_FACTS,
+      }),
+    ).toBe(0);
   },
   refresh: (): void => {
     holdDispatcher();

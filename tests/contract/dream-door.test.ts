@@ -12,7 +12,7 @@
 import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { openDream } from "../../src/core/dream/index.ts";
 import { measureTree, type Measurement } from "../../scripts/boundaries/measure-save.ts";
@@ -36,14 +36,27 @@ const LOADS_ON_DEMAND = [
 
 /**
  * Members two groups or more hold: the server of an agent session, the queue
- * and the executors of a pass take theirs without the files of another group.
+ * the executors of a pass and the doctor take theirs without the files of
+ * another group.
  */
 const SHARED: Record<string, string[]> = {
   assertDreamOwner: ["owner", "executors"],
+  configuredAgentName: ["owner", "diagnostics"],
+  dreamAgentStateDir: ["agent", "diagnostics"],
+  dreamAgentVerification: ["agent", "diagnostics"],
+  dreamDayStatus: ["dayStatus", "diagnostics"],
+  dreamOwnerStatus: ["owner", "diagnostics"],
   dreamQueueOn: ["queue", "executor"],
+  maintainDreamOwner: ["owner", "ownerStep"],
   openDreamOwnerStore: ["owner", "executor"],
+  queueStatus: ["queueStatus", "diagnostics"],
+  readDreamAgentLastRun: ["agent", "diagnostics"],
   readDreamOwner: ["owner", "queue", "executor"],
   readDreamWork: ["queue", "executor"],
+  registerDreamWorkOperation: ["registry", "queue"],
+  requireDreamScanOperations: ["scan", "diagnostics"],
+  resolveDreamAgentConfig: ["agent", "diagnostics"],
+  waitingByOperation: ["queueStatus", "diagnostics"],
 };
 
 /**
@@ -51,57 +64,16 @@ const SHARED: Record<string, string[]> = {
  * importing unit ends it. Tests of the inside read the inside.
  */
 const RECORDED: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>> = {
-  "waits for store migration": {
+  "one file of a larger group": {
     "src/cli/store-migration-host.ts": ["owner/owner.ts"],
   },
-  "undeclared unit": {
-    "src/core/board/board-candidates-operation.ts": [
-      "owner/owner.ts",
-      "queue/queue.ts",
-      "queue/records.ts",
-    ],
-    "src/core/board/board-item-spec.ts": ["owner/owner.ts", "queue/queue.ts", "queue/records.ts"],
-    "src/core/board/board-questions-operations.ts": ["queue/queue.ts", "queue/records.ts"],
-    "src/core/board/dream-operations.ts": ["queue/operations.ts"],
-    "src/core/board/dream-reads.ts": ["queue/queue.ts"],
-    "src/core/board/dream-step.ts": ["owner/owner.ts"],
-  },
-  "synchronous check": {
-    "src/core/brain/doctor/dream-owner-check.ts": ["owner/constants.ts", "owner/status.ts"],
-    "src/core/brain/doctor/dream-queue-check.ts": [
-      "queue/agent-config.ts",
-      "queue/agent-verified.ts",
-      "queue/constants.ts",
-      "queue/status-view.ts",
-    ],
-    "src/core/brain/doctor/dream-replay-check.ts": [
-      "replay/behind.ts",
-      "replay/pass.ts",
-      "replay/plan.ts",
-      "replay/transfer.ts",
-    ],
-    "src/core/brain/doctor/dream-trigger-check.ts": ["trigger/constants.ts", "trigger/status.ts"],
-    "src/core/brain/doctor/inbox-archive-check.ts": [
-      "dream-scan.ts",
-      "replay/behind.ts",
-      "replay/records.ts",
-    ],
-    "src/core/brain/doctor/preference-hygiene.ts": ["dream-plan.ts"],
-    "src/core/brain/doctor/repair.ts": ["dream-workrun.ts"],
-    "src/core/brain/doctor/run.ts": ["dream-scan.ts", "queue/status-view.ts"],
-    "src/core/brain/doctor/store-integrity.ts": ["dream-workrun.ts"],
-    "src/core/brain/doctor/store-side-pass.ts": ["queue/status-view.ts"],
-  },
   "read at load": {
-    "src/core/brain/index.ts": ["dream-gates.ts", "dream-step.ts"],
     "src/core/delivery/digest-brief.ts": ["dream-workrun.ts"],
     "src/core/delivery/inject-governor.ts": ["decay.ts"],
     "src/core/delivery/pin.ts": ["pin.ts"],
   },
   "start path": {
     "hooks/active-inject.ts": ["trigger/check.ts", "trigger/constants.ts"],
-    "src/core/maintenance/ensure-current.ts": ["owner/gate.ts"],
-    "src/core/install/init-store.ts": ["owner/create.ts"],
   },
   "error table": {
     "src/mcp/tool-error-codes.ts": ["owner/gate.ts", "replay/behind.ts"],

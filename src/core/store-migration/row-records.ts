@@ -21,7 +21,6 @@ import { BRAIN_PENDING_REL } from "../brain/path-constants.ts";
 import { continuityRowRecord } from "../audit/continuity/store.ts";
 import type { ContinuityRecord } from "../audit/continuity/types.ts";
 import { RECEIPT_OPAQUE_FIELDS } from "../brain/idempotency-ledger.ts";
-import { DERIVED_FIELDS, normalizeDerivedKeys, withPreferenceProse } from "../rules/preference.ts";
 import { ORIGIN_CHANNEL, ORIGIN_CHANNEL_FIELD } from "../origin-channel.ts";
 import {
   LOG_CHAIN_FIELDS,
@@ -31,7 +30,8 @@ import {
 } from "../brain/log.ts";
 import { auditRowNamesPrivatePage, type AuditRecord } from "../reliability/audit.ts";
 import type { Authority } from "../store/constants.ts";
-import type { FrontmatterMap } from "../types.ts";
+import { DERIVED_FIELDS, normalizeDerivedKeys } from "../store/preference-fields.ts";
+import type { FrontmatterMap } from "../text/index.ts";
 import {
   auditRowRecord,
   DUAL_WRITE_LEDGERS,
@@ -46,7 +46,7 @@ import {
   truthClaimRowRecord,
   type RowPartition,
 } from "../store/dual-write-records.ts";
-import { isRecordLabel } from "../store/envelope.ts";
+import { isRecordLabel } from "../store-engine/index.ts";
 import {
   callerInput,
   operationPrivacy,
@@ -214,7 +214,7 @@ export const gitCommitRow: RecordFromItem = (_vault, item) => {
 /** The stem `pref-<slug>.history` of an edit-history shard name. */
 const HISTORY_SHARD_RE = /^pref-(.+)\.history(?:\.[a-z0-9-]{1,32})?\.jsonl$/;
 
-/** One edit-history entry, wrapped with its preference slug (`health/edit-history.ts`). */
+/** One edit-history entry, wrapped with its preference slug (`rules/lifecycle/edit-history.ts`). */
 export const editHistoryRow: RecordFromItem = (vault, item) => {
   const entry = rowOf(item);
   if (item.shape !== "line") throw new LegacyItemShapeError("not a ledger line");
@@ -291,7 +291,7 @@ function canonicalFrontmatter(
  * decision, the human fields at human authority and the fields the dream
  * pass derives at agent authority (as `preference.ts` splits a human write).
  */
-export const preferencePage: RecordFromItem = (vault, item) => {
+export const preferencePage: RecordFromItem = (vault, item, { withPreferenceProse }) => {
   const page = pageOf(item);
   // The page's prose rides as the `text` field (FORMAT.md, Preferences), so
   // a rebuilt or rolled-back page keeps the body the fields do not render.

@@ -20,9 +20,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { readDeviceId } from "../../src/core/config.ts";
 import { writeCaptureNote } from "../../src/core/sources/capture/capture-note.ts";
 import { bootstrapBrain } from "../../src/core/install/init.ts";
-import { NEXT_COMMAND_KEY, resolveNextStep } from "../../src/core/brain/next-step.ts";
+import { NEXT_COMMAND_KEY, resolveNextStep } from "../../src/core/answers/next-step.ts";
 import { writeSignal } from "../../src/core/rules/signal.ts";
 import { resolveSearchConfig } from "../../src/core/search/search-config.ts";
 import { indexVault } from "../../src/core/search/indexer.ts";
@@ -78,13 +79,19 @@ function seedSignal(): void {
       slug: "already-recorded-1",
       scope: "writing",
     },
-    { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+    { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
   );
 }
 
 describe("brain-empty claims the Brain is empty", () => {
+  // The environment names the same file, so the exit is printed plain.
+  const brainInit = (...more: string[]) =>
+    runCli(["brain", "init", "--vault", vault, "--config", configPath, ...more], {
+      env: { OPEN_SECOND_BRAIN_CONFIG: configPath },
+    });
+
   test("a first bootstrap does leave an empty Brain, so the exit fires", async () => {
-    const r = await runCli(["brain", "init", "--vault", vault, "--config", configPath]);
+    const r = await brainInit();
     expect(r.returncode).toBe(0);
     expect(r.stdout).toContain(FEEDBACK_EXIT);
   });
@@ -93,7 +100,7 @@ describe("brain-empty claims the Brain is empty", () => {
     bootstrapBrain(vault, { configPath });
     seedSignal();
 
-    const r = await runCli(["brain", "init", "--vault", vault, "--config", configPath]);
+    const r = await brainInit();
 
     expect(r.returncode).toBe(0);
     // Every path was skipped and the Brain is not empty; asserting it is
@@ -110,7 +117,7 @@ describe("brain-empty claims the Brain is empty", () => {
       "utf8",
     );
 
-    const r = await runCli(["brain", "init", "--vault", vault, "--config", configPath]);
+    const r = await brainInit();
 
     expect(r.returncode).toBe(0);
     expect(r.stdout).not.toContain(FEEDBACK_EXIT);
@@ -119,7 +126,7 @@ describe("brain-empty claims the Brain is empty", () => {
   test("a re-run over an empty Brain still fires - the claim is about content, not about a first run", async () => {
     bootstrapBrain(vault, { configPath });
 
-    const r = await runCli(["brain", "init", "--vault", vault, "--config", configPath]);
+    const r = await brainInit();
 
     expect(r.returncode).toBe(0);
     expect(r.stdout).toContain(FEEDBACK_EXIT);
@@ -128,7 +135,7 @@ describe("brain-empty claims the Brain is empty", () => {
   test("the machine stream stays clean either way", async () => {
     bootstrapBrain(vault, { configPath });
     seedSignal();
-    const r = await runCli(["brain", "init", "--vault", vault, "--config", configPath, "--json"]);
+    const r = await brainInit("--json");
     expect(r.returncode).toBe(0);
     expect(r.stdout).not.toContain("next: ");
     expect(() => JSON.parse(r.stdout)).not.toThrow();

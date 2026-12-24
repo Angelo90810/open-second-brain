@@ -1,4 +1,5 @@
-import { defaultConfigPath } from "../../../src/core/config.ts";
+import { OWN_STORE } from "../../helpers/own-store.ts";
+import { defaultConfigPath, readDeviceId } from "../../../src/core/config.ts";
 /**
  * The session lifecycle keeps the transcript path its hook was handed
  * (change session-log-profiles, design D5): in the device-local index of
@@ -16,11 +17,11 @@ import { join } from "node:path";
 import * as boardRead from "../../../src/core/board/read.ts";
 import { configuredBoardStore } from "../../../src/core/board/read.ts";
 import * as sessionPaths from "../../../src/core/board/session-paths.ts";
+import { readSessionPaths } from "../../../src/core/board/session-paths.ts";
 import {
-  readSessionPaths,
   sessionPathsLockTarget,
   sessionPathsPath,
-} from "../../../src/core/board/session-paths.ts";
+} from "../../../src/core/store/session-paths-clear.ts";
 import { SESSION_LIFECYCLE_AUDIT_DIR } from "../../../src/core/brain/audit-dirs.ts";
 import { captureSessionLifecycleEvent } from "../../../src/core/brain/session-lifecycle.ts";
 import { DUAL_WRITE_LEDGERS } from "../../../src/core/store/dual-write-records.ts";
@@ -55,7 +56,7 @@ function handed(session: string, transcriptPath: string) {
 function switchedEnv(prefix: string) {
   const e = (env = makeStoreEnv(prefix));
   switchDevice(e.storeRoot);
-  const store = configuredBoardStore()!;
+  const store = configuredBoardStore(OWN_STORE)!;
   return {
     e,
     store,
@@ -75,6 +76,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -95,6 +97,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -108,6 +111,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -121,6 +125,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -141,6 +146,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -152,6 +158,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -167,6 +174,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -211,6 +219,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
         stampReads,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         protectToOwner: restrictToOwner,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -235,6 +244,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
         stampReads,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         protectToOwner: restrictToOwner,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -257,6 +267,7 @@ describe("the transcript path a hook was handed (session-log-profiles D5)", () =
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,
@@ -290,6 +301,7 @@ describe("the transcript path index under its lock (review round 1, findings 3 a
         stampReads,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         protectToOwner: restrictToOwner,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -321,6 +333,7 @@ describe("the transcript path index under its lock (review round 1, findings 3 a
         stampReads,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         protectToOwner: restrictToOwner,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -339,6 +352,7 @@ describe("the transcript path index under its lock (review round 1, findings 3 a
       stampReads,
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       protectToOwner: restrictToOwner,
       configPath: defaultConfigPath(),
       env: process.env,

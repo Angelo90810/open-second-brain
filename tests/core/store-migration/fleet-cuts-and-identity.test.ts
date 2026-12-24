@@ -1,4 +1,4 @@
-import { defaultConfigPath } from "../../../src/core/config.ts";
+import { defaultConfigPath, readDeviceId } from "../../../src/core/config.ts";
 /**
  * What lets two machines that share only their vault agree (patch 2.0.1):
  *
@@ -28,18 +28,20 @@ import { legacyLogSeed } from "../../../src/core/brain/vault-seed.ts";
 import { AUTO_LEGACY_REMOVAL_ENV } from "../../../src/core/config.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
 import { ulidFromSeed } from "../../../src/core/store/ulid.ts";
-import { STORE_VAULT_DIR } from "../../../src/core/store/constants.ts";
+import { STORE_VAULT_DIR } from "../../../src/core/fs/index.ts";
 import { retireDevice } from "../../../src/core/store/device-roster.ts";
 import { readPartition } from "../../../src/core/store/state-digest.ts";
-import { inspectStore, openStore } from "../../../src/core/store/store-open.ts";
+import { inspectStore } from "../../../src/core/store/store-inspect.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
 import { AUTO_MIGRATION_OUTCOME, runAutoStoreMigration } from "./fixtures/auto-worker.ts";
-import { shouldStartAutoLegacyRemoval } from "../../../src/core/store-migration/auto-removal.ts";
+import { shouldStartAutoLegacyRemoval } from "./fixtures/auto-removal-notice.ts";
 import { cohortRecordsInFlight } from "../../../src/core/store-migration/cohort-in-flight.ts";
 import { MIGRATION_STEP } from "./fixtures/migrate.ts";
 import * as migrationRecords from "../../../src/core/store-migration/migration-records.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
 import { makeVaultFleet, type VaultFleet, type VaultMachine } from "./fixtures/vault-fleet.ts";
 import { runAutoLegacyRemoval } from "./fixtures/outcome.ts";
+import { VIEW_WRITER_ON_CREATE } from "../../helpers/view-writer.ts";
 
 // Whole migrations run here; see tests/helpers/cli-timeout.ts.
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
@@ -114,7 +116,7 @@ describe("a store created in the vault before the vault had an identity marker",
     const oldest = join(a.vault, "Brain", "log", "2026-10-01.jsonl");
     const aside = join(a.home, "oldest.jsonl");
     renameSync(oldest, aside);
-    const created = ensureBrainStore();
+    const created = ensureBrainStore({ ...VIEW_WRITER_ON_CREATE });
     expect(created.status).toBe("created");
     // The marker was minted before the store, and the id derives from it.
     const pinned = readVaultIdentity(a.vault)!.vault_id;
@@ -148,7 +150,7 @@ describe("a first machine whose run resumed after its migration-done", () => {
         date: "2026-11-24",
         slug: "late-b",
       },
-      { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+      { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
     );
     fleet.syncVault("dev-b", "dev-a");
     fleet.syncVault("dev-a", "dev-b");
@@ -294,7 +296,7 @@ describe("the cut a later device of a release that recorded none publishes", () 
     try {
       const now = new Date();
       // A start asks for a worker: the cut, not the removal.
-      expect(shouldStartAutoLegacyRemoval(b.vault, undefined, now)).toBe(true);
+      expect(shouldStartAutoLegacyRemoval(b.vault, now)).toBe(true);
       expect(runAutoLegacyRemoval(b.vault, { now })).toBeNull();
       b.use();
       const own = migrationRecords
@@ -302,9 +304,9 @@ describe("the cut a later device of a release that recorded none publishes", () 
         .filter((r) => r.device === "dev-b");
       expect(own).toHaveLength(1);
       // Asked once: the removal itself stays off and the tree stays.
-      expect(
-        shouldStartAutoLegacyRemoval(b.vault, undefined, new Date(now.getTime() + 7_200_000)),
-      ).toBe(false);
+      expect(shouldStartAutoLegacyRemoval(b.vault, new Date(now.getTime() + 7_200_000))).toBe(
+        false,
+      );
       expect(existsSync(join(b.vault, "Brain"))).toBe(true);
     } finally {
       if (saved === undefined) delete process.env[AUTO_LEGACY_REMOVAL_ENV];

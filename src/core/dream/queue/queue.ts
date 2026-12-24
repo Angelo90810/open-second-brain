@@ -23,10 +23,10 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { appendRecord, appendRecords, type AppendInput } from "../../store/appender.ts";
-import { STORE_PARTITIONS, type StorePartition } from "../../store/constants.ts";
-import type { StoreRecord } from "../../store/envelope.ts";
+import { STORE_PARTITIONS, type StorePartition } from "../../store-engine/index.ts";
+import type { StoreRecord } from "../../store-engine/index.ts";
 import { observeClock } from "../../store/clock-store.ts";
-import { compareRecords } from "../../store/envelope.ts";
+import { compareRecords } from "../../store-engine/index.ts";
 import { parseHlc } from "../../store-engine/index.ts";
 import { isLockContention } from "../../store/local-lock.ts";
 import { acquireProcessLock } from "../../store/process-lock.ts";
@@ -148,6 +148,8 @@ export interface DreamQueue {
   readonly reads?: DreamWorkReads;
   /** The host inputs a board operation needs; absent for a queue that never serves or applies one. */
   readonly boardHost?: BoardHost;
+  /** What a board operation reads of the topics; absent for a queue that never rereads, serves or applies one. */
+  readonly boardTopics?: DreamWorkContext["boardTopics"];
   /** The prose reader the rollup operation needs; absent for a queue that never serves or applies one. */
   readonly preferencePageProse?: DreamWorkContext["preferencePageProse"];
 }
@@ -185,6 +187,7 @@ export function dreamWorkContext(queue: DreamQueue, now: number): DreamWorkConte
     work: { dreamWorkInputHash },
     ...(queue.reads !== undefined ? { reads: queue.reads } : {}),
     ...(queue.boardHost !== undefined ? { boardHost: queue.boardHost } : {}),
+    ...(queue.boardTopics !== undefined ? { boardTopics: queue.boardTopics } : {}),
     ...(queue.preferencePageProse !== undefined
       ? { preferencePageProse: queue.preferencePageProse }
       : {}),

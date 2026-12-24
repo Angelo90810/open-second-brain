@@ -46,22 +46,17 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { readOwnRegularFile } from "../core/board/regular-file.ts";
+import { readOwnRegularFile } from "../core/fs/index.ts";
 import { installOrigin } from "../core/install/origin.ts";
 import {
   applyingEntry,
-  compareVersions,
   machineEntry,
-  parseVersion,
   readInstallRecord,
-  type InstallRecord,
 } from "../core/install/installed-version.ts";
-import {
-  dataBaseDir,
-  processDirsEnv,
-  userBinDir,
-  type PlatformDirsEnv,
-} from "../core/runtime/platform-dirs.ts";
+import { compareVersions, parseVersion } from "../core/text/index.ts";
+import type { InstallRecord } from "../core/install/index.ts";
+import { dataBaseDir, processDirsEnv, userBinDir } from "../core/runtime/platform-dirs.ts";
+import type { PlatformDirsEnv } from "../core/paths/index.ts";
 import { OPEN_SECOND_BRAIN_VERSION } from "../core/version.ts";
 import {
   entriesReachLauncher,

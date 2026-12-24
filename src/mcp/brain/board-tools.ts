@@ -1,4 +1,5 @@
-import { defaultConfigPath } from "../../core/config.ts";
+import { openMaintenance } from "../../core/maintenance/index.ts";
+import { openTopics } from "../../core/topics/index.ts";
 /**
  * `brain_board` (change task-board, WP7; design D9.1, D9.9, L2, L3, D27.5,
  * D27.6, D26 `BOARD_TOOLS`, `BOARD_LOCAL_REACH_ONLY`, `boardCallContext`):
@@ -25,35 +26,33 @@ import { defaultConfigPath } from "../../core/config.ts";
  *    an answer with `refusal`, not an error.
  */
 
-import { callerCwd, callerEnv, currentConnection } from "../../core/runtime/connection-context.ts";
+import { callerCwd, callerEnv, currentConnection } from "../../core/runtime/index.ts";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 
 import {
   BOARD_ACTIONS,
-  boardHeldHere,
-  boardNotHeldAnswer,
-  runBoardAction,
+  BOARD_SLICES,
+  openBoard,
   type BoardAction,
   type BoardActionAnswer,
   type BoardActionRequest,
-} from "../../core/board/actions.ts";
-import {
+  type BoardCaptureProject,
+  type BoardCurrentProject,
+  type BoardProjectGroup,
   CLOSE_REASONS,
   COLUMN_DOING,
   COLUMN_TODO,
   COLUMN_WAITING,
   ORIGIN_KINDS,
   WAITING_ON,
-} from "../../core/board/constants.ts";
-import { boardPages } from "../../core/pages/html-state.ts";
-import { resolveBoardProject } from "../../core/board/project-resolver.ts";
-import type { BoardCaptureProject, BoardCurrentProject } from "../../core/board/projection.ts";
-import { BOARD_SLICES } from "../../core/board/slices.ts";
+} from "../../core/board/index.ts";
+import { openPages } from "../../core/pages/index.ts";
 import { resolveAgentName } from "../../core/config.ts";
-import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
-import { BOARD_HOST } from "../../core/install/board-host.ts";
+import type { BoardStoreSource } from "../../core/board/index.ts";
+import { TRANSPORT_REACH } from "../../core/paths/index.ts";
+import { openInstall, type InstallBoardHostGroup } from "../../core/install/index.ts";
 import { coerceStr, unknownOperationError } from "../coerce.ts";
 import { MCP_PREVIEW_BUDGET } from "../preview-budget.ts";
 import { MCPError } from "../protocol.ts";
@@ -169,11 +168,19 @@ export function boardCallWorkspace(request: {
  * an absolute path of an existing directory on one line.
  */
 export function boardCallContext(
+  resolveBoardProject: BoardProjectGroup["resolveBoardProject"],
   ctx: ServerContext,
   request: { readonly workspace?: string; readonly session?: string },
+  source: BoardStoreSource,
+  boardHost: InstallBoardHostGroup["BOARD_HOST"],
 ): BoardCallContext {
   const workspace = boardCallWorkspace(request);
-  const options = { reach: TRANSPORT_REACH.local, homeDir: boardHomeDir() };
+  const options = {
+    reach: TRANSPORT_REACH.local,
+    homeDir: boardHomeDir(),
+    boardHost,
+    source,
+  };
   const vault = contextVault(ctx);
   if (workspace !== null) {
     const resolved = resolveBoardProject(workspace, vault, options);
@@ -278,10 +285,13 @@ function agentOf(ctx: ServerContext): string {
   return ctx.agentName ?? resolveAgentName(ctx.configPath ?? undefined);
 }
 
-function toolBrainBoard(
+async function toolBrainBoard(
   ctx: ServerContext,
   args: Record<string, unknown>,
-): Record<string, unknown> {
+): Promise<Record<string, unknown>> {
+  const { boardStoreSource } = await openMaintenance().boardStore();
+  const { BOARD_HOST } = await openInstall().boardHost();
+  const { boardPages } = await openPages().boardPage();
   const action = coerceStr(args, "action", true)!;
   if (!(BOARD_ACTIONS as ReadonlyArray<string>).includes(action)) {
     throw unknownOperationError(`${TOOL}: 'action' must be one of ${BOARD_ACTIONS.join(", ")}`);
@@ -291,9 +301,12 @@ function toolBrainBoard(
     throw new MCPError(INVALID_PARAMS, BOARD_LOCAL_REACH_ONLY);
   }
   const request = requestOf(args, action as BoardAction);
+  const board = await openBoard().groups("actions", "project");
+  const topics = await openTopics().groups("reads", "writes");
   // Without the private partition: the refusal before the workspace is resolved (L2).
-  if (!boardHeldHere(ctx.configPath ?? defaultConfigPath(), BOARD_HOST.view)) {
-    return serializeBoardAnswer(boardNotHeldAnswer(request.action));
+  const source = await boardStoreSource(ctx.configPath ?? undefined);
+  if (!board.boardHeldHere(source, BOARD_HOST.view)) {
+    return serializeBoardAnswer(board.boardNotHeldAnswer(request.action));
   }
   let call: BoardCallContext;
   try {
@@ -301,7 +314,7 @@ function toolBrainBoard(
     call =
       request.action === "capture"
         ? { workspace: boardCallWorkspace(request), project: null, captureProject: null }
-        : boardCallContext(ctx, request);
+        : boardCallContext(board.resolveBoardProject, ctx, request, source, BOARD_HOST);
   } catch (err) {
     if (!(err instanceof BoardWorkspaceError)) throw err;
     return serializeBoardAnswer({
@@ -313,7 +326,7 @@ function toolBrainBoard(
     });
   }
   const session = request.session?.trim();
-  const answer = runBoardAction(contextVault(ctx), request, {
+  const answer = board.runBoardAction(contextVault(ctx), request, {
     readable: readableAtContextReach(ctx),
     authority: "agent",
     agent: agentOf(ctx),
@@ -324,8 +337,15 @@ function toolBrainBoard(
     directory: call.workspace,
     homeDir: boardHomeDir(),
     boardHost: BOARD_HOST,
+    topics: {
+      readTopics: topics.readTopics,
+      readTopicsOf: topics.readTopicsOf,
+      topicBodyRejection: topics.topicBodyRejection,
+      topicsUnreadable: topics.topicsUnreadable,
+      writeTopicEvents: topics.writeTopicEvents,
+    },
     pages: boardPages(),
-    ...(ctx.configPath !== null ? { configPath: ctx.configPath } : {}),
+    source,
     ...(session !== undefined && session !== "" ? { session } : {}),
   });
   return serializeBoardAnswer(answer);

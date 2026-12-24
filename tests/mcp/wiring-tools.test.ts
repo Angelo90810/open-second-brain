@@ -64,6 +64,7 @@ import {
 import { buildPayload } from "../../src/core/install/payload.ts";
 import { fakeCredential } from "../helpers/fake-credentials.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
+import { loadInstallBlockSafe } from "../helpers/install-settings.ts";
 
 /** Deterministic 32-hex key so `vault://<hex>` is stable across runs. */
 const SECRET = fakeCredential("0123456789abcdef", "0123456789abcdef");
@@ -360,6 +361,7 @@ function stageCodexInstall(home: string, vault: string): InstallEnv {
     cwd: home,
     env: { VAULT_AGENT_NAME: STAGE_AGENT, VAULT_TIMEZONE: STAGE_TIMEZONE },
     now: new Date(),
+    loadInstallBlockSafe,
   };
   const payload = buildPayload({ vault, agent_name: STAGE_AGENT, timezone: STAGE_TIMEZONE });
   setCodexRunner({
@@ -403,12 +405,16 @@ describe("view=hosts", () => {
     // health cannot become two that disagree. The env is built through
     // `buildInstallEnv` - the constructor `o2b install` now shares - so
     // splitting that constructor again fails here.
-    const env = buildInstallEnv({ vault: sandbox.vault, configPath: sandbox.configPath });
+    const env = buildInstallEnv({
+      vault: sandbox.vault,
+      configPath: sandbox.configPath,
+      loadInstallBlockSafe,
+    });
     const policy = { protectToOwner: restrictToOwner, configPath: sandbox.configPath };
     const direct = defaultRegistry.list().map((adapter) => adapter.verify(env));
     const { payload } = await callWiring({ view: "hosts" });
     const hosts = payload!["hosts"] as Array<Record<string, unknown>>;
-    expect(hosts).toEqual(direct.map((r) => hostWiringEntry(r, env.home, policy)));
+    expect(hosts).toEqual(direct.map((r) => hostWiringEntry(r, env.home, policy, foldHostHome)));
   });
 
   test("the serialised payload of neither view carries this process's home", async () => {
@@ -426,10 +432,15 @@ describe("view=hosts", () => {
     const home = mkdtempSync(join(sandbox.root, "fold-home-"));
     const installEnv = stageCodexInstall(home, sandbox.vault);
     try {
-      const entry = hostWiringEntry(codexAdapter.verify(installEnv), home, {
-        protectToOwner: restrictToOwner,
-        configPath: sandbox.configPath,
-      });
+      const entry = hostWiringEntry(
+        codexAdapter.verify(installEnv),
+        home,
+        {
+          protectToOwner: restrictToOwner,
+          configPath: sandbox.configPath,
+        },
+        foldHostHome,
+      );
       const details = (entry["details"] as string[]).join("; ");
       // Staged, so the sentence names a file: the assertion below is
       // about WHICH form that name takes, not about its absence.
@@ -472,10 +483,15 @@ describe("view=hosts", () => {
     const installEnv = stageCodexInstall(home, sandbox.vault);
     process.env[EXPOSE_ENV] = "1";
     try {
-      const entry = hostWiringEntry(codexAdapter.verify(installEnv), home, {
-        protectToOwner: restrictToOwner,
-        configPath: sandbox.configPath,
-      });
+      const entry = hostWiringEntry(
+        codexAdapter.verify(installEnv),
+        home,
+        {
+          protectToOwner: restrictToOwner,
+          configPath: sandbox.configPath,
+        },
+        foldHostHome,
+      );
       expect((entry["details"] as string[]).join("; ")).toContain(`${home}${sep}.codex${sep}`);
     } finally {
       // `afterEach` restores EXPOSE_ENV from the snapshot; the runners
@@ -528,10 +544,15 @@ describe("view=hosts", () => {
         available: () => true,
         run: () => ({ exitCode: 4, stdout: "", stderr: "failed to load configuration\n" }),
       });
-      const entry = hostWiringEntry(codexAdapter.verify(installEnv), home, {
-        protectToOwner: restrictToOwner,
-        configPath: sandbox.configPath,
-      });
+      const entry = hostWiringEntry(
+        codexAdapter.verify(installEnv),
+        home,
+        {
+          protectToOwner: restrictToOwner,
+          configPath: sandbox.configPath,
+        },
+        foldHostHome,
+      );
       const details = (entry["details"] as string[]).join("; ");
       expect(details).toContain("exited 4");
       expect(details).toContain("failed to load configuration");

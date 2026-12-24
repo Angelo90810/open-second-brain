@@ -7,20 +7,22 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { resetFreezeMarkerCache } from "../../../../src/core/brain/freeze-marker.ts";
+import { resetFreezeMarkerCache } from "../../../../src/core/store/freeze-gate.ts";
 import { resetVaultIdentityPins } from "../../../../src/core/brain/vault-identity.ts";
 import { STORE_ROOT_ENV } from "../../../../src/core/store/constants.ts";
-import type { StoreRecord } from "../../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../../src/core/store-engine/index.ts";
 import { readPartition } from "../../../../src/core/store/state-digest.ts";
 import { initStore } from "../../../../src/core/store/store-init.ts";
-import { openStore, type StoreHandle } from "../../../../src/core/store/store-open.ts";
+import { openStore } from "../../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../../src/core/store/store-handle.ts";
 import { planMigrationDryRun } from "../../../../src/core/store-migration/dry-run.ts";
-import { migratedMark } from "../../../../src/core/store-migration/migration-records.ts";
+import { migratedMark } from "../../../../src/core/store/lane-records.ts";
 import {
   makeLegacyVault,
   UNMAPPED_LEGACY_ENTRIES as UNMAPPED,
   type LegacyVaultFixture,
 } from "./legacy-vault.ts";
+import { MIGRATION_HOST, SEARCH_READS } from "../../../helpers/store-migration-operations.ts";
 
 export const BENCH_DEVICE = "dev-a";
 
@@ -162,7 +164,10 @@ export function makeMigrationBench(
  * exercise an automatic run that succeeds start without it.
  */
 export function dropUnparseable(vault: string): void {
-  const plan = planMigrationDryRun(vault);
+  const plan = planMigrationDryRun(vault, {
+    preferenceText: MIGRATION_HOST.preferenceText,
+    search: SEARCH_READS,
+  });
   const byPath = new Map<string, Set<number>>();
   for (const problem of plan.unparseable) {
     if (problem.line === null) {

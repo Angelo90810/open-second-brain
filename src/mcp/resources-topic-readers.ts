@@ -11,11 +11,11 @@
  * shows.
  */
 
-import "../core/board/dream-operations.ts";
-import { resolvedTransportReach, TRANSPORT_REACH } from "../core/graph/transport-reach.ts";
+import "../core/maintenance/board-dream-work.ts";
+import { resolvedTransportReach, TRANSPORT_REACH } from "../core/paths/index.ts";
 import { withPrivateWithheld } from "../core/store/caller-reach.ts";
 import { openTopics } from "../core/topics/index.ts";
-import { runTopicShowWithPage } from "../core/view/topic-show.ts";
+import { openView } from "../core/view/index.ts";
 import { INVALID_PARAMS } from "../core/serving/index.ts";
 import { MCPError } from "./protocol.ts";
 import { MIME_MARKDOWN, type ResourceContent, type ResourceContext } from "./resources-shared.ts";
@@ -34,7 +34,9 @@ export async function readTopicById(
   uri: string,
   id: string,
 ): Promise<ResourceContent | null> {
+  const { runTopicShowWithPage } = await openView().topicPage();
   const { TopicActionError, topicRefusalCode, TopicWriteError } = await openTopics().actions();
+  const pages = await openTopics().groups("pages", "show");
   const remote = resolvedTransportReach(ctx.reach) !== TRANSPORT_REACH.local;
   const configPath = ctx.configPath ?? undefined;
   try {
@@ -42,6 +44,16 @@ export async function readTopicById(
       runTopicShowWithPage(
         { action: "show", topic: id },
         configPath !== undefined ? { configPath } : {},
+        // Named one by one: the censuses of what a tool reaches follow members, not a group.
+        {
+          heldRecordCounts: pages.heldRecordCounts,
+          heldRecordIds: pages.heldRecordIds,
+          renderedTopics: pages.renderedTopics,
+          runTopicShow: pages.runTopicShow,
+          topicArchivePath: pages.topicArchivePath,
+          topicFolders: pages.topicFolders,
+          topicPagePath: pages.topicPagePath,
+        },
       ),
     );
     const partial = shown["incomplete"] === true ? `\n${PARTIAL_READ_LINE}\n` : "";

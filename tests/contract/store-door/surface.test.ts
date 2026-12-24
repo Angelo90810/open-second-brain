@@ -22,6 +22,33 @@ import {
 
 /** The values of the complete door, from the design's table. */
 const VALUES = [
+  "AUTHORITY_FIELD",
+  "BLOB_REF_BYTES_KEY",
+  "BLOB_REF_KEY",
+  "BLOB_TEMP_PREFIX",
+  "COMPACTED_KIND",
+  "DEVICE_RETIRE_KIND",
+  "ENVELOPE_FIELDS",
+  "GC_HINT_EVERY",
+  "LEDGER_STREAM",
+  "SEEN_SHARDS_FILE",
+  "STORE_BLOBS_DIR",
+  "STORE_BLOB_MAX_BYTES",
+  "STORE_BODY_MAX_DEPTH",
+  "STORE_CLOCK_DIR",
+  "STORE_FORMAT_FILE",
+  "STORE_FORMAT_VERSION",
+  "STORE_IDENTITY_FILE",
+  "STORE_LINE_CAP_BYTES",
+  "STORE_LOCKS_DIR",
+  "STORE_PARTITIONS",
+  "STORE_RECORD_KINDS",
+  "STORE_RELOCATED_FILE",
+  "STORE_SHARD_EXT",
+  "STORE_STREAMS",
+  "STORE_TMP_DIR",
+  "isKnownStoreFormat",
+  "BODY_TOO_DEEP_REASON",
   "ENVELOPE_RULES_VERSION",
   "EnvelopeError",
   "HLC_MAX_DRIFT_MS",
@@ -31,8 +58,13 @@ const VALUES = [
   "LockBusyError",
   "NoStoreError",
   "PartitionUnavailableError",
+  "RECONCILIATION_OUTCOME",
+  "RECONCILIATION_OUTCOMES",
+  "RECORD_KIND_RE",
+  "ReconciliationReportError",
   "RecordTooLargeError",
   "RelocatedStoreUnavailableError",
+  "StoreClockDamagedError",
   "StoreClosedError",
   "StoreFormatError",
   "StoreIdentityError",
@@ -47,16 +79,24 @@ const VALUES = [
   "appendRecords",
   "appendedBeforeFailure",
   "appendedByThisProcess",
+  "bodyChecksum",
+  "bodyTooDeep",
+  "buildReconciliationReport",
   "buildRecord",
+  "canonicalBodyText",
   "compareHlc",
   "compareRecords",
   "createFileOnce",
   "createStoreResources",
+  "deriveReconciliationOutcome",
   "flushVerifiedPrefixes",
   "formatHlc",
   "initPreflight",
   "initStore",
   "inspectStore",
+  "isBlobRef",
+  "isReconciliationOutcome",
+  "isRecordLabel",
   "isTornObjectPrefix",
   "isUlid",
   "latestRetirements",
@@ -69,7 +109,9 @@ const VALUES = [
   "ownAppendCount",
   "observedClockFloor",
   "parseHlc",
+  "partitionDir",
   "prepareRecords",
+  "readSavedClock",
   "readShard",
   "readShardFile",
   "readStreamRecords",
@@ -80,6 +122,7 @@ const VALUES = [
   "sendHlc",
   "shardRelPath",
   "verifiedPrefixStats",
+  "unusableStamp",
   "verifyEnvelope",
   "writeBlob",
 ];
@@ -102,6 +145,8 @@ const TYPES = [
   "ReadOnlyStoreHandle",
   "ReadRecord",
   "ReadShardOptions",
+  "ReconciliationOutcome",
+  "ReconciliationReport",
   "RecordBody",
   "RelocationRefused",
   "ShardDiagnostic",
@@ -112,6 +157,7 @@ const TYPES = [
   "ShardRead",
   "ShardScan",
   "StoreContext",
+  "StoreDescriptor",
   "StoreHandle",
   "StoreInitRefusalReason",
   "StoreInspection",
@@ -136,18 +182,28 @@ const SIGNATURES: Record<string, string> = {
   appendedBeforeFailure: "(error: unknown) => readonly (AppendResult | undefined)[] | null",
   appendedByThisProcess:
     "(resources: StoreResources, path: string, from: AppendStamp | null, to: AppendStamp) => boolean",
+  bodyChecksum: "(body: RecordBody) => string",
+  bodyTooDeep: "(body: unknown) => boolean",
+  buildReconciliationReport: "(input: ReconciliationReportInput) => ReconciliationReport",
   buildRecord: "(input: RecordBuildInput, id: string | (() => string)) => StoreRecord",
+  canonicalBodyText: "(body: RecordBody) => string",
   compareHlc: "(a: Hlc, b: Hlc) => number",
   compareRecords: "(a: StoreRecord, b: StoreRecord) => number",
   createFileOnce:
     "(path: string, bytes: Buffer<ArrayBufferLike>, options: WriteBlobOptions) => boolean",
   createStoreResources: "() => StoreResources",
+  deriveReconciliationOutcome:
+    "(report: ReconciliationReport, recordedClaim?: ReconciliationRecordedClaim | undefined) => ReconciliationOutcome",
   flushVerifiedPrefixes: "(resources: StoreResources) => void",
   formatHlc: "(clock: Hlc) => string",
   initPreflight:
     '(root: string, requested: readonly ("shared" | "private")[]) => { readonly held: ReadonlySet<"shared" | "private">; readonly storeId: string | null; }',
   initStore: "(location: StoreLocation, options: InitStoreOptions) => InitStoreResult",
   inspectStore: "(location: StoreLocation) => StoreInspection | null",
+  isBlobRef: "(body: RecordBody) => boolean",
+  isKnownStoreFormat: "(format: unknown) => boolean",
+  isReconciliationOutcome: "(value: unknown) => value is ReconciliationOutcome",
+  isRecordLabel: "(value: unknown) => value is string",
   isTornObjectPrefix: "(text: string) => boolean",
   isUlid: "(value: unknown) => value is string",
   latestRetirements: "(records: readonly StoreRecord[]) => Map<string, StoreRecord>",
@@ -163,7 +219,9 @@ const SIGNATURES: Record<string, string> = {
   openStoreReadOnly: "(context: ReadOnlyStoreContext) => ReadOnlyStoreHandle",
   ownAppendCount: "(resources: StoreResources) => number",
   parseHlc: "(text: string) => Hlc | null",
+  partitionDir: '(root: string, partition: "shared" | "private") => string',
   prepareRecords: "(input: Iterable<StoreRecord>) => PreparedRecords",
+  readSavedClock: "(deviceStateDir: string, device: string) => Hlc | null",
   readShard:
     '(handle: StoreHandle | ReadOnlyStoreHandle, partition: "shared" | "private", rel: string, options?: ReadShardOptions | undefined) => ShardRead',
   readShardFile: "(path: string, options?: ShardFileOptions | undefined) => ShardRead",
@@ -177,6 +235,7 @@ const SIGNATURES: Record<string, string> = {
     "(path: string, options: ShardFileOptions, onRecord: (record: ReadRecord) => void) => ShardScan",
   sendHlc: "(local: Hlc, wallMs: number) => Hlc",
   shardRelPath: "(ref: StreamRef, device: string, month: string) => string",
+  unusableStamp: "(clock: Hlc) => string | null",
   verifiedPrefixStats: "(resources: StoreResources) => VerifiedPrefixStats",
   verifyEnvelope: "(value: unknown) => EnvelopeCheck",
   writeBlob: "(partitionRoot: string, text: string, options: WriteBlobOptions) => WrittenBlob",
@@ -203,6 +262,7 @@ const consumer = `import {
   openStore,
   openStoreReadOnly,
   ownAppendCount,
+  partitionDir,
   readShard,
   readShardFile,
   readStreamRecords,
@@ -221,6 +281,7 @@ const consumer = `import {
   type ShardRead,
   type ShardScan,
   type StoreContext,
+  type StoreDescriptor,
   type StoreHandle,
   type StoreInspection,
   type StoreLocation,
@@ -232,6 +293,9 @@ const consumer = `import {
 import type { StoreHandle as LegacyStoreHandle } from "../../../src/core/store/store-open.ts";
 
 declare const legacy: LegacyStoreHandle;
+const descriptor: StoreDescriptor = legacy;
+const legacyAgain: LegacyStoreHandle = descriptor;
+const folder: string = partitionDir(descriptor.root, "shared");
 const resources: StoreResources = createStoreResources();
 const location: StoreLocation = { root: "/s", storesStateDir: "/t" };
 const readOnly: ReadOnlyStoreContext = { ...location, resources, now: () => 0, prefixTrust: "off" };
@@ -277,7 +341,7 @@ flushVerifiedPrefixes(resources);
 handle.close();
 wHandle.close();
 resources.close();
-void [result, results, failed, own, ownCount, stream, streamRo, created, found, listed, read, scanned, files, file, fileScan, floor, stats];
+void [result, results, failed, own, ownCount, stream, streamRo, created, found, listed, read, scanned, files, file, fileScan, floor, stats, legacyAgain, folder];
 
 // @ts-expect-error a location needs its root (case: missing-root)
 inspectStore({ storesStateDir: "/t" });
@@ -287,6 +351,10 @@ openStoreReadOnly({ ...location, now: () => 0, prefixTrust: "off" });
 openStoreReadOnly({ ...readOnly, device: "dev" });
 // @ts-expect-error a legacy descriptor is no live handle (case: legacy)
 readShard(legacy, "shared", "events/dev-a/2026-01.jsonl");
+// @ts-expect-error a store descriptor is no live handle (case: descriptor)
+readShard(descriptor, "shared", "events/dev-a/2026-01.jsonl");
+// @ts-expect-error a store descriptor is no writable handle (case: descriptor-append)
+appendRecord(descriptor, input);
 // @ts-expect-error a read-only handle takes no append (case: read-only-append)
 appendRecord(handle, input);
 // @ts-expect-error a legacy descriptor is no writable handle (case: legacy-append)
@@ -373,6 +441,10 @@ describe("a door that drifts fails the type check at the intended line", () => {
       line: lineOf(consumer, "(case: legacy)"),
       code: unusedDirective,
     });
+    expect(diagnosticsOf(program, CONSUMER)).toContainEqual({
+      line: lineOf(consumer, "(case: descriptor)"),
+      code: unusedDirective,
+    });
   });
 
   test("a writable handle a legacy descriptor can stand for", () => {
@@ -386,6 +458,10 @@ describe("a door that drifts fails the type check at the intended line", () => {
     );
     expect(diagnosticsOf(program, CONSUMER)).toContainEqual({
       line: lineOf(consumer, "(case: legacy-append)"),
+      code: unusedDirective,
+    });
+    expect(diagnosticsOf(program, CONSUMER)).toContainEqual({
+      line: lineOf(consumer, "(case: descriptor-append)"),
       code: unusedDirective,
     });
   });

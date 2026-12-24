@@ -13,7 +13,8 @@
 
 import { join } from "node:path";
 
-import { jsonlLedgerGrammar, literalBase, shardedFileName } from "../../brain/ledger-shards.ts";
+import { jsonlLedgerGrammar, literalBase } from "../../brain/ledger-shards.ts";
+import { shardedFileName } from "../../paths/index.ts";
 import type { LedgerShardGrammar } from "../../brain/ledger-shards.ts";
 import { DERIVED_STORE_DIR } from "../../brain/path-constants.ts";
 import { brainDirs, PREF_AUDIT_EXT, PREF_AUDIT_STEM } from "../../brain/paths.ts";
@@ -74,6 +75,19 @@ export const PREF_AUDIT_GRAMMAR: LedgerShardGrammar = Object.freeze({
  * than the literal that used to sit at the apply site alone.
  */
 export const SCHEMA_MUTATION_AUDIT_DIR = "schema-mutations";
+
+/**
+ * Audit-row field naming the records that decided the pack after an
+ * apply, each as `<id>:<digest>` of the version the row attests.
+ */
+export const SCHEMA_DECIDED_RECORDS_FIELD = "decided";
+
+/**
+ * The `action` of the row the migration's import writes (task 3.12): it
+ * attests the schema records the import wrote, carries no digest, and is
+ * never the newest apply.
+ */
+export const SCHEMA_IMPORT_BASELINE_ACTION = "schema_import_baseline";
 
 /** Absolute path of this vault's schema-mutation audit directory. */
 export function schemaMutationAuditDir(vault: string): string {

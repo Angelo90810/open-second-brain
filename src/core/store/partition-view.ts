@@ -1,6 +1,6 @@
 /**
  * One held partition read record by record into what the store checks
- * need of it (the doctor's store checks, `state-digest-check.ts`), never
+ * need of it (the doctor's store checks, `../brain/doctor/state-digest.ts`), never
  * the records themselves: a migrated store's busiest shard can hold every
  * record a migration imported, and a check that held every partition
  * whole needed several times the store's size in memory.
@@ -14,14 +14,10 @@
  * records stamped too far ahead of the clock, counted by device.
  */
 
-import {
-  DAY_MS,
-  DEVICE_RETIRE_KIND,
-  DIGEST_ROSTER_WINDOW_DAYS,
-  STATE_DIGEST_KIND,
-} from "./constants.ts";
+import { DAY_MS, DIGEST_ROSTER_WINDOW_DAYS, STATE_DIGEST_KIND } from "./constants.ts";
+import { DEVICE_RETIRE_KIND } from "../store-engine/index.ts";
 import { compareCodeUnits } from "./compare.ts";
-import { compareRecords, type StoreRecord } from "./envelope.ts";
+import { compareRecords, type StoreRecord } from "../store-engine/index.ts";
 import { compareHlc, HLC_MAX_DRIFT_MS, parseHlc, type Hlc } from "../store-engine/index.ts";
 import { isVoidingFoldInput } from "./removal-backlog.ts";
 import {

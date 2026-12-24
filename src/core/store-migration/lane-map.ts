@@ -15,8 +15,8 @@
 import { join } from "node:path";
 
 import { IDEMPOTENCY_GRAMMAR } from "../brain/idempotency-ledger.ts";
-import { COMMITS_GRAMMAR, gitStoreRootDir } from "../project-history/git/store.ts";
-import { jsonlLedgerGrammar } from "../brain/ledger-shards.ts";
+import { COMMITS_GRAMMAR, gitStoreRootDir } from "../audit/attestation/store-facts.ts";
+import { CLAIMS_GRAMMAR, jsonlLedgerGrammar } from "../brain/ledger-shards.ts";
 import { LOG_GRAMMAR } from "../brain/log-jsonl.ts";
 import { VAULT_MAP_REL } from "../paths/index.ts";
 import {
@@ -34,22 +34,22 @@ import {
   BRAIN_PREFERENCES_REL,
   BRAIN_PROCESSED_REL,
   BRAIN_RETIRED_REL,
-  BRAIN_ROOT_REL,
   BRAIN_SCOPED_RULES_DIR,
   BRAIN_SKILL_PROPOSALS_REL,
   BRAIN_STANDING_RULES_FILE,
+  BRAIN_TRUTH_REL,
   VERIFIER_REJECTION_LEDGER_STEM,
 } from "../brain/path-constants.ts";
-import { CLAIMS_GRAMMAR, truthDir } from "../claims/truth/store.ts";
+import { BRAIN_ROOT_REL } from "../fs/index.ts";
 import { VAULT_IDENTITY_FILE } from "../brain/vault-identity.ts";
 import { AUDIT_WEEK_SHARD_GRAMMAR } from "../reliability/audit.ts";
 import {
   LEDGER_ROW_KIND,
-  LEDGER_STREAM,
   PINNED_SET_KIND,
   PREFERENCE_SET_KIND,
   SIGNAL_KIND,
 } from "../store/constants.ts";
+import { LEDGER_STREAM } from "../store-engine/index.ts";
 import { DUAL_WRITE_LEDGERS } from "../store/dual-write-records.ts";
 import { STANDING_RULE_LANE } from "../store/lane-records.ts";
 import { DESTINATION_KIND, plain, rebuildable, type SurfaceMapping } from "./destinations.ts";
@@ -214,7 +214,7 @@ export const LEGACY_LANES: ReadonlyArray<LegacyLane> = Object.freeze([
   {
     id: "truth_claims",
     label: "truth claims",
-    root: truthDir,
+    root: at(BRAIN_TRUTH_REL),
     mapping: {
       destination: ledgerStream(
         DUAL_WRITE_LEDGERS.truthClaims,

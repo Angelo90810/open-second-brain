@@ -113,6 +113,7 @@ const repoRelative = (file: string): string => relative(REPO, file).split(sep).j
 /** The durable write primitives the census searches for. */
 export const WRITE_PRIMITIVES = [
   "writeLaneText",
+  "rewriteLaneText",
   "writeLanePage",
   "removeLanePage",
   "removeLaneTree",
@@ -129,6 +130,7 @@ export const WRITE_PRIMITIVES = [
   "appendFileSync",
   "unlinkSync",
   "rmSync",
+  "removeTreeSync",
   "renameSync",
 ] as const;
 
@@ -162,6 +164,7 @@ export const LANE_READS = [
  */
 const LANE_WRITERS = new Set([
   "writeLaneText",
+  "rewriteLaneText",
   "writeLanePage",
   "removeLanePage",
   "removeLaneTree",
@@ -232,15 +235,45 @@ function openerGroupFiles(open: string): Array<{ readonly group: string; readonl
 export function reachableModules(roots: CensusRoots = ROOTS): string[] {
   const seen = new Set<string>();
   const queue = tsFiles(join(roots.src, "mcp"));
-  const { notes, portability, linkGraph, decisionModel, search, dream, topics, upkeep } =
-    lightDoorsOf(roots.src);
+  const {
+    notes,
+    portability,
+    linkGraph,
+    decisionModel,
+    search,
+    dream,
+    topics,
+    view,
+    board,
+    pulse,
+    upkeep,
+    projectHistory,
+    storeMigration,
+    doctor,
+    install,
+    maintenance,
+    pages,
+  } = lightDoorsOf(roots.src);
   /** The doors followed group by group, each with the groups a reachable module loads. */
-  const byGroup = [notes, portability, linkGraph, decisionModel, search, dream, topics, upkeep].map(
-    (door) => ({
-      door,
-      loaded: new Set<string>(),
-    }),
-  );
+  const byGroup = [
+    notes,
+    portability,
+    linkGraph,
+    decisionModel,
+    search,
+    dream,
+    topics,
+    view,
+    board,
+    pulse,
+    upkeep,
+    projectHistory,
+    storeMigration,
+    doctor,
+    install,
+    maintenance,
+    pages,
+  ].map((door) => ({ door, loaded: new Set<string>() }));
   const loadsGroup = (loaded: ReadonlySet<string>, group: string): boolean =>
     group === OUTSIDE_A_METHOD || loaded.has(group) || loaded.has(ANY_GROUP);
   /** The files of the loaded groups not yet seen, once the opener is reached; they may load further groups. */
@@ -1176,9 +1209,18 @@ interface LightDoors {
   readonly linkGraph: LightDoor;
   readonly decisionModel: LightDoor;
   readonly search: LightDoor;
+  readonly view: LightDoor;
+  readonly board: LightDoor;
+  readonly pulse: LightDoor;
   readonly dream: LightDoor;
   readonly topics: LightDoor;
   readonly upkeep: LightDoor;
+  readonly projectHistory: LightDoor;
+  readonly storeMigration: LightDoor;
+  readonly doctor: LightDoor;
+  readonly install: LightDoor;
+  readonly maintenance: LightDoor;
+  readonly pages: LightDoor;
 }
 
 /** The opener of `door` as `file` names it. */
@@ -1190,11 +1232,11 @@ const openerOf = ({ label, opener, door }: LightDoor, file: string): DoorOpener 
 
 /** The light doors of the tree under `src`. */
 function lightDoorsOf(src: string): LightDoors {
-  const doorOf = (label: string, opener: string): LightDoor => ({
+  const doorOf = (label: string, opener: string, openFile = "open.ts"): LightDoor => ({
     label,
     opener,
     door: join(src, "core", label, "index.ts"),
-    open: join(src, "core", label, "open.ts"),
+    open: join(src, "core", label, openFile),
   });
   return {
     rules: doorOf("rules", "openRules"),
@@ -1204,9 +1246,18 @@ function lightDoorsOf(src: string): LightDoors {
     linkGraph: doorOf("brain/link-graph", "openLinkGraph"),
     decisionModel: doorOf("decision-model", "openDecisionModel"),
     search: doorOf("search", "openSearch"),
+    view: doorOf("view", "openView"),
+    board: doorOf("board", "openBoard"),
+    pulse: doorOf("pulse", "openPulse"),
     dream: doorOf("dream", "openDream"),
     topics: doorOf("topics", "openTopics"),
     upkeep: doorOf("upkeep", "openUpkeep"),
+    projectHistory: doorOf("project-history", "openProjectHistory"),
+    storeMigration: doorOf("store-migration", "openStoreMigration"),
+    doctor: doorOf("brain/doctor", "openDoctor"),
+    install: doorOf("install", "openInstall"),
+    maintenance: doorOf("maintenance", "openMaintenance"),
+    pages: doorOf("pages", "openPages", "load-pages.ts"),
   };
 }
 
@@ -1342,7 +1393,16 @@ function callGraph(
     search,
     dream,
     topics,
+    view,
+    board,
+    pulse,
     upkeep,
+    projectHistory,
+    storeMigration,
+    doctor,
+    install,
+    maintenance,
+    pages,
   } = lightDoors;
   const doors = [
     rules,
@@ -1354,7 +1414,16 @@ function callGraph(
     search,
     dream,
     topics,
+    view,
+    board,
+    pulse,
     upkeep,
+    projectHistory,
+    storeMigration,
+    doctor,
+    install,
+    maintenance,
+    pages,
   ];
   const linkOf = (file: string): ModuleLinks => {
     let l = links.get(file);

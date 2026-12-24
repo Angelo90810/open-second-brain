@@ -38,11 +38,11 @@ import {
   closedQuestions,
   readTopicQuestionState,
   wordingGroups,
-  type ClosedOperation,
   type ClosedQuestion,
   type TopicQuestionState,
   registerTopicWork,
 } from "./decide-operations.ts";
+import type { ClosedOperation } from "../decision-model/index.ts";
 import {
   TOPIC_QUESTION_MEMBERS,
   TOPIC_WORDING_OPERATION,
@@ -61,6 +61,8 @@ import {
   type OwnerProtection,
   type PlatformDirsEnv,
 } from "../paths/index.ts";
+import { foldTopics } from "./fold.ts";
+import { readTopicsOf } from "./read.ts";
 
 /** The model budget of a live pass when `dream.model_budget_ms` is unset. */
 export const DREAM_MODEL_BUDGET_MS = 20_000;
@@ -243,6 +245,7 @@ export async function prepareClosedQuestions(
       place,
       preferencePageProse: options.operations.preferencePageProse,
       boardHost: options.boardHost,
+      boardTopics: { foldTopics, readTopicsOf },
     });
     const at = options.runAt?.getTime() ?? clock();
     const state = readTopicQuestionState(gate.store, at, topics);

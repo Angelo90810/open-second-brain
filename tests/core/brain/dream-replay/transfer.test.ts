@@ -1,3 +1,5 @@
+import { doctorRulePolicy } from "../../../helpers/doctor-policy.ts";
+import { diagnosticHost } from "../../../helpers/diagnostic-host.ts";
 import { testPlace } from "../../../helpers/dream-place.ts";
 import { defaultConfigPath } from "../../../../src/core/config.ts";
 /**
@@ -32,7 +34,7 @@ import {
 } from "../../../helpers/dream-replay-fixtures.ts";
 import { keptBrain } from "../../../helpers/kept-brain.ts";
 import { at, dateOf } from "../../../helpers/dream-replay-scenarios.ts";
-import { partitionDir } from "../../../../src/core/store/store-paths.ts";
+import { partitionDir } from "../../../../src/core/store-engine/index.ts";
 import type { DoctorFindings } from "../../../../src/core/brain/doctor/check.ts";
 import { dreamReplayCheck } from "../../../../src/core/brain/doctor/dream-replay-check.ts";
 import { switchDevice } from "../store-only/fixtures.ts";
@@ -258,7 +260,10 @@ describe("dream replay: an owner transfer", () => {
         "the settings stream is incomplete here (shared/settings/dev-a/",
       );
       const out: DoctorFindings = { issues: [], uncertain: [] };
-      dreamReplayCheck.run({ vault: f.vault, now: end(7) } as never, out);
+      dreamReplayCheck.run(
+        { policy: doctorRulePolicy, host: diagnosticHost, vault: f.vault, now: end(7) } as never,
+        out,
+      );
       expect(out.issues.map((i) => i.message).join("\n")).toContain("waits for sync is unknown");
     });
   });

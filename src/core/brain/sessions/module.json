@@ -6,13 +6,15 @@
     "core/brain/notes",
     "core/brain/policy",
     "core/claims",
+    "core/fs",
     "core/paths",
-    "core/rules"
+    "core/rules",
+    "core/runtime"
   ],
   "exceptions": [
     {
-      "imports": "core/agent-identity.ts",
-      "until": "core/paths claims this file and the import uses its door"
+      "imports": "core/answers/progress.ts",
+      "until": "core/answers claims this file and the import uses its door"
     },
     {
       "imports": "core/audit/continuity/store.ts",
@@ -35,20 +37,12 @@
       "until": "core/audit claims this file and the import uses its door"
     },
     {
-      "imports": "core/board/machine-settings.ts",
-      "until": "core/board claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/board/regular-file.ts",
-      "until": "core/board claims this file and the import uses its door"
-    },
-    {
       "imports": "core/brain/checkpoint-store.ts",
-      "until": "a module claims this file and the import uses its door"
+      "until": "core/store-engine claims this file and the import uses its door"
     },
     {
       "imports": "core/brain/dedup-hash.ts",
-      "until": "core/integrity claims this file and the import uses its door"
+      "until": "core/paths claims this file and the import uses its door"
     },
     {
       "imports": "core/brain/import-census.ts",
@@ -57,10 +51,6 @@
     {
       "imports": "core/brain/path-constants.ts",
       "until": "core/paths claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/brain/progress.ts",
-      "until": "a module claims this file and the import uses its door"
     },
     {
       "imports": "core/brain/session-recall.ts",
@@ -79,16 +69,16 @@
       "until": "core/store-engine claims this file and the import uses its door"
     },
     {
+      "imports": "core/config.ts",
+      "until": "core/runtime claims this file and the import uses its door"
+    },
+    {
       "imports": "core/fs-atomic.ts",
       "until": "core/fs claims this file and the import uses its door"
     },
     {
       "imports": "core/path-safety.ts",
       "until": "core/fs claims this file and the import uses its door"
-    },
-    {
-      "imports": "core/runtime/host-facts.ts",
-      "until": "core/runtime claims this file and the import uses its door"
     },
     {
       "imports": "core/sources/ingest/content-manifest.ts",

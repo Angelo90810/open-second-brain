@@ -317,7 +317,7 @@ Time is stated for `active-inject`, `brain dream` and `dream run`: the median of
 | `step` | `dream-step.ts` | the `--step` forms |
 | `staged` | `dream-stage.ts`, and of `replay/behind.ts` the class `DreamReplayBehindError` | the staged forms |
 | `owner` | `owner/gate.ts`, `owner/owner.ts`, `owner/status.ts` | `dream owner`, `set-primary`, `brain_dream_owner`, `store-migration-host.ts` |
-| `creation` | `owner/create.ts` | `store init` |
+| `creation` | `owner/create.ts` | `store init`, `init`, `brain init` without a vault |
 | `run` | `trigger/claim.ts`, `trigger/outcome.ts`, `trigger/record.ts` | the entries that hold a run claim |
 | `dayLook` | `trigger/check.ts` | the MCP server |
 | `dayDue` | `trigger/due.ts` | the MCP server and the session hook, on a due day |
@@ -346,7 +346,6 @@ The composers are a group of their own, because a status, the doctor and the que
 | Under `src/core/board/`: `board-candidates-operation.ts`, `board-item-spec.ts`, `board-questions-operations.ts`, `dream-operations.ts`, `dream-reads.ts`, `dream-step.ts` | Work of undeclared units inside a pass, and registration at load | 3, the door when its own module is declared |
 | Under `src/core/brain/doctor/`: the four dream checks, `inbox-archive-check.ts`, `preference-hygiene.ts`, `repair.ts`, `run.ts`, `store-integrity.ts`, `store-side-pass.ts` | Synchronous checks | 3 |
 | `src/core/brain/index.ts`; under `src/core/delivery/`: `digest-brief.ts`, `inject-governor.ts`, `pin.ts` | Forwarded names and pure rules read at load | 3 |
-| `src/core/install/init-store.ts` | A synchronous claim inside the creation of a store | 3 |
 | `src/cli/store-migration-host.ts` | It hands `claimDreamOwner` to the synchronous finish of a migration, whose operations the declaration of `core/store-migration` makes a value of its caller | 3, the door with that declaration |
 | `src/core/maintenance/ensure-current.ts` | One synchronous call on a path with no file to spare | 3 |
 | `hooks/active-inject.ts`, the look and its notice code | A synchronous read at the start of a session, in a hook that no module will own | 5, open question 4 |
@@ -412,6 +411,13 @@ That unit stands before this one in the catalogue and is not declared yet. Nothi
 5. `src/cli/store-migration-host.ts` awaits the group `owner`, and its line leaves the recorded edges of the door test and the baseline.
 
 Loads are measured again then: the files of that door arrive at the routes that run a pass.
+
+**Carried out** when the two declarations were joined, with these differences:
+
+- The group `laneRepair` is taken by the caller of a pass and not by `loadDreamOperations`: a dry pass repairs nothing and does not load it. A pass that writes without it is refused by name before its first write.
+- `runDueDreamDay` takes the group `workerLog` as its second argument. The hook and the server load it on a due day only.
+- The checks of the doctor read the dream through the new group `diagnostics` and the topics through their group `titles`, handed over by the command or the tool. The creation of a store takes `claimDreamOwnerOnCreate` from the group `creation` through its caller.
+- Edit 5 is not made. `storeMigrationHost()` hands over one function of `owner/owner.ts`, and the group `owner` would load the gate and the status with it. The edge stays recorded until that function has a group of its own.
 
 ## Risks
 

@@ -20,18 +20,16 @@ import {
 import { join, sep } from "node:path";
 
 import { appendRecord } from "../../../src/core/store/appender.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
-import { compareRecords } from "../../../src/core/store/envelope.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
+import { compareRecords } from "../../../src/core/store-engine/index.ts";
 import { formatFrontmatter, parseFrontmatterText } from "../../../src/core/vault.ts";
 import { migrationAvailability } from "../../../src/core/store/migration-availability.ts";
 import { migrationDir } from "../../../src/core/store-migration/journal.ts";
 import { runMigration } from "./fixtures/migrate.ts";
 import { readMigrationGate } from "../../../src/core/migration-gate.ts";
-import {
-  isDeviceSwitched,
-  LEGACY_TREE_REMOVED_KIND,
-  MIGRATION_STREAM,
-} from "../../../src/core/store-migration/migration-records.ts";
+import { isDeviceSwitched, MIGRATION_STREAM } from "../../../src/core/store/switch-facts.ts";
+import { LEGACY_TREE_REMOVED_KIND } from "../../../src/core/store-migration/migration-records.ts";
 import { rollback } from "./fixtures/outcome.ts";
 import { repairLaneEntryIds } from "../../../src/core/store-migration/lane-id-repair.ts";
 import { RollbackRefusedError } from "../../../src/core/store-migration/rollback.ts";
@@ -41,6 +39,7 @@ import { readVaultBindings } from "../../../src/core/vault-adapter/vault-binding
 import { CHMOD_CANNOT_DENY } from "../../helpers/platform.ts";
 import { makeFleet, type Fleet, type Machine } from "./fixtures/fleet.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
+import { migrationSite } from "../../helpers/store-migration-site.ts";
 
 // Tests here spawn processes; see tests/helpers/cli-timeout.ts.
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
@@ -294,7 +293,7 @@ describe("rollback", () => {
         migrated: { key: "Brain/entities/x.json.md", sum: "page-sum" },
       },
     });
-    expect(repairLaneEntryIds(a.vault)).toHaveLength(1);
+    expect(repairLaneEntryIds(a.vault, migrationSite())).toHaveLength(1);
     rollback(a.vault);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ a: 1 });
     expect(parseFrontmatterText(readFileSync(page, "utf8"))[1].trim()).toBe("The page.");
@@ -323,7 +322,7 @@ describe("rollback", () => {
         migrated: { key: "Brain/entities/x.json.md", sum: "page-sum" },
       },
     });
-    expect(repairLaneEntryIds(a.vault)).toEqual([
+    expect(repairLaneEntryIds(a.vault, migrationSite())).toEqual([
       { from: "entities/x.json", to: "entities/x.json.md", left: "removed" },
     ]);
     rollback(a.vault);

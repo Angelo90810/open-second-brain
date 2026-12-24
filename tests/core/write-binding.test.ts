@@ -63,10 +63,12 @@ import {
   writeBindingAdmits,
   writeBindingPrefixCovers,
 } from "../../src/core/brain/policy/write-binding/index.ts";
-import { resolveNextStep } from "../../src/core/brain/next-step.ts";
-import { CreateNoteError, createNote } from "../../src/core/brain/notes/create-note.ts";
-import { WriteBatchError, applyWriteBatch } from "../../src/core/brain/notes/write-batch.ts";
-import { BrainConfigError } from "../../src/core/brain/policy/config-exports.ts";
+import { resolveNextStep } from "../../src/core/answers/next-step.ts";
+import { CreateNoteError } from "../../src/core/paths/index.ts";
+import { createNote } from "../../src/core/brain/notes/create-note.ts";
+import { WriteBatchError } from "../../src/core/paths/index.ts";
+import { applyWriteBatch } from "../../src/core/brain/notes/write-batch.ts";
+import { BrainConfigError } from "../../src/core/paths/index.ts";
 import { validateBrainConfig } from "../../src/core/brain/policy/config-exports.ts";
 import { parseBrainYaml } from "../../src/core/brain/yaml-parse.ts";
 import { runCli } from "../helpers/run-cli.ts";
@@ -666,5 +668,50 @@ describe("the direct reader holds no answer between calls", () => {
     } finally {
       setSystemTime();
     }
+  });
+});
+
+describe("the exit of a refused destination", () => {
+  const EXIT = "o2b vault inspect <relpath>";
+  const OUTSIDE_BINDING =
+    "is outside the write binding declared in Brain/_brain.yaml " +
+    `(write_binding.path_prefixes: ${PREFIX}); ${EXIT}`;
+
+  test("every kind of refused destination names the command and the whole reason", () => {
+    writeBrainConfig(vault, declaredBindingYaml(PREFIX));
+    mkdirSync(join(vault, "Projects"), { recursive: true });
+    mkdirSync(join(vault, "Journal"), { recursive: true });
+    symlinkSync(join(vault, "Journal"), join(vault, "Projects", "link"));
+    symlinkSync(tmpdir(), join(vault, "Projects", "out"));
+    symlinkSync(join(vault, "Projects", "b"), join(vault, "Projects", "a"));
+    symlinkSync(join(vault, "Projects", "a"), join(vault, "Projects", "b"));
+    const refused: ReadonlyArray<readonly [string, string]> = [
+      [OUTSIDE_PATH, OUTSIDE_BINDING],
+      ["Projects/link/n.md", `(resolves to Journal/n.md) ${OUTSIDE_BINDING}`],
+      ["Projects/out/n.md", `(resolves to a location outside the vault) ${OUTSIDE_BINDING}`],
+      ["Projects/a/n.md", `cannot be resolved on disk (ELOOP); ${EXIT}`],
+    ];
+    for (const [path, reason] of refused) {
+      const refusal = checkWriteBinding(vault, path, defaultConfigPath());
+      expect(refusal?.nextCommand).toBe(EXIT);
+      expect(refusal?.message).toBe(`${path} ${reason}`);
+    }
+  });
+
+  test("the binding does not load while its code is missing from the registry", () => {
+    const load = (drop: string): string =>
+      `const { DIAGNOSTIC_SIGNALS } = await import("./src/core/brain/policy/signals/registry.ts");` +
+      `DIAGNOSTIC_SIGNALS.delete(${JSON.stringify(drop)});` +
+      `await import("./src/core/brain/policy/write-binding/index.ts").then(` +
+      `() => console.log("loaded"), (error) => console.log(error.message));`;
+    const run = (drop: string): string =>
+      Bun.spawnSync([process.execPath, "-e", load(drop)], {
+        cwd: join(import.meta.dir, "..", ".."),
+      }).stdout.toString();
+    expect(run(WRITE_BINDING_REFUSED_CODE)).toBe(
+      'no diagnostic signal is registered for code "write-binding-refused"; ' +
+        "add an entry to DIAGNOSTIC_SIGNALS naming the command that resolves it\n",
+    );
+    expect(run("no-such-code")).toBe("loaded\n");
   });
 });

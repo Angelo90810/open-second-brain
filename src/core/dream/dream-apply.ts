@@ -24,7 +24,12 @@
  */
 
 import { legacyVaultOf } from "../brain/no-vault.ts";
-import { isoSecondAt, MissingOperationError, type PlatformDirsEnv } from "../paths/index.ts";
+import {
+  isoSecondAt,
+  MissingOperationError,
+  withConfigFile,
+  type PlatformDirsEnv,
+} from "../paths/index.ts";
 import type { Authority } from "../store/constants.ts";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -54,8 +59,8 @@ import {
   processedSignalPath,
 } from "../brain/paths.ts";
 import { assertVaultIdentityForWrite } from "../brain/vault-identity.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../paths/index.ts";
 import {
-  BRAIN_LOG_EVENT_KIND,
   BRAIN_PREFERENCE_STATUS,
   BRAIN_RETIRED_REASON,
   type BrainConfig,
@@ -78,7 +83,7 @@ import {
 } from "../store/read/store-entities.ts";
 import { markEvents, preferenceTouchedSince, type EventsMark } from "../store/read/events-mark.ts";
 import type { CheckedRuleEntry } from "../rules/index.ts";
-import { REMOTE_DENY_VISIBILITY_TOKEN } from "../graph/visibility.ts";
+import { REMOTE_DENY_VISIBILITY_TOKEN } from "../paths/index.ts";
 import type { WindowContext, WindowEvidence } from "./replay/window.ts";
 import { effectId } from "./replay/ledgers.ts";
 import { preferenceEffectKey } from "./replay/plan.ts";
@@ -174,8 +179,13 @@ export function plannedSignalArchiveIds(plan: PlanState): string[] {
   return Array.from(plan.signalsToArchive.values(), (sig) => sig.id);
 }
 
+/** Turns the plan into disk state, in the brain `input.configPath` names. */
 export function applyDreamPlan(input: DreamApplyInput): DreamApplyResult {
   const operations = requireDreamOperations(input?.operations, "applyDreamPlan");
+  return withConfigFile(input.configPath, () => applyUnderConfig(input, operations));
+}
+
+function applyUnderConfig(input: DreamApplyInput, operations: DreamOperations): DreamApplyResult {
   const { vault, cfg, plan, refresh, wikilinkToRun, workrun } = input;
   const now = input.window.instant;
   const agent = input.agentName ?? DEFAULT_DREAM_AGENT;

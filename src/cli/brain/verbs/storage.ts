@@ -22,17 +22,12 @@ import { defaultConfigPath } from "../../../core/config.ts";
  * anyway, named, rather than assumed impossible.
  */
 
-import {
-  STORAGE_FORECAST_TIER,
-  type StorageForecast,
-} from "../../../core/upkeep/storage/forecast.ts";
-import { TRANSPORT_REACH } from "../../../core/graph/transport-reach.ts";
-import {
-  buildStorageReport,
-  type StorageReport,
-  type StorageReportRefusal,
-} from "../../../core/upkeep/storage/report.ts";
-import { brainVerbContext, failWith, parse, policyGroups, writeJson } from "../helpers.ts";
+import { STORAGE_FORECAST_TIER } from "../../../core/upkeep/storage/forecast.ts";
+import type { StorageForecast } from "../../../core/upkeep/index.ts";
+import { TRANSPORT_REACH } from "../../../core/paths/index.ts";
+import type { StorageReport, StorageReportRefusal } from "../../../core/upkeep/index.ts";
+import { brainVerbContext, parse, policyGroups } from "../helpers.ts";
+import { failWith, writeJson } from "../../output.ts";
 import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
 
 /** Column widths of the per-surface listing; padded for scanability. */
@@ -40,6 +35,8 @@ const SURFACE_COLUMN = 16;
 const TIER_COLUMN = 15;
 
 export async function cmdBrainStorage(argv: string[]): Promise<number> {
+  const { openUpkeep } = await import("../../../core/upkeep/index.ts");
+  const { buildStorageReport } = await openUpkeep().storage();
   const { flags } = parse(argv, {
     vault: { type: "string" },
     json: { type: "boolean" },

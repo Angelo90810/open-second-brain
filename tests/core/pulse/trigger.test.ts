@@ -32,6 +32,7 @@ import {
   PULSE_STREAM,
   PULSE_TRIGGER_SCHEMA,
 } from "../../../src/core/pulse/constants.ts";
+import { pulseDispatcherHost } from "../../../src/core/runtime/pulse-command.ts";
 import { adoptPulseGroup } from "../../../src/core/pulse/adopt.ts";
 import { recordMs } from "../../../src/core/pulse/fold.ts";
 import {
@@ -65,16 +66,18 @@ import {
 import { appendRecord } from "../../../src/core/store/appender.ts";
 import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
 import { listShards } from "../../../src/core/store/shard-list.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
 import { readStreamRecords } from "../../../src/core/store/read/stream-read.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
 import { processAlive } from "../../../src/core/runtime/process-alive.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../../helpers/cli-timeout.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { CHMOD_CANNOT_DENY } from "../../helpers/platform.ts";
 import { runCli } from "../../helpers/run-cli.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
-import { bodyChecksum, type StoreRecord } from "../../../src/core/store/envelope.ts";
+import { bodyChecksum } from "../../../src/core/store-engine/index.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { CHANGE_TEXT, SPOKEN_TEXT, withChangeText } from "./fixtures/change-text.ts";
 import {
   answerRec,
@@ -89,7 +92,8 @@ import {
 import { putRecords } from "./fixtures/machines.ts";
 import { commandCalls, commandLine, writeMachineConfig } from "./fixtures/trigger.ts";
 import { repoProject } from "./fixtures/project.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_HOST_FACTS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 
@@ -174,7 +178,12 @@ const boardRecords = () =>
   );
 
 const dispatch = (): Promise<number> =>
-  runPulseDispatcher(handle, { configPath: config, now: Date.now });
+  runPulseDispatcher(handle, {
+    configPath: config,
+    now: Date.now,
+    host: pulseDispatcherHost(),
+    settings: PULSE_HOST_FACTS,
+  });
 
 /** With a command that records to `out`, after one seeding write: the baseline. */
 function withCommand(extra: Readonly<Record<string, string>> = {}): void {
@@ -1714,7 +1723,12 @@ describe("the time limit", () => {
         pulse_command_timeout_ms: "300",
       });
       const started = Date.now();
-      const tested = await testPulseCommand(handle, config);
+      const tested = await testPulseCommand(
+        handle,
+        config,
+        pulseDispatcherHost(),
+        PULSE_HOST_FACTS,
+      );
       expect(Date.now() - started).toBeLessThan(5000);
       expect(tested).toMatchObject({ kind: "ran", run: { timedOut: true }, timeoutMs: 300 });
       const child = Number(readFileSync(pidFile, "utf8").trim());
@@ -1736,7 +1750,12 @@ describe("the time limit", () => {
       });
       const started = Date.now();
       try {
-        const tested = await testPulseCommand(handle, config);
+        const tested = await testPulseCommand(
+          handle,
+          config,
+          pulseDispatcherHost(),
+          PULSE_HOST_FACTS,
+        );
         expect(Date.now() - started).toBeLessThan(5000);
         expect(tested).toMatchObject({
           kind: "ran",
@@ -1759,7 +1778,7 @@ describe("the time limit", () => {
       pulse_command_timeout_ms: "300",
     });
     const started = Date.now();
-    const tested = await testPulseCommand(handle, config);
+    const tested = await testPulseCommand(handle, config, pulseDispatcherHost(), PULSE_HOST_FACTS);
     expect(Date.now() - started).toBeLessThan(5000);
     expect(tested).toMatchObject({ kind: "ran", run: { timedOut: true, status: null } });
   });
@@ -1780,7 +1799,7 @@ describe("the sample change of `trigger test` (change pulse-spoken-name)", () =>
     holdDispatcher();
     raise("Another question");
     writeMachineConfig(config, { pulse_command: commandLine(out) });
-    const tested = await testPulseCommand(handle, config);
+    const tested = await testPulseCommand(handle, config, pulseDispatcherHost(), PULSE_HOST_FACTS);
     expect(tested.kind).toBe("ran");
     const [payload] = commandCalls(out);
     expect(payload!.event).toBe("pulse-test");
@@ -1806,7 +1825,7 @@ describe("captured output past its bound", () => {
 
   test.skipIf(!posix)("is reported as cut, never as a failure to start", async () => {
     writeMachineConfig(config, { pulse_command: "head -c 1100000 /dev/zero" });
-    const tested = await testPulseCommand(handle, config);
+    const tested = await testPulseCommand(handle, config, pulseDispatcherHost(), PULSE_HOST_FACTS);
     expect(tested).toMatchObject({
       kind: "ran",
       run: { status: 0, timedOut: false, error: null, truncated: true },
@@ -1815,7 +1834,7 @@ describe("captured output past its bound", () => {
 
     // A run a signal ended after its output was cut is named by the signal.
     writeMachineConfig(config, { pulse_command: "head -c 1100000 /dev/zero; kill -KILL $$" });
-    const killed = await testPulseCommand(handle, config);
+    const killed = await testPulseCommand(handle, config, pulseDispatcherHost(), PULSE_HOST_FACTS);
     expect(killed).toMatchObject({ kind: "ran", run: { status: null, truncated: true } });
     if (killed.kind === "ran") {
       expect(pulseCommandFailure(killed.run, 1000)).toBe("pulse command stopped by signal SIGKILL");

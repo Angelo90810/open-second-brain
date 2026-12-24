@@ -16,7 +16,8 @@ import type {
   ApplyResult,
   VerifyResult,
 } from "../../../src/core/install/types.ts";
-import type { InstallTargetId } from "../../../src/core/runtime/host-facts.ts";
+import type { InstallTargetId } from "../../../src/core/paths/index.ts";
+import { loadInstallBlockSafe } from "../../helpers/install-settings.ts";
 
 let vault: string;
 let home: string;
@@ -38,7 +39,7 @@ afterEach(() => {
 });
 
 function makeEnv(): InstallEnv {
-  return { vault, home, cwd: process.cwd(), env: {}, now: new Date() };
+  return { vault, home, cwd: process.cwd(), env: {}, now: new Date(), loadInstallBlockSafe };
 }
 
 function fakeAdapter(

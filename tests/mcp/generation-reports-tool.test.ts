@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { listGenerationReports } from "../../src/core/brain/generation-reports.ts";
+import { listGenerationReports } from "../../src/core/audit/generation-reports.ts";
 import { atomicWriteFileSync } from "../../src/core/fs-atomic.ts";
 import { MCPServer, PROTOCOL_VERSION } from "../../src/mcp/index.ts";
 import { JSONRPC_VERSION } from "../../src/core/serving/index.ts";
@@ -101,6 +101,8 @@ describe("brain_generation_reports tool", () => {
   });
 
   test("record with enable writes one report; list and summary read it back", async () => {
+    mkdirSync(join(vault, "Brain", "preferences"), { recursive: true });
+    atomicWriteFileSync(join(vault, "Brain/preferences/pref-foo.md"), "---\nid: pref-foo\n---\n");
     const server = new MCPServer({ vault, configPath });
     await initialize(server);
 

@@ -23,7 +23,7 @@
 
 import { testRulePolicy } from "../../helpers/rule-policy.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { defaultConfigPath } from "../../../src/core/config.ts";
+import { defaultConfigPath, readDeviceId } from "../../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,7 +45,7 @@ import {
   censusSessionSignals,
   serializeImportCensus,
 } from "../../../src/core/brain/import-census.ts";
-import { RECONCILIATION_OUTCOME } from "../../../src/core/reconciliation-report.ts";
+import { RECONCILIATION_OUTCOME } from "../../../src/core/store-engine/index.ts";
 
 let vault: string;
 
@@ -155,6 +155,7 @@ describe("censusSessionSignals - the sessions lane reads back its dedup hashes",
       agent: "@t",
       now: NOW,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
     });
     expect(result.signals_created).toBe(2);
 
@@ -180,6 +181,7 @@ describe("censusSessionSignals - the sessions lane reads back its dedup hashes",
       agent: "@t",
       now: NOW,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
     });
 
     // The synthetic loss: one signal disappears between the write and the
@@ -205,6 +207,7 @@ describe("censusSessionSignals - the sessions lane reads back its dedup hashes",
       agent: "@t",
       now: NOW,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
     });
     expect(result.census.attempted).toBe(result.signals_created);
     expect(result.census.found).toBe(1);
@@ -222,6 +225,7 @@ describe("censusSessionSignals - the sessions lane reads back its dedup hashes",
       dryRun: true,
       now: NOW,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
     });
     expect(result.signals_created).toBe(0);
     expect(result.census.attempted).toBe(0);

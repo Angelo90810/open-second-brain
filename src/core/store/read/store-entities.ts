@@ -42,10 +42,10 @@ import {
   PREFERENCE_REMOVE_KIND,
   PREFERENCE_SET_KIND,
   SIGNAL_KIND,
-  type StorePartition,
 } from "../constants.ts";
+import type { StorePartition } from "../../store-engine/index.ts";
 import { isPrivateFrontmatter } from "../private-page.ts";
-import type { StoreRecord } from "../envelope.ts";
+import type { StoreRecord } from "../../store-engine/index.ts";
 import { foldPinned, type PinnedFold } from "../fold-pinned.ts";
 import {
   foldSignals,
@@ -62,7 +62,8 @@ import { privateWithheld } from "../caller-reach.ts";
 import { listShards } from "../shard-list.ts";
 import { inspectStore } from "../store-inspect.ts";
 import type { StoreInspection } from "../../store-engine/index.ts";
-import { partitionDir, pendingBlobStampLines, resolveConfiguredStoreRoot } from "../store-paths.ts";
+import { partitionDir } from "../../store-engine/index.ts";
+import { pendingBlobStampLines, resolveConfiguredStoreRoot } from "../store-paths.ts";
 import { readStreamRecords, type ShardTails } from "./stream-read.ts";
 import {
   activeStoreReadView,
@@ -71,7 +72,8 @@ import {
   type StoreReadView,
 } from "./read-view.ts";
 import { readStreamViewed } from "./viewed-read.ts";
-import { appendedByThisProcess, type AppendStamp } from "../own-appends.ts";
+import { appendedByThisProcess } from "../own-appends.ts";
+import type { AppendStamp } from "../../store-engine/index.ts";
 import { quarantineStamp } from "../shard-quarantine.ts";
 
 /** One preference of the fold, with its privacy. */
@@ -554,6 +556,27 @@ export function configuredStore(configPath?: string): StoreInspection | null {
     return inspectStore(resolveConfiguredStoreRoot(configPath).root);
   } catch {
     return null;
+  }
+}
+
+/**
+ * What a look at this machine's store finds. One that is there and does
+ * not open (a broken identity file, a held partition that lost its own) is
+ * `damaged`, never `absent`: {@link configuredStore} answers `null` for both, and
+ * advice to initialise a store must not be given over a damaged one. A
+ * root that does not resolve holds no store.
+ */
+export function lookAtConfiguredStore(configPath?: string): "absent" | "present" | "damaged" {
+  let root: string;
+  try {
+    root = resolveConfiguredStoreRoot(configPath).root;
+  } catch {
+    return "absent";
+  }
+  try {
+    return inspectStore(root) === null ? "absent" : "present";
+  } catch {
+    return "damaged";
   }
 }
 

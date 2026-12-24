@@ -14,28 +14,29 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 
 | Path | Kind | Symbols | Owner | Removal predicate | Note |
 | --- | --- | --- | --- | --- | --- |
+| src/core/brain/artifact-ref-resolve.ts | portable | * | core/store-engine | file-gone | Resolves the page a report row or a log event names; the partition rule of references reads it below search |
+| src/core/brain/artifact-ref-view.ts | portable | * | core/store-engine | file-gone | What one caller may see over the references a report row carries; resolves each to its page |
+| src/core/brain/checkpoint-store.ts | portable | * | core/store-engine | file-gone | Checkpoint files the ingest and the sessions lanes share, under the sync lock and the vault write identity |
+| src/core/brain/derived-artifact.ts | portable | * | core/store-engine | file-gone | Write and read convention of the artifacts derived from the vault, which can be computed again |
 | src/core/brain/freeze-marker.ts | portable | * | core/store-engine | file-gone | Policy face of the freeze marker re-exported from storage; writer helpers kept with its storage row |
 | src/core/brain/idempotency-ledger.ts | domain | * | core/audit | unit-declared:core/audit | Idempotency key receipts of keyed calls; audit takes their semantics after stream adoption |
 | src/core/brain/idempotency-reach.ts | domain | * | core/store-engine | file-gone | Receipt matching below local reach, a visibility decision of the access verdict |
 | src/core/brain/ledger-shards.ts | portable | * | core/store-engine | file-gone | Generic per-device shard grammar of vault ledgers that storage retains; reads the configured device id |
 | src/core/brain/log-append-io.ts | portable | * | core/store-engine | file-gone | Generic append and tail scan primitives of log shards that storage retains |
-| src/core/brain/log-chain.ts | domain | * | core/audit | unit-declared:core/audit | Log chain hashing and verification, attribution semantics of the audit log |
-| src/core/brain/log-days.ts | domain | * | core/audit | unit-declared:core/audit | Log days on both sides of the switch; keeps a read cache per pass |
 | src/core/brain/log-events-at-reach.ts | domain | * | core/store-engine | file-gone | Visibility of log events below local reach |
 | src/core/brain/log-jsonl.ts | domain | * | core/audit | unit-declared:core/audit | Reader of log day shards and their sync conflicts |
 | src/core/brain/log.ts | domain | * | core/audit | unit-declared:core/audit | Log parser and appender; reads the configured device and the log lock wait |
 | src/core/brain/no-vault.ts | portable | * | core/store-engine | file-gone | No-vault rule of the memory writers and readers; legacy branches run only with a vault |
 | src/core/brain/paths.ts | portable | * | core/store-engine | file-gone | Path builders and slug allocation of the Brain layer; guarded by the vault write identity |
-| src/core/brain/payload-json.ts | portable | * | core/text | file-gone | Strip and note JSON parsing of model answers, a text utility with no storage subject |
 | src/core/brain/payload-registry.ts | portable | * | core/store-engine | file-gone | Generic externalized payload store and its lock that storage retains |
-| src/core/brain/sync-lockfile.ts | host | * | core/runtime | unit-declared:core/runtime | Lockfile primitive below the host-side locking; reads the wait budget from the environment, probes processes and remembers held locks |
+| src/core/brain/record-name.ts | portable | * | core/store-engine | file-gone | Name allocation for a record written with no vault; the caller hands over the device id reader |
+| src/core/brain/record-origin.ts | portable | * | core/store-engine | file-gone | Project and session a record was written in; reads the project key of the session folder |
+| src/core/brain/sync-lockfile.ts | host | * | core/runtime | file-gone | Lockfile primitive below the host-side locking; reads the wait budget from the environment, probes processes and remembers held locks |
 | src/core/brain/vault-identity.ts | portable | * | core/store-engine | file-gone | Vault identity marker and write guard; reads the freeze, migration and identity facts below it |
 | src/core/brain/vault-seed.ts | portable | * | core/paths | file-gone | The legacy log datum a vault identity is minted from; joins vault identity |
-| src/core/derived-store-guard.ts | portable | * | core/store-engine | file-gone | No-follow reads of derived state inside a vault, safe layout that storage retains |
-| src/core/migration-gate.ts | domain | * | core/store-migration | unit-declared:core/store-migration | Device-local migration gate; the migration supplies the verdict storage enforces on writers; caches the gate file and probes its holder |
-| src/core/reconciliation-report.ts | portable | * | core/store-engine | file-gone | Generic accounting of attempted and written items that storage retains |
+| src/core/migration-gate.ts | portable | * | core/store-engine | file-gone | Device-local migration gate that every writer of storage reads; the migration takes and releases it; caches the gate file and probes its holder |
 | src/core/reliability/audit.ts | domain | * | core/audit | unit-declared:core/audit | Weekly audit rows; reads the configured device |
-| src/core/reliability/command-bridge.ts | host | * | core/runtime | unit-declared:core/runtime | Runs external commands and reads the environment; its move is a separate relocation |
+| src/core/reliability/command-bridge.ts | host | * | core/runtime | file-gone | Runs external commands and reads the environment; its move is a separate relocation |
 | src/core/reliability/lock.ts | portable | * | core/store-engine | file-gone | Generic directory file lock that storage retains with locking |
 | src/core/state/layout-names.ts | portable | * | core/store-engine | file-gone | Directory and journal names of the state layout that storage owns |
 | src/core/state/layout.ts | portable | * | core/store-engine | file-gone | State layout decided without settling; reads configuration and the state base and keeps a layout cache |
@@ -48,21 +49,20 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 | src/core/store/caller-reach.ts | domain | * | core/store-engine | file-gone | Ambient caller reach scope of the access verdict |
 | src/core/store/catch-up.ts | portable | * | core/store-engine | file-gone | Shared catch-up reads of the held partitions moved below the view, topic and board |
 | src/core/store/clock-floor.ts | compatibility | * | core/store-engine | file-gone | Legacy receive floor over the default resource object |
+| src/core/store/clock-restore.ts | portable | * | core/store-engine | file-gone | Sets a damaged saved clock again from the records of this device, for the store clock command |
 | src/core/store/clock-store.ts | compatibility | * | core/store-engine | file-gone | Legacy clock reservation; caches durability hints and uses the process id |
 | src/core/store/compare.ts | portable | * | core/text | file-gone | Code unit comparison; its move to text is a separate relocation |
 | src/core/store/constants.ts | domain | LEDGER_ROW_KIND, LOG_EVENT_KIND | core/audit | symbols-gone | Log event and ledger row record kinds |
 | src/core/store/constants.ts | domain | SETTING_BOARD_CAPTURE, SETTING_BOARD_DONE_WINDOW_DAYS, SETTING_BOARD_DUE_SOON_DAYS, SETTING_BOARD_INBOX_EXPIRY_DAYS, SETTING_BOARD_OBLIGATION_LEAD_DAYS, SETTING_BOARD_QUIET_DAYS, SETTING_BOARD_SESSION_CARDS, SETTING_BOARD_TRIGGER_DAILY_CAP, SETTING_BOARD_VAULT_BOARD, SETTING_BOARD_VAULT_CAP, SETTING_BOARD_VAULT_NOTES | core/board | symbols-gone | Board setting keys |
 | src/core/store/constants.ts | domain | PINNED_CLEAR_KIND, PINNED_SET_KIND | core/delivery | symbols-gone | Pinned context record kinds |
-| src/core/store/constants.ts | domain | PULSE_OWNER_SETTINGS, SETTING_PULSE_PROJECT_NAMES, SETTING_PULSE_PROJECT_ORDER, SETTING_PULSE_TURN_REMINDER | core/pulse | symbols-gone | Pulse setting keys, project names and order |
 | src/core/store/constants.ts | domain | SETTING_REPAIRS_OFF | core/repairs | symbols-gone | Repairs setting key |
 | src/core/store/constants.ts | host | STORE_DUAL_WRITE_CONFIG_KEY, STORE_DUAL_WRITE_ENV, STORE_ROOT_CONFIG_KEY, STORE_ROOT_ENV | core/runtime | symbols-gone | Configuration keys and environment names the host reads |
-| src/core/store/constants.ts | domain | EVIDENCE_RESULTS, EvidenceResult, OWNER_SETTINGS, PREFERENCE_COUNTER_FIELDS, PREFERENCE_EVIDENCE_KIND, PREFERENCE_REMOVE_KIND, PREFERENCE_SET_KIND, SETTING_DREAM_APPLY_DRAFTS, SETTING_DREAM_AUTO, SETTING_ENTRY_KIND, SETTING_KEYS, SETTING_RULES_STRIKE_LIMIT, SETTING_SET_KIND, SETTING_UNSET_KIND, SIGNAL_KIND, SettingKey | core/store-engine | symbols-gone | Shared setting record kinds, the setting key list and the daily pass keys the settings writer and fold read; storage folds the file itself for its digests and entity reads |
-| src/core/store/constants.ts | portable | AUTHORITIES, AUTHORITY_FIELD, Authority, BLOB_REF_BYTES_KEY, BLOB_REF_KEY, BLOB_TEMP_PREFIX, COMPACTED_KIND, DAY_MS, DEVICE_RETIRE_KIND, DIGEST_COMPARE_WINDOW_DAYS, DIGEST_ROSTER_WINDOW_DAYS, DIGEST_SILENCE_DAYS, DUAL_WRITE_RECORD_KINDS, DUAL_WRITE_STATUS_FILE, ENVELOPE_FIELDS, EXPIRATION_DATE_FIELD, EnvelopeField, FOLD_RECORD_KINDS, GC_HINT_EVERY, LEDGER_STREAM, MOVE_INTO_VAULT_COMMAND, SEEN_SHARDS_FILE, SETTING_SILENT_DEVICE_DAYS, STATE_DIGEST_FOLDS, STATE_DIGEST_KIND, STATE_DIGEST_REQUIRED_FOLDS, STORE_BLOBS_DIR, STORE_BLOB_MAX_BYTES, STORE_BODY_MAX_DEPTH, STORE_CLOCK_DIR, STORE_DEFAULT_DIR, STORE_FORMAT_FILE, STORE_FORMAT_VERSION, STORE_IDENTITY_FILE, STORE_LINE_CAP_BYTES, STORE_LOCKS_DIR, STORE_PARTITIONS, STORE_RECORD_KINDS, STORE_RELOCATED_FILE, STORE_RELOCATING_FILE, STORE_SHARD_EXT, STORE_STATE_DIR, STORE_STREAMS, STORE_TMP_DIR, STORE_VAULT_DIR, StateDigestFold, StorePartition, StoreStream, VAULT_ID_FIELD, isKnownStoreFormat | core/store-engine | symbols-gone | Format vocabulary and storage facts the engine takes once they are separated from feature keys |
+| src/core/store/constants.ts | domain | EVIDENCE_RESULTS, EvidenceResult, OWNER_SETTINGS, PREFERENCE_COUNTER_FIELDS, PREFERENCE_EVIDENCE_KIND, PREFERENCE_REMOVE_KIND, PREFERENCE_SET_KIND, PULSE_OWNER_SETTINGS, SETTING_DREAM_APPLY_DRAFTS, SETTING_DREAM_AUTO, SETTING_ENTRY_KIND, SETTING_KEYS, SETTING_PULSE_PROJECT_NAMES, SETTING_PULSE_PROJECT_ORDER, SETTING_PULSE_TURN_REMINDER, SETTING_RULES_STRIKE_LIMIT, SETTING_SET_KIND, SETTING_UNSET_KIND, SIGNAL_KIND, SettingKey | core/store-engine | symbols-gone | Shared setting record kinds, the setting key list, the daily pass keys and the pulse names the settings writer and fold read; storage folds the file itself for its digests and entity reads and never depends on the board |
+| src/core/store/constants.ts | portable | AUTHORITIES, Authority, DAY_MS, DIGEST_COMPARE_WINDOW_DAYS, DIGEST_ROSTER_WINDOW_DAYS, DIGEST_SILENCE_DAYS, DUAL_WRITE_RECORD_KINDS, DUAL_WRITE_STATUS_FILE, EXPIRATION_DATE_FIELD, FALLBACK_AGENT_NAME, MIGRATED_FIELD, MOVE_INTO_VAULT_COMMAND, SETTING_SILENT_DEVICE_DAYS, STATE_DIGEST_FOLDS, STATE_DIGEST_KIND, STATE_DIGEST_REQUIRED_FOLDS, STORE_DEFAULT_DIR, STORE_RELOCATING_FILE, STORE_STATE_DIR, StateDigestFold, VAULT_ID_FIELD | core/store-engine | symbols-gone | Storage facts beside the format names, which the engine declares: store location, relocation, digests and dual writes |
 | src/core/store/constants.ts | domain | SETTING_TOPIC_MIN_NOTES, SETTING_TOPIC_MIN_NOTE_DAYS, SETTING_TOPIC_MIN_NOTE_SESSIONS, SETTING_TOPIC_MIN_RECORDS, SETTING_TOPIC_MIN_SESSIONS, SETTING_TOPIC_QUIET_DAYS | core/topics | symbols-gone | Topic setting keys |
 | src/core/store/constants.ts | domain | SETTING_VIEW_ABOUT_ME_LIMIT | core/view | symbols-gone | View setting key |
 | src/core/store/content-write-gates.ts | domain | * | core/store-engine | file-gone | Content write gate of a store-only write |
-| src/core/store/device-retirement.ts | compatibility | latestRetirements | core/store-engine | symbols-gone | Shared through the door for seen-shard exemptions |
-| src/core/store/device-retirement.ts | portable | lastRecords, returnedAfterRetirement, wroteAfter | core/store-engine | symbols-gone | Roster projections kept in the former adapter; device id predicate from host configuration |
+| src/core/store/device-retirement.ts | portable | * | core/store-engine | file-gone | Roster projections kept in the former adapter; device id predicate from host configuration |
 | src/core/store/device-roster.ts | portable | * | core/store-engine | file-gone | Roster functions over retirement records; reads the configured device |
 | src/core/store/device-state-files.ts | portable | * | core/store-engine | file-gone | Device-local repairs file names and JSON reads the append requirement gate shares |
 | src/core/store/device-state-scan.ts | portable | * | core/store-engine | file-gone | Foreign device entries of the device-local state directory; reads the configured device |
@@ -78,17 +78,16 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 | src/core/store/fold-pinned.ts | domain | * | core/delivery | unit-declared:core/delivery | Pinned context fold |
 | src/core/store/fold-preferences.ts | domain | * | core/store-engine | file-gone | Preference fold; keeps a fold cache; storage folds the file itself for its digests and entity reads |
 | src/core/store/fold-setting-lists.ts | domain | * | core/store-engine | file-gone | List setting fold of the shared setting decisions |
-| src/core/store/fold-settings.ts | domain | PULSE_PROJECT_ORDER_MAX, isPulseOrderId | core/pulse | symbols-gone | Pulse project order validation |
-| src/core/store/fold-settings.ts | domain | SETTING_KEY_RE, SETTING_RULES, SettingsFold, foldSettings, settingSeeded, settingValue, settingsFingerprint | core/store-engine | symbols-gone | Setting fold and validators of the shared setting decisions |
+| src/core/store/fold-settings.ts | domain | PULSE_PROJECT_ORDER_MAX, SETTING_KEY_RE, SETTING_RULES, SettingsFold, foldSettings, isPulseOrderId, settingSeeded, settingValue, settingsFingerprint | core/store-engine | symbols-gone | Setting fold and validators of the shared setting decisions; the pulse names stay with it, for the settings writer and the fold of settings read them and the storage never depends on the board |
 | src/core/store/fold-settings.ts | portable | SILENT_DEVICE_DAYS_MAX | core/store-engine | symbols-gone | Bound of the silent device setting of the roster |
 | src/core/store/fold-signals.ts | domain | * | core/store-engine | file-gone | Signal fold and lifecycle; storage folds the file itself for its digests and entity reads |
 | src/core/store/fold.ts | compatibility | * | core/store-engine | file-gone | Record preparation shared with the door and the register machinery folds use |
 | src/core/store/format-doc.ts | compatibility | * | core/store-engine | file-gone | Re-exports the format text leaf beside writeFormatDoc, which writes through the kernel file helper |
 | src/core/store/freeze-gate.ts | portable | * | core/store-engine | file-gone | Freeze marker lookup of the mandatory write checks; caches the marker |
 | src/core/store/fresh-switch.ts | portable | * | core/store-engine | file-gone | Switch record of a fresh install; reads configuration |
-| src/core/store/gc-hint.ts | host | * | core/runtime | unit-declared:core/runtime | Runtime collector detection and its module-level row counter |
+| src/core/store/gc-hint.ts | host | * | core/runtime | file-gone | Runtime collector detection and its module-level row counter |
 | src/core/store/held-ledger.ts | compatibility | * | core/store-engine | file-gone | Legacy held partition ledger |
-| src/core/store/holder-liveness.ts | host | * | core/runtime | unit-declared:core/runtime | Holder liveness by process probes |
+| src/core/store/holder-liveness.ts | host | * | core/runtime | file-gone | Holder liveness by process probes |
 | src/core/store/index-location.ts | portable | * | core/store-engine | file-gone | Where the search index of a vault lies beside the device-local state of a store; remembers the store root it last read |
 | src/core/store/lane-authority.ts | domain | * | core/store-engine | file-gone | Page projection of lane entries; storage reads the file itself |
 | src/core/store/lane-dual-moves.ts | domain | * | core/store-engine | file-gone | Page projection of lane entries; storage reads the file itself |
@@ -100,7 +99,6 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 | src/core/store/lane-reach-guard.ts | domain | * | core/store-engine | file-gone | Access verdict of lane entries below local reach |
 | src/core/store/lane-records.ts | domain | * | core/store-engine | file-gone | Page projection of lane entries; storage reads the file itself |
 | src/core/store/lane-standing.ts | domain | * | core/store-engine | file-gone | Page projection of lane entries; storage reads the file itself |
-| src/core/store/legacy-kept.ts | compatibility | * | core/store-engine | file-gone | Re-export of the archive path of a kept legacy file, so its existing callers keep their path |
 | src/core/store/legacy-tree.ts | portable | * | core/store-engine | file-gone | Switch fact of a vault that keeps a legacy brain |
 | src/core/store/local-lock.ts | host | BACKGROUND_LOCK_WAIT_MS, BackgroundLockWait, DirLockOptions, LOCK_HOLDER_SUFFIX, STORE_LOCK_STALE_MS, acquireDirLock, describeLockHolder, isLockBusy, isLockContention, pidRuns, refusedByBusyLock, storeLockWaitMs, withBackgroundLockWait, withLocalLock, withLockWaitCap | core/runtime | symbols-gone | Host-side locking bound into the engine through the lock services; reads the wait budget and probes processes |
 | src/core/store/local-lock.ts | compatibility | LockBusyError | core/store-engine | symbols-gone | Re-exported door error |
@@ -115,7 +113,7 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 | src/core/store/preference-fields.ts | domain | * | core/store-engine | file-gone | Record representation of a preference that storage readers use today; storage folds the file itself for its digests and entity reads |
 | src/core/store/private-page.ts | domain | * | core/store-engine | file-gone | Private page rule |
 | src/core/store/private-region.ts | domain | * | core/store-engine | file-gone | Private region test of dual writes |
-| src/core/store/process-lock.ts | host | * | core/runtime | unit-declared:core/runtime | Process locks with holder metadata and process probes |
+| src/core/store/process-lock.ts | host | * | core/runtime | file-gone | Process locks with holder metadata and process probes |
 | src/core/store/read/events-mark.ts | domain | * | core/store-engine | file-gone | Time-window mark of events |
 | src/core/store/read/ledger-rows.ts | domain | * | core/audit | unit-declared:core/audit | Ledger row projection |
 | src/core/store/read/log-events.ts | domain | * | core/audit | unit-declared:core/audit | Log event projection |
@@ -127,7 +125,7 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 | src/core/store/read/read-view.ts | domain | * | core/store-engine | file-gone | Time-window read view; keeps an ambient view |
 | src/core/store/read/shards-from.ts | portable | * | core/store-engine | file-gone | Generic offsets and prefix digests; replay supplies its byte boundaries |
 | src/core/store/read/signals.ts | domain | * | core/store-engine | file-gone | Typed read of signals; storage folds the file itself for its digests and entity reads |
-| src/core/store/read/store-entities.ts | host | configuredStore | core/runtime | symbols-gone | Configured store lookup |
+| src/core/store/read/store-entities.ts | host | configuredStore, lookAtConfiguredStore | core/runtime | symbols-gone | Configured store lookup |
 | src/core/store/read/store-entities.ts | domain | HeldEntities, StoreEntities, StoreEntitiesOptions, StorePreference, StoreReadLimit, StoreSignal, countersAtReach, countersForShared, holdStoreEntities, readEntitiesOf, readStoreEntities | core/store-engine | symbols-gone | Counters at the caller reach; storage folds the file itself for its digests and entity reads |
 | src/core/store/read/stream-read.ts | compatibility | * | core/store-engine | file-gone | Legacy stream reader; records seen shards and own-append evidence |
 | src/core/store/read/viewed-read.ts | domain | * | core/store-engine | file-gone | Stream read under a time-window view; keeps a cache |
@@ -144,12 +142,10 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 | src/core/store/seen-shards.ts | compatibility | * | core/store-engine | file-gone | Legacy seen shard ledger; keeps pending writes per process |
 | src/core/store/session-paths-clear.ts | portable | * | core/store-engine | file-gone | Device-local transcript path index names and the clear of its file when the private partition leaves |
 | src/core/store/setting-grammar.ts | domain | normalizeSchemaToken, splitCompoundSchemaKey | core/claims | symbols-gone | Schema key grammar |
-| src/core/store/setting-grammar.ts | domain | PULSE_LINE_BREAK_CHARS, PULSE_NAMES_MAX, PULSE_NAME_MARKS_MAX, PULSE_NAME_MAX, PULSE_NAME_SEPARATOR, PulseNameEntry, isPulseGroupKey, pulseNameEntryProblem, pulseNameProblem, pulseNamesValueProblem, pulseTrimName, splitPulseNameEntry | core/pulse | symbols-gone | Pulse project name grammar |
-| src/core/store/setting-grammar.ts | domain | SCOPED_RULE_KEY_MAX_CHARS, scopedRuleKey | core/store-engine | symbols-gone | Scoped rule key grammar, taken from the core/text kernel and forwarded for the setting validators |
+| src/core/store/setting-grammar.ts | domain | PULSE_LINE_BREAK_CHARS, PULSE_NAMES_MAX, PULSE_NAME_MARKS_MAX, PULSE_NAME_MAX, PULSE_NAME_SEPARATOR, PulseNameEntry, SCOPED_RULE_KEY_MAX_CHARS, isPulseGroupKey, pulseNameEntryProblem, pulseNameProblem, pulseNamesValueProblem, pulseTrimName, scopedRuleKey, splitPulseNameEntry | core/store-engine | symbols-gone | Scoped rule key grammar, taken from the core/text kernel and forwarded for the setting validators; the pulse names stay with it, for the settings writer and the fold of settings read them and the storage never depends on the board |
 | src/core/store/shard-list.ts | compatibility | * | core/store-engine | file-gone | Legacy shard listing over the path reads |
 | src/core/store/shard-quarantine-write.ts | compatibility | * | core/store-engine | file-gone | Legacy quarantine ledger writes |
 | src/core/store/shard-quarantine.ts | compatibility | * | core/store-engine | file-gone | Legacy quarantine ledger reads; caches loaded ledgers |
-| src/core/store/state-digest-check.ts | domain | * | core/brain/doctor | unit-declared:core/brain/doctor | State digest check run by its registered pass |
 | src/core/store/state-digest-compare.ts | portable | * | core/store-engine | file-gone | Generic comparison of published digests |
 | src/core/store/state-digest.ts | portable | * | core/store-engine | file-gone | Generic cuts and digest publication; topics supply their contribution |
 | src/core/store/store-handle.ts | compatibility | * | core/store-engine | file-gone | The legacy descriptor type of an opened store |
@@ -161,7 +157,7 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 | src/core/store/store-open.ts | compatibility | * | core/store-engine | file-gone | Adapter over the door writable open and inspection; the door error re-exports |
 | src/core/store/store-paths.ts | domain | BOARD_HTML_LOCK_REL, BOARD_HTML_REL, BOARD_HTML_STAGE_REL, BOARD_HTML_STAMP_REL | core/board | symbols-gone | Board page paths in the device-local state |
 | src/core/store/store-paths.ts | host | configuredStoreStamp, resolveConfiguredStoreRoot | core/runtime | symbols-gone | Store root from configuration, the environment and the home directory |
-| src/core/store/store-paths.ts | compatibility | LEDGER_NAME_RE, ResolvedStoreRoot, SHARD_MONTH_RE, StoreRootInsideVaultError, StoreRootOrigin, StoreRootPlacement, StoreRootSource, StreamRef, blobPath, blobStamp, defaultStoreRoot, deviceStateDirFor, dualWriteStatusPath, externalStoreState, fileStampNow, isPathInside, isPathInsideResolved, isVaultStoreRoot, nativeStorePath, partitionDir, pendingBlobStampLines, reservedFolderLeadsIntoVault, resolveStoreRoot, shardLockTarget, shardMonth, shardPath, shardRelPath, storeRootForbiddenInVault, storesStateDir, vaultStoreRoot | core/store-engine | symbols-gone | Legacy layout and root resolution from an explicit source; the working-directory resolution of legacy paths for the adapters |
+| src/core/store/store-paths.ts | compatibility | LEDGER_NAME_RE, MachinePlace, OpenedStateDirs, ResolvedStoreRoot, SHARD_MONTH_RE, StateDirs, StoreRootInsideVaultError, StoreRootOrigin, StoreRootPlacement, StoreRootSource, StreamRef, blobPath, blobStamp, defaultStoreRoot, deviceStateDirFor, dualWriteStatusPath, externalStoreState, fileStampNow, isPathInside, isPathInsideResolved, isVaultStoreRoot, nativeStorePath, partitionDir, pendingBlobStampLines, reservedFolderLeadsIntoVault, resolveStoreRoot, shardLockTarget, shardMonth, shardPath, shardRelPath, stateDirsOf, storeRootForbiddenInVault, storesStateDir, vaultStoreRoot | core/store-engine | symbols-gone | Legacy layout and root resolution from an explicit source; the working-directory resolution of legacy paths for the adapters |
 | src/core/store/store-privacy.ts | domain | * | core/store-engine | file-gone | Privacy of preferences and signals in the store |
 | src/core/store/store-relocation.ts | portable | * | core/store-engine | file-gone | Store relocation into the vault; reads configuration and the environment |
 | src/core/store/store-status.ts | portable | * | core/store-engine | file-gone | Storage facts of the status block; reads configuration |
@@ -169,11 +165,10 @@ The Note says what the remaining subject is, including the ambient inputs and ca
 | src/core/store/store-write.ts | portable | StoreWriteError, StoreWriteFailure, StoreWriteStatus, readStoreWriteStatus, recordSkippedWrite, storeWrite, storeWriteStatusPath | core/store-engine | symbols-gone | Store-only write and its fail-open counters; reads configuration |
 | src/core/store/switch-facts.ts | portable | * | core/store-engine | file-gone | Recorded switch and device facts |
 | src/core/store/test-isolation.ts | compatibility | * | core/store-engine | file-gone | Test isolation check of the mandatory write checks; reads the environment |
-| src/core/store/torn-line.ts | compatibility | * | core/store-engine | file-gone | Named torn-line re-export from the door |
-| src/core/store/ulid.ts | compatibility | * | core/store-engine | file-gone | Identifier generation and the shared identifier predicate |
+| src/core/store/ulid.ts | compatibility | * | core/store-engine | file-gone | Identifier generation without the engine; the check of an identifier is asked of the door |
 | src/core/store/vault-of-store.ts | portable | * | core/store-engine | file-gone | Vault association of a store write, and whether a path is the machine's no-vault root; reads the home directory for that root through the host platform directories under the recorded storage exception, also for its caller src/core/brain/no-vault.ts |
 | src/core/store/verified-prefixes.ts | compatibility | * | core/store-engine | file-gone | Legacy verified-prefix memory over the default resource object with its process mode flags |
 | src/core/vault-adapter/bases.ts | domain | * | core/store-engine | file-gone | Bundled Bases view templates, template content of notes; storage reads the file itself |
 | src/core/vault-adapter/index.ts | domain | BASES_TEMPLATE_DIR, BASE_TEMPLATES, BaseStampResult, BaseTemplate, basesFor, stampBaseTemplates | core/store-engine | symbols-gone | Re-exported Bases templates of bases.ts, which storage reads itself |
-| src/core/vault-adapter/index.ts | portable | VAULT_ADAPTER_REQUIRED_CODE, VAULT_BINDING_MISMATCH_CODE, VaultAdapterRequiredError, VaultBinding, VaultBindingMismatchError, VaultBindingStatus, VaultBindingsUnreadableError, assertNoteVaultForWrite, assertVaultBindingForWrite, bindVaultToStore, requireVaultAdapter, vaultAdapterActive, vaultBindingStatus | core/store-engine | symbols-gone | Vault adapter requirement and vault binding that storage retains |
+| src/core/vault-adapter/index.ts | portable | VAULT_BINDING_MISMATCH_CODE, VaultAdapterRequiredError, VaultBinding, VaultBindingMismatchError, VaultBindingStatus, VaultBindingsUnreadableError, assertNoteVaultForWrite, assertVaultBindingForWrite, bindVaultToStore, requireVaultAdapter, vaultAdapterActive, vaultBindingStatus | core/store-engine | symbols-gone | Vault adapter requirement and vault binding that storage retains |
 | src/core/vault-adapter/vault-binding.ts | portable | * | core/store-engine | file-gone | Vault binding of a store-only vault, portable binding that storage retains; reads configuration |

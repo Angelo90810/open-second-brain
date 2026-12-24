@@ -27,7 +27,7 @@ import { join, relative } from "node:path";
 
 import { isStoreOnly } from "../../store/store-only.ts";
 import { toPosix } from "../../path-safety.ts";
-import type { FrontmatterMap } from "../../types.ts";
+import type { FrontmatterMap } from "../../text/index.ts";
 import { hostPathFreeReason } from "../host-path-free.ts";
 import type { RulesPagesGroup, RulesPreferencesGroup } from "../../rules/index.ts";
 import { brainDirs } from "../paths.ts";
@@ -38,10 +38,13 @@ import {
   hasPrivacyDenyMarker,
   PRIVACY_DENY_MARKER_VALUES,
   PRIVACY_MARKER_KEYS,
-} from "../../graph/privacy-markers.ts";
-import { REMOTE_DENY_VISIBILITY_TOKEN, normToken, pageVisibility } from "../../graph/visibility.ts";
+} from "../../paths/index.ts";
+import { REMOTE_DENY_VISIBILITY_TOKEN, normToken, pageVisibility } from "../../paths/index.ts";
 
 export const BRAIN_EXPORT_SCHEMA_VERSION = 1 as const;
+
+/** The schema version of the bank bundle, one for its export and its import. */
+export const BANK_BUNDLE_SCHEMA_VERSION = "1";
 
 /** The rules operations the walk over the preferences reads from its caller. */
 export type PreferenceRowPort = Pick<RulesPagesGroup, "legacyMemoryPage" | "storeMemoryPages"> &

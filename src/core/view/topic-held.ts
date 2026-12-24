@@ -20,13 +20,14 @@
  */
 
 import { isPrivateFrontmatter } from "../store/private-page.ts";
-import { LOG_EVENT_KIND, SIGNAL_KIND, type StorePartition } from "../store/constants.ts";
-import type { StoreRecord } from "../store/envelope.ts";
+import { LOG_EVENT_KIND, SIGNAL_KIND } from "../store/constants.ts";
+import type { StorePartition } from "../store-engine/index.ts";
+import type { StoreRecord } from "../store-engine/index.ts";
 import { foldSignals, SIGNAL_REMOVED_KIND, SIGNAL_STATE_KIND } from "../store/fold-signals.ts";
 import { valueCarriesPrivateRegion } from "../store/private-region.ts";
-import { topicCandidates } from "../topics/candidates.ts";
 import type { TopicFold } from "../topics/index.ts";
-import type { ViewCatchUp } from "./catch-up.ts";
+import type { ViewTopicOperations } from "./ports.ts";
+import type { ViewCatchUp } from "../store/catch-up.ts";
 
 /** One held record a topic page lists. */
 export interface ViewHeldRecord {
@@ -75,6 +76,7 @@ function signalHistoryComplete(read: ViewCatchUp): boolean {
 export function viewHeldRecords(
   read: ViewCatchUp,
   fold: TopicFold,
+  topics: Pick<ViewTopicOperations, "topicCandidates">,
 ): ReadonlyMap<string, ViewHeldRecord> {
   const held = new Set<string>();
   for (const [record, topic] of fold.assignments) if (topic !== null) held.add(record);
@@ -128,7 +130,7 @@ export function viewHeldRecords(
     if (!isPrivate) hiddenOrInputs.push(...captures);
   }
 
-  for (const candidate of topicCandidates(hiddenOrInputs, new Set())) {
+  for (const candidate of topics.topicCandidates(hiddenOrInputs, new Set())) {
     if (candidate.private || !held.has(candidate.id)) continue;
     if (candidate.kind !== "signal" && candidate.kind !== NOTE_EVENT) continue;
     out.set(candidate.id, {

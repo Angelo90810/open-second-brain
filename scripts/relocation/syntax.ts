@@ -6,7 +6,7 @@
  */
 
 import { dirname, join, relative } from "node:path/posix";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import {
   declarationSpecifier,
@@ -29,6 +29,12 @@ export interface SpecifierSite {
   readonly end: number;
   readonly quote: Quote;
 }
+
+/**
+ * A specifier site without its node. A node holds the syntax tree of its
+ * whole file, so what outlives the reading of a file keeps this instead.
+ */
+export type SiteSpan = Omit<SpecifierSite, "node">;
 
 /** Parse TypeScript text into a syntax tree with parent links. */
 export function parseSource(path: string, text: string): ts.SourceFile {

@@ -27,11 +27,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_HOST_FACTS } from "../../src/core/maintenance/pulse-operations.ts";
 import { callerEnv } from "../../src/core/runtime/connection-context.ts";
 import { appendRecord } from "../../src/core/store/appender.ts";
 import { initStore } from "../../src/core/store/store-init.ts";
-import { openStore, type StoreHandle } from "../../src/core/store/store-open.ts";
+import { openStore } from "../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../src/core/store/store-handle.ts";
 import { foldPulse, readPulseRecords } from "../../src/core/pulse/fold.ts";
 import {
   pulseRead,
@@ -53,6 +54,7 @@ import { repoProject } from "../core/pulse/fixtures/project.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
 import { mcpHarness, type McpHarness } from "../helpers/in-process-mcp.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
+import { PULSE_VIEW_OPERATIONS } from "../helpers/pulse-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 const mkTemp = tempDirs();
@@ -193,9 +195,9 @@ function toolCall(fx: Fixture): PulseCall {
   const vault = fx.harness.vault;
   const dir = fx.workspaceDir;
   const caller: PulseCaller = {
-    project: pulseProjectOf(dir, vault),
-    folderKey: pulseFolderKeyOf(dir, vault),
-    earlier: pulseEarlierProjectOf(dir, vault),
+    project: pulseProjectOf(dir, vault, PULSE_HOST_FACTS),
+    folderKey: pulseFolderKeyOf(dir, vault, PULSE_HOST_FACTS),
+    earlier: pulseEarlierProjectOf(dir, vault, PULSE_HOST_FACTS),
     agent: "owner-agent",
     session: pulseSessionOf(callerEnv(), null),
     authority: "agent",

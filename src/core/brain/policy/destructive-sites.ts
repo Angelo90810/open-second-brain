@@ -41,7 +41,7 @@ import {
   classifyRecoverability,
   type RecoverabilityFacts,
   type RecoverabilityVerdict,
-} from "./recoverability.ts";
+} from "../../paths/index.ts";
 
 /**
  * The calls that put existing bytes beyond reach: removal and
@@ -213,7 +213,7 @@ export const DESTRUCTIVE_SITES: Readonly<Record<string, DestructiveSiteDeclarati
     },
 
     // --- Files whose whole content is their existence --------------------
-    "src/core/brain/exact-state.ts": {
+    "src/core/commitments/exact-state.ts": {
       calls: ["rmSync"],
       recovery: UNARCHIVED_BRAIN,
       reason:
@@ -583,10 +583,10 @@ export const DESTRUCTIVE_SITES: Readonly<Record<string, DestructiveSiteDeclarati
         "removes the transient writability probe file and temporary config file that the doctor itself created at the vault root; both carry no vault content and disappear at once.",
     },
     "src/core/fs-atomic.ts": {
-      calls: ["renameSync", "unlinkSync"],
+      calls: ["renameSync", "rmSync", "unlinkSync"],
       recovery: UNARCHIVED_OUTSIDE,
       reason:
-        "the shared atomic write pipeline renames its sibling temp file over the caller's target and unlinks only its own temp after a failed write; callers pass guarded targets and no vault path is built here.",
+        "the shared atomic write pipeline renames its sibling temp file over the caller's target and unlinks only its own temp after a failed write, and `removeTreeSync` repeats the recursive removal its caller declares for itself; callers pass guarded targets and no vault path is built here.",
     },
     "src/core/fs-lock.ts": {
       calls: ["rmdirSync", "unlinkSync"],
@@ -786,11 +786,17 @@ export const DESTRUCTIVE_SITES: Readonly<Record<string, DestructiveSiteDeclarati
       reason:
         "clears the automatic migration state file in the device-local automatic migration folder when the state is removed or cleared; no vault file is touched.",
     },
+    "src/core/store-migration/auto-removal-notice.ts": {
+      calls: ["rmSync"],
+      recovery: UNARCHIVED_OUTSIDE,
+      reason:
+        "clears the automatic removal state file in the device-local automatic migration folder; the automatic removal state lives outside every vault.",
+    },
     "src/core/store-migration/auto-removal.ts": {
       calls: ["rmSync"],
       recovery: UNARCHIVED_OUTSIDE,
       reason:
-        "replaces its stale lock claim and clears the automatic removal state file in the device-local automatic migration folder; the automatic removal state lives outside every vault.",
+        "replaces its stale lock claim in the device-local automatic migration folder and gives it back at the end; the automatic removal state lives outside every vault.",
     },
     "src/core/store-migration/auto-state.ts": {
       calls: ["renameSync", "rmdirSync", "unlinkSync"],
@@ -816,13 +822,19 @@ export const DESTRUCTIVE_SITES: Readonly<Record<string, DestructiveSiteDeclarati
       reason:
         "rollback exporters write the legacy tree from the verified store fold and delete only a signal or lane page whose fold removed it; the migration backup and rollback journal stay until rollback completes.",
     },
+    "src/core/store-migration/freeze-carry.ts": {
+      calls: ["renameSync", "rmSync"],
+      recovery: UNARCHIVED_BRAIN_AND_OUTSIDE,
+      reason:
+        "removes a freeze marker only where the freeze was lifted or its successor is written next: the device-local copy an earlier attempt placed, the marker a rollback restored after the owner lifted it, and the device-local one once the vault holds it. A freeze a rollback laid aside in the device-local migration folder is renamed into the empty place of that marker, and is removed when the rollback is through or was given up.",
+    },
     "src/core/store-migration/journal.ts": {
       calls: ["rmSync"],
       recovery: UNARCHIVED_OUTSIDE,
       reason:
         "clears the rollback state, restore record and replay journal in the device-local migration folder once a rollback ended; these are machine-local migration records outside every vault.",
     },
-    "src/core/store-migration/move-into-vault.ts": {
+    "src/core/store-migration/relocation-surface.ts": {
       calls: ["rmSync"],
       recovery: UNARCHIVED_OUTSIDE,
       reason:

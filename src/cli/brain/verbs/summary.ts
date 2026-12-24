@@ -8,28 +8,22 @@
  */
 
 import { openDream } from "../../../core/dream/index.ts";
-import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
 import { MissingOperationError } from "../../../core/paths/index.ts";
 import { searchConfigOperations } from "../../helpers.ts";
 import { defaultConfigPath, machinePlace } from "../../../core/config.ts";
-import { resolveMarkdownNeutralizeModeForProcess } from "../../../core/runtime/markdown-neutralize-mode.ts";
 import {
   buildOperatorSummary,
   renderOperatorSummaryMarkdown,
 } from "../../../core/rules/trust/operator-summary.ts";
 import {
   brainVerbContext,
-  fail,
-  okJson,
   parse,
   openRulePolicy,
   doctorReadOperations,
   mergedLinkOperations,
 } from "../helpers.ts";
-import { runDoctor } from "../../../core/brain/doctor/run.ts";
-import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
-import { storePagesIn } from "../../../core/rules/memory-pages.ts";
+import { fail, okJson } from "../../output.ts";
+import { loadDiagnosticHost } from "../../../core/serving/index.ts";
 
 export async function cmdBrainSummary(argv: string[]): Promise<number> {
   const { flags } = parse(argv, {
@@ -50,7 +44,10 @@ export async function cmdBrainSummary(argv: string[]): Promise<number> {
     topActionsN = n;
   }
 
-  const policy = { ...(await openRulePolicy()), ...(await doctorReadOperations()) };
+  const policy = await doctorReadOperations();
+  const { loadMarkdownNeutralizeMode, loadPermissionWarnings, processDirsEnv, restrictToOwner } =
+    await import("../../../core/runtime/index.ts");
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   let dreamSummary;
   let dreamError: string | undefined;
   if (!flags["skip-dream"]) {
@@ -60,7 +57,7 @@ export async function cmdBrainSummary(argv: string[]): Promise<number> {
       dreamSummary = dream(vault, {
         operations,
         place: machinePlace(defaultConfigPath()),
-        policy,
+        policy: { ...policy, ...(await openRulePolicy()) },
         platformDirsEnv: processDirsEnv(),
         warn: permissionWarningSinkFor(vault),
         dryRun: true,
@@ -78,6 +75,9 @@ export async function cmdBrainSummary(argv: string[]): Promise<number> {
   }
 
   const searchOperations = await searchConfigOperations(defaultConfigPath());
+  const diagnosticHost = await loadDiagnosticHost();
+  const { resolveMarkdownNeutralizeModeForProcess } = await loadMarkdownNeutralizeMode();
+  const { storePagesIn } = await (await import("../../../core/rules/index.ts")).openRules().pages();
   const { attestationIndexStampReader } = await (
     await import("../../../core/search/index.ts")
   )
@@ -88,6 +88,11 @@ export async function cmdBrainSummary(argv: string[]): Promise<number> {
   )
     .openUpkeep()
     .actions();
+  const { runDoctor } = await (
+    await import("../../../core/brain/doctor/index.ts")
+  )
+    .openDoctor()
+    .pass();
   const summary = buildOperatorSummary(vault, {
     storePagesIn,
     maintenance: operatorSummaryMaintenance(await mergedLinkOperations()),
@@ -99,10 +104,12 @@ export async function cmdBrainSummary(argv: string[]): Promise<number> {
           policy,
           env: process.env,
           ...options,
+          issuesOnly: true,
           readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
           protectToOwner: restrictToOwner,
           platformDirsEnv: processDirsEnv(),
           readIndexStamp: attestationIndexStampReader(processDirsEnv()),
+          host: diagnosticHost,
           searchOperations,
         },
         defaultConfigPath(),

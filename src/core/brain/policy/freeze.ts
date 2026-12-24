@@ -27,11 +27,19 @@
  * is the whole point of it. `freeze` takes the same lane for symmetry
  * and because its own idempotence check, not the guard, is what makes a
  * second freeze a no-op.
+ *
+ * ## The marker first, then the entry
+ *
+ * A stop must take hold even where the log cannot be written (a full
+ * disk, a store that refuses writes), so the marker is changed first and
+ * an entry that fails afterwards undoes nothing. The result says so in
+ * `logError`: the freeze stands or is lifted, and the entry is missing.
  */
 
-import { unlinkSync } from "node:fs";
+import { existsSync, statSync, unlinkSync } from "node:fs";
+import { dirname } from "node:path";
 
-import { atomicWriteFileSync } from "../../fs-atomic.ts";
+import { atomicWriteFileSync, type FileOwner } from "../../fs-atomic.ts";
 import {
   FREEZE_MARKER_SCHEMA_VERSION,
   VaultFrozenError,
@@ -46,7 +54,8 @@ import {
 } from "../freeze-marker.ts";
 import { appendLogEvent, type BrainLogEntry } from "../log.ts";
 import { isoSecondAt } from "../../paths/index.ts";
-import { BRAIN_LOG_EVENT_KIND } from "../types.ts";
+import { isMachineStateRelocated, machineStateRoot } from "../../state/machine-state.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../paths/index.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
 
 export interface FreezeVaultOptions {
@@ -78,6 +87,8 @@ export interface FreezeVaultResult {
   readonly changed: boolean;
   readonly marker: FreezeMarker;
   readonly path: string;
+  /** Why the `freeze` entry is missing in the log; `null` when it was written or none was due. */
+  readonly logError: string | null;
 }
 
 export interface UnfreezeVaultOptions {
@@ -92,6 +103,32 @@ export interface UnfreezeVaultResult {
   readonly changed: boolean;
   /** What the marker said before it went, or `null` when there was none. */
   readonly marker: FreezeMarker | null;
+  /** Why the `unfreeze` entry is missing in the log; `null` when it was written or none was due. */
+  readonly logError: string | null;
+}
+
+/** Append the entry of a change that has already taken hold; the reason when it failed. */
+function logAfterChange(vault: string, entry: BrainLogEntry): string | null {
+  try {
+    appendLogEvent(vault, entry);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+/**
+ * Whose the marker is when the administrator sets it (run from the owner's
+ * home): the owner of the machine's state folder, or of the nearest folder
+ * above it that is there. Not of a folder below it, which an earlier freeze by
+ * the administrator may have made. The folders made for the marker stay the
+ * administrator's: they could be given only by their path, and the owner may
+ * have put a link to somebody else's folder there meanwhile.
+ */
+function ownerOfState(vault: string): FileOwner {
+  let folder = machineStateRoot(vault);
+  while (!existsSync(folder) && dirname(folder) !== folder) folder = dirname(folder);
+  return statSync(folder);
 }
 
 /**
@@ -114,7 +151,7 @@ export function freezeVault(vault: string, opts: FreezeVaultOptions): FreezeVaul
   if (existing !== null && freezeMarkerUnexamined(existing)) {
     throw new VaultFrozenError(vaultFrozenNotice(vault, existing), existing);
   }
-  if (existing !== null) return { changed: false, marker: existing, path };
+  if (existing !== null) return { changed: false, marker: existing, path, logError: null };
 
   const agent = opts.agent;
   if (typeof agent !== "string" || agent.trim() === "") {
@@ -131,7 +168,12 @@ export function freezeVault(vault: string, opts: FreezeVaultOptions): FreezeVaul
     device_id: deviceId,
     reason: opts.reason ?? "",
   });
-  atomicWriteFileSync(path, `${JSON.stringify(marker, null, 2)}\n`);
+  // The vault's marker is for everyone the vault is for, a switched machine's for its owner.
+  const closed = isMachineStateRelocated(vault) ? { mode: 0o600 } : {};
+  atomicWriteFileSync(path, `${JSON.stringify(marker, null, 2)}\n`, {
+    ...closed,
+    ownerForAdministrator: ownerOfState(vault),
+  });
 
   const entry: BrainLogEntry = {
     timestamp: marker.frozen_at,
@@ -142,8 +184,7 @@ export function freezeVault(vault: string, opts: FreezeVaultOptions): FreezeVaul
       agent,
     },
   };
-  appendLogEvent(vault, entry);
-  return { changed: true, marker, path };
+  return { changed: true, marker, path, logError: logAfterChange(vault, entry) };
 }
 
 /**
@@ -160,7 +201,7 @@ export function unfreezeVault(vault: string, opts: UnfreezeVaultOptions): Unfree
   // presence is asked of the filesystem rather than of the parse: the
   // two answers agree everywhere except on a file this call must still
   // be able to remove.
-  if (!freezeMarkerExists(vault)) return { changed: false, marker: null };
+  if (!freezeMarkerExists(vault)) return { changed: false, marker: null, logError: null };
   const marker = readFreezeMarker(vault);
   const agent = opts.agent;
   if (typeof agent !== "string" || agent.trim() === "") {
@@ -173,6 +214,15 @@ export function unfreezeVault(vault: string, opts: UnfreezeVaultOptions): Unfree
     // link has no such refusal: its own way out is this command.
     if (marker !== null && freezeMarkerUnexamined(marker) && !freezeMarkerBrokenLink(marker)) {
       throw new VaultFrozenError(vaultFrozenNotice(vault, marker), marker, { cause: err });
+    }
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM") {
+      throw new Error(
+        `this user may not remove ${frozenMarkerPath(vault)}: its folder belongs to another ` +
+          "user, as after a freeze set by the administrator. Ask that user to lift the freeze " +
+          "with `o2b brain unfreeze`",
+        { cause: err },
+      );
     }
     throw err;
   }
@@ -187,6 +237,5 @@ export function unfreezeVault(vault: string, opts: UnfreezeVaultOptions): Unfree
       agent,
     },
   };
-  appendLogEvent(vault, entry);
-  return { changed: true, marker };
+  return { changed: true, marker, logError: logAfterChange(vault, entry) };
 }

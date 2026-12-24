@@ -34,18 +34,15 @@
  * only then. Never throws.
  */
 
-import { automatedRun } from "./automated-run.ts";
-import { isChildSession, openPulseStore } from "../../src/core/pulse/handler.ts";
-import { pulseViewWriterRole } from "../../src/core/pulse/snapshot.ts";
-import { runningPulseWatch } from "../../src/core/pages/pulse/watch-state.ts";
 import {
-  pulseWatchAutoOff,
-  pulseWatchUnitInstalled,
-} from "../../src/core/pages/pulse/watch-unit.ts";
-import { readPulseWebSettings } from "../../src/core/pages/pulse/web-settings.ts";
-import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
-
-type WatchModule = typeof import("../../src/core/pages/pulse/watch.ts");
+  noteMissingPulseOperation,
+  pulseViewOperations,
+} from "../../src/core/maintenance/pulse-operations.ts";
+import { automatedRun } from "./automated-run.ts";
+import { readDeviceId } from "../../src/core/config.ts";
+import { openPulse } from "../../src/core/pulse/index.ts";
+import { openPages, runningPulseWatch } from "../../src/core/pages/index.ts";
+import { processDirsEnv } from "../../src/core/runtime/index.ts";
 
 /** What the session start did about the watch service. */
 export type PulseWatchSessionOutcome =
@@ -83,40 +80,47 @@ const answer = (outcome: PulseWatchSessionOutcome, pid: number | null = null) =>
 });
 
 /** Start the watch service of this machine's store when nothing else runs it (see the module docblock). */
-export function startPulseWatchAtSessionStart(
+export async function startPulseWatchAtSessionStart(
   configPath?: string,
   session: { readonly agentId?: unknown } = {},
-): PulseWatchSessionStart {
+): Promise<PulseWatchSessionStart> {
   try {
     // The cheap checks first: the switch, who the session is, the unit's
     // file; the store is opened only when this start may start something.
     // A store handle holds no file or lock open, so there is nothing to
     // close after.
+    const { pulseWatchAutoOff, pulseWatchUnitInstalled } = await openPages().unit();
     if (pulseWatchAutoOff(process.env)) return answer("off");
+    const { isChildSession, openPulseStore } = await openPulse().call();
     // The one rule of a child session the board's hooks apply, and the
     // subagent rule of the session-end hook.
-    if (isChildSession()) return answer("child");
+    if (isChildSession(process.env)) return answer("child");
     if (typeof session.agentId === "string" && session.agentId.length > 0) {
       return answer("subagent");
     }
     if (automatedRun(process.env)) return answer("automated");
     if (pulseWatchUnitInstalled(processDirsEnv())) return answer("unit");
-    const opened = openPulseStore(configPath);
+    const opened = openPulseStore(configPath, { deviceId: readDeviceId });
     if (opened.store === null) return answer("no-store");
     const store = opened.store;
+    const { readPulseWebSettings } = await openPages().webSettings();
     let web = true;
     try {
       web = readPulseWebSettings(configPath).enabled;
     } catch {
       // an unreadable config: the default
     }
-    if (!web && pulseViewWriterRole(store) !== true) return answer("not-needed");
+    if (!web) {
+      const { pulseViewWriterRole } = await openPulse().board();
+      if (pulseViewWriterRole(store, await pulseViewOperations()) !== true) {
+        return answer("not-needed");
+      }
+    }
     if (runningPulseWatch(store) !== null) return answer("running");
     // Loaded only now: the service's modules are needed once per start, not on every session.
-    const watch = require("../../src/core/pages/pulse/watch.ts") as WatchModule;
+    const watch = await openPages().watch();
     try {
-      const { HOST_PULSE_LAUNCH } =
-        require("../../src/core/maintenance/detached-launcher.ts") as typeof import("../../src/core/maintenance/detached-launcher.ts");
+      const { HOST_PULSE_LAUNCH } = await import("../../src/core/maintenance/detached-launcher.ts");
       const pid = watch.spawnPulseWatch(store, configPath, HOST_PULSE_LAUNCH);
       watch.appendPulseWatchLog(
         store,
@@ -125,6 +129,7 @@ export function startPulseWatchAtSessionStart(
       );
       return answer("started", pid);
     } catch (err) {
+      noteMissingPulseOperation("the pulse watch service", err);
       watch.appendPulseWatchLog(
         store,
         `session start: the watch service could not be started: ${err instanceof Error ? err.message : String(err)}`,
@@ -132,7 +137,8 @@ export function startPulseWatchAtSessionStart(
       );
       return answer("failed");
     }
-  } catch {
+  } catch (err) {
+    noteMissingPulseOperation("the pulse watch service", err);
     return answer("failed");
   }
 }

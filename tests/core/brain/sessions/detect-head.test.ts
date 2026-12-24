@@ -12,8 +12,9 @@
  * fixture holds a real path of this machine, an account id or a real
  * transcript.
  */
+import { OWN_STORE } from "../../../helpers/own-store.ts";
 import { testRulePolicy } from "../../../helpers/rule-policy.ts";
-import { defaultConfigPath } from "../../../../src/core/config.ts";
+import { defaultConfigPath, readDeviceId } from "../../../../src/core/config.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,23 +35,26 @@ import { gitSandbox, type GitSandbox } from "../../brain/git/fixtures/layouts.ts
 import { bootstrapBrain } from "../../../../src/core/install/init.ts";
 import { captureSessionLifecycleEvent } from "../../../../src/core/brain/session-lifecycle.ts";
 import { importSession } from "../../../../src/core/brain/sessions/import.ts";
-import { readSessionDetectHead } from "../../../../src/core/brain/sessions/head.ts";
-import { readRegularHeadBytes } from "../../../../src/core/board/regular-file.ts";
+import { readSessionDetectHead } from "../../../../src/core/paths/index.ts";
+import { readRegularHeadBytes } from "../../../../src/core/fs/index.ts";
 import { computeSessionHeadHash } from "../../../../src/core/brain/sessions/checkpoint.ts";
 import { readFirstLine } from "../../../../src/core/brain/sessions/read-lines.ts";
 import { codexAdapter } from "../../../../src/core/brain/sessions/codex.ts";
 import {
   createSessionAdapterRegistry,
   detectAdapterFromHead,
+} from "../../../../src/core/brain/sessions/registry.ts";
+import {
   SESSION_DETECT_HEAD_BYTES,
   SESSION_DETECT_HEAD_LINES,
-} from "../../../../src/core/brain/sessions/registry.ts";
+} from "../../../../src/core/paths/index.ts";
 import { SESSION_RUNTIME_ID } from "../../../../src/core/runtime/host-facts.ts";
 import { makeStoreEnv, type StoreEnv } from "../../store/fixtures/store-env.ts";
 import { restrictToOwner } from "../../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { BOARD_HOST } from "../../../../src/core/install/board-host.ts";
 import { stampReads, searchOperations } from "../../../helpers/search-ports.ts";
+import { BOARD_FOLD } from "../../../helpers/board-topics.ts";
 
 let tmp: string;
 let sandbox: GitSandbox | undefined;
@@ -201,9 +205,10 @@ describe("the head reaches the consumer", () => {
     writeVaultPointer(cafe, e.vault);
     const path = claudeMetadataLog(home, "s-meta", cafe, 1);
     const found = await enumerateSessionLogs({
+      ...BOARD_FOLD,
       boardHost: BOARD_HOST,
       vault: e.vault,
-      store: configuredBoardStore()!,
+      store: configuredBoardStore(OWN_STORE)!,
       host: { home, env: {} },
     });
     expect(found.logs.map((entry) => [entry.path, entry.runtime, entry.cwd])).toEqual([
@@ -235,6 +240,7 @@ describe("the head reaches the consumer", () => {
       agent: "tester",
       now: new Date(),
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
     });
     expect(result.format).toBe("claude");
     expect(result.turns_scanned).toBe(1);
@@ -260,6 +266,7 @@ describe("the head reaches the consumer", () => {
         stampReads,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         protectToOwner: restrictToOwner,
         configPath: defaultConfigPath(),
         env: process.env,
@@ -539,9 +546,10 @@ describe("the head reader keeps the former first-line reader's cases", () => {
       1,
     );
     const found = await enumerateSessionLogs({
+      ...BOARD_FOLD,
       boardHost: BOARD_HOST,
       vault: e.vault,
-      store: configuredBoardStore()!,
+      store: configuredBoardStore(OWN_STORE)!,
       host: { home, env: {} },
     });
     expect(found.logs.map((entry) => [entry.path, entry.runtime, entry.cwd])).toEqual([

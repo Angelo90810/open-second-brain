@@ -1,5 +1,5 @@
-import { readEditHistory, renderEditHistory } from "../../../core/rules/lifecycle/edit-history.ts";
-import { brainVerbContext, fail, parse } from "../helpers.ts";
+import { brainVerbContext, parse } from "../helpers.ts";
+import { fail } from "../../output.ts";
 
 /**
  * `o2b brain history <slug>` - render a preference's edit-history
@@ -7,6 +7,8 @@ import { brainVerbContext, fail, parse } from "../helpers.ts";
  * argument is tolerated. Read-only.
  */
 export async function cmdBrainHistory(argv: string[]): Promise<number> {
+  const { openRules } = await import("../../../core/rules/index.ts");
+  const { readEditHistory, renderEditHistory } = await openRules().editHistory();
   const { flags, positional } = parse(argv, {
     vault: { type: "string" },
     json: { type: "boolean" },

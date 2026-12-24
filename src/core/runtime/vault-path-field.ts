@@ -30,15 +30,16 @@
  * next site from finding its own way to say `ctx.vault`.
  */
 
-import { ConfigReadError, resolveExposeHostPaths, vaultStoreReference } from "../config.ts";
+import { ConfigReadError } from "../paths/index.ts";
+import { resolveExposeHostPaths, vaultStoreReference } from "../config.ts";
 import {
+  SecretReferenceError,
   SecretStoreKeyfileMissingError,
   SecretStoreLockedError,
-} from "../brain/secrets/envelope.ts";
-import { SecretReferenceError } from "../brain/secrets/secret-ref.ts";
+} from "../paths/index.ts";
 import { escapeRegex } from "../strings.ts";
 import type { UnresolvedField } from "../vault-presence.ts";
-import type { OwnerProtection } from "../brain/secrets/owner-protection.ts";
+import type { OwnerProtection } from "../paths/index.ts";
 
 /**
  * The one field the path POLICY reads: which config decides it.

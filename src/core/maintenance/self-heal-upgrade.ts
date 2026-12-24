@@ -33,7 +33,14 @@ import { existsSync } from "node:fs";
 import { defaultConfigPath } from "../config.ts";
 import { appendMetric } from "../audit/metrics.ts";
 import { brainConfigPath } from "../brain/paths.ts";
-import { applyUpgrade, BrainUpgradeStoreOnlyError, planUpgrade } from "./upgrade.ts";
+import {
+  applyUpgrade,
+  BrainUpgradeStoreOnlyError,
+  planUpgrade,
+  requireUpgradeReads,
+  type UpgradeReads,
+} from "./upgrade.ts";
+import { MissingOperationError } from "../paths/index.ts";
 import {
   claimSelfHealUpgradeLock,
   clearSelfHealUpgradeFailure,
@@ -41,13 +48,12 @@ import {
   readSelfHealUpgradeFailure,
   recordSelfHealUpgradeFailure,
   releaseSelfHealUpgradeLock,
+  upgradePlace,
+  SELF_HEAL_UPGRADE_OUTCOME,
   selfHealUpgradeBackoffActive,
   stampSelfHealUpgradeLock,
 } from "./self-heal-upgrade-state.ts";
-import {
-  SELF_HEAL_UPGRADE_OUTCOME,
-  type SelfHealUpgradeOutcome,
-} from "../store-migration/upgrade-state.ts";
+import type { SelfHealUpgradeOutcome } from "../store-migration/index.ts";
 
 /** Metrics surface the worker's applied and failed attempts go to. */
 export const SELF_HEAL_UPGRADE_SURFACE = "self_heal_upgrade";
@@ -62,7 +68,7 @@ export interface SelfHealUpgradeRun {
   readonly error: string | null;
 }
 
-export interface RunSelfHealUpgradeOptions {
+export interface RunSelfHealUpgradeOptions extends UpgradeReads {
   /** Clock for the backoff and the marker. Defaults to wall clock. */
   readonly now?: Date;
   /**
@@ -90,14 +96,17 @@ function run(
 }
 
 /**
- * One automatic upgrade attempt for `vault`. Never throws: it runs where
- * nothing is left to catch (a detached worker with its streams ignored),
- * and every way it can end is an outcome.
+ * One automatic upgrade attempt for `vault`. It runs where nothing is left
+ * to catch (a detached worker with its streams ignored), so every way it
+ * can end is an outcome. The one refusal it throws, before it reads
+ * anything, names an operation its caller left out: that is no failure of
+ * the vault, and no cooldown repairs it.
  */
 export function runSelfHealUpgrade(
   vault: string,
-  opts: RunSelfHealUpgradeOptions = {},
+  opts: RunSelfHealUpgradeOptions,
 ): SelfHealUpgradeRun {
+  requireUpgradeReads(opts, "the automatic Brain upgrade");
   const now = opts.now ?? new Date();
   // Before the claim: the lock and the failure marker are files in the
   // per-vault state a migration of this vault is moving, so under its gate
@@ -140,10 +149,10 @@ export function runSelfHealUpgrade(
         "the worker lock could not be stamped with this worker's process",
       );
     }
-    return attempt(vault, now, opts.configPath);
+    return attempt(vault, now, opts);
   }
   try {
-    return attempt(vault, now, opts.configPath);
+    return attempt(vault, now, opts);
   } finally {
     releaseSelfHealUpgradeLock(vault, token);
   }
@@ -160,15 +169,19 @@ function vaultGone(vault: string): boolean {
   return !existsSync(brainConfigPath(vault));
 }
 
-function attempt(vault: string, now: Date, configPath: string | undefined): SelfHealUpgradeRun {
+function attempt(
+  vault: string,
+  now: Date,
+  { configPath, loadBrainConfig, DEFAULT_BRAIN_CONFIG_YAML }: RunSelfHealUpgradeOptions,
+): SelfHealUpgradeRun {
   if (vaultGone(vault)) return run(SELF_HEAL_UPGRADE_OUTCOME.notInitialized);
-  if (selfHealUpgradeBackoffActive(readSelfHealUpgradeFailure(vault), now)) {
+  if (selfHealUpgradeBackoffActive(readSelfHealUpgradeFailure(vault, upgradePlace()), now)) {
     return run(SELF_HEAL_UPGRADE_OUTCOME.backoff);
   }
   const started = performance.now();
   let pending: string[] = [];
   try {
-    const plan = planUpgrade(vault, configPath ?? defaultConfigPath());
+    const plan = planUpgrade(vault, configPath, { loadBrainConfig, DEFAULT_BRAIN_CONFIG_YAML });
     if (plan.errors > 0) return run(SELF_HEAL_UPGRADE_OUTCOME.planErrors);
     if (plan.pending === 0) {
       clearSelfHealUpgradeFailure(vault);
@@ -194,6 +207,7 @@ function attempt(vault: string, now: Date, configPath: string | undefined): Self
     });
     return run(SELF_HEAL_UPGRADE_OUTCOME.applied, applied.files_updated);
   } catch (e) {
+    if (e instanceof MissingOperationError) throw e;
     // A plan or an apply that failed because the vault went away under it
     // is not a failure to record: there is no vault left to record it in.
     // Nor is the refusal of a machine that switched to the store meanwhile:

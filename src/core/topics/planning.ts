@@ -54,7 +54,8 @@ import {
   type AppendInput,
   type AppendResult,
 } from "../store/appender.ts";
-import { type StorePartition, type StoreStream } from "../store/constants.ts";
+import { type StorePartition, type StoreStream } from "../store-engine/index.ts";
+import { readClock } from "../store/clock-store.ts";
 import { withLocalLock } from "../store/local-lock.ts";
 import { inspectStore, openStore, type StoreHandle } from "../store/store-open.ts";
 import { resolveConfiguredStoreRoot } from "../store/store-paths.ts";
@@ -74,6 +75,7 @@ import { isTopicPlanningInput, topicCandidates } from "./candidates.ts";
 import { decisionTitlesOfCatchUp } from "./decision-titles.ts";
 import { topicBodyRejection } from "./records.ts";
 import { foldTopics } from "./fold.ts";
+import { readTopicsOf } from "./read.ts";
 import { planTopics } from "./plan.ts";
 import type {
   CreatedTopic,
@@ -233,6 +235,7 @@ function planningGate(
           vault: null,
           writer: options.agent,
           place: options.place,
+          boardTopics: { foldTopics, readTopicsOf },
           ...(options.now !== undefined ? { now: options.now } : {}),
         }),
     };
@@ -250,6 +253,8 @@ export function runTopicPlanning(
   const clock = options.now ?? Date.now;
   const before = planningGate(store, options);
   if (!before.ok) return before.report;
+  // A clock that cannot stamp the plan's records refuses the pass before it plans.
+  readClock(store.deviceStateDir, store.device);
   const wait = Math.max(resolveLockWaitBudgetMs(), PLAN_LOCK_WAIT_MS);
   return withLocalLock(
     topicPlanLockTarget(store),

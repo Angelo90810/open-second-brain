@@ -136,7 +136,7 @@ import {
   isRecoverabilityBlocker,
   isRecoveryCoverage,
   RECOVERABILITY_STATE,
-} from "../../../src/core/rules/gates/recoverability.ts";
+} from "../../../src/core/paths/index.ts";
 import { type LexedSource, lexSource } from "../../helpers/source-lexer.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
@@ -251,13 +251,15 @@ const FS_DYNAMIC_IMPORT_RE =
  * same displacement, retried through transient Windows sharing
  * violations. Counted under the `node:fs` name so moving a site onto the
  * wrapper neither hides it from the census nor changes its declaration.
- * `unlinkWithRetry` is `unlinkSync` under the same retry.
+ * `unlinkWithRetry` is `unlinkSync` under the same retry, and
+ * `removeTreeSync` is a recursive `rmSync` that looks whether it worked.
  */
 const FS_WRAPPER_IMPORT_RE =
   /\bimport\s+(?!type\b)\{([^}]*)\}\s*from\s*["'][^"']*\/fs-atomic(?:\.ts)?["']/g;
 const FS_WRAPPER_ALIASES: ReadonlyMap<string, string> = new Map([
   ["renameWithRetry", "renameSync"],
   ["unlinkWithRetry", "unlinkSync"],
+  ["removeTreeSync", "rmSync"],
 ]);
 
 /** The named import whose binding is a module object, not a function. */
@@ -655,7 +657,7 @@ describe("the census can fail", () => {
     // The other half of the guarantee: a module already in the registry
     // must not be able to absorb a NEW kind of removal under the reason
     // written for the old one.
-    const path = "src/core/brain/exact-state.ts";
+    const path = "src/core/commitments/exact-state.ts";
     const declared = DESTRUCTIVE_SITES[path];
     expect(declared?.calls).toEqual(["rmSync"]);
     const withExtra = classify({

@@ -33,8 +33,24 @@
  * applies, so no future block can push a payload past the cap unseen.
  */
 
-import { UNTRUSTED_SOURCE_TAG } from "../../src/core/brain/policy/untrusted-source.ts";
-import { detectHookRuntime } from "./detect.ts";
+import { UNTRUSTED_SOURCE_TAG } from "../../src/core/text/index.ts";
+import { resolveSessionRootsFor, SESSION_RUNTIME_ID } from "../../src/core/runtime/host-facts.ts";
+import { codexSessionRoots, runtimeOfPayload, type HookRuntime } from "./detect.ts";
+
+/**
+ * The host that sent `payload`: the shape reader of `./detect.ts` with the
+ * Codex session roots of the host facts. It lies here and not beside the
+ * reader, because the hooks that only classify a tool call or a shell
+ * command load `./detect.ts` on every call and need no host facts.
+ */
+export function detectHookRuntime(
+  payload: unknown,
+  env: Record<string, string | undefined> = process.env,
+): HookRuntime {
+  return runtimeOfPayload(payload, env, () =>
+    codexSessionRoots({ resolveSessionRootsFor, SESSION_RUNTIME_ID }, env),
+  );
+}
 
 /** How a host measures the context a hook hands it. */
 export type HostMeasure = (text: string) => number;

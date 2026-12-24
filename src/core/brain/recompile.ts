@@ -17,42 +17,23 @@ import { basename, isAbsolute, join, relative, sep } from "node:path";
 
 import { appendAuditRecord } from "../reliability/audit.ts";
 import { HYGIENE_AUDIT_DIR } from "./audit-dirs.ts";
-import { scanFreshness } from "./freshness.ts";
+import { scanFreshness } from "../sources/freshness.ts";
 import { legacyActiveIsStale, regenerateActive } from "../rules/active.ts";
 import { writeHandoffNote } from "../delivery/handoff.ts";
 import { brainActivePath, brainDirsForWrite } from "./paths.ts";
 import { snapshotsDir } from "../state/machine-state-paths.ts";
 import { assertVaultIdentityForWrite } from "./vault-identity.ts";
 import { detectAdapterFromHead } from "./sessions/registry.ts";
-import { readSessionDetectHead } from "./sessions/head.ts";
-import type { SessionTurn } from "./sessions/types.ts";
-import { isoDate } from "./time.ts";
+import { readSessionDetectHead } from "../paths/index.ts";
+import type { SessionTurn } from "../paths/index.ts";
+import { isoDate } from "../paths/index.ts";
 import { renameWithRetry } from "../fs-atomic.ts";
-import {
-  lanePagesInStore,
-  parseLanePage,
-  readLaneText,
-  removeLanePage,
-} from "../store/lane-pages.ts";
+import { lanePagesInStore } from "../store/lane-entry-store.ts";
+import { parseLanePage, readLaneText, removeLanePage } from "../store/lane-pages.ts";
 import { lanePlaceOf } from "../store/lane-paths.ts";
-import { BRAIN_ROOT_REL } from "./path-constants.ts";
+import { BRAIN_ROOT_REL } from "../fs/index.ts";
 import type { DestructiveSnapshotGate } from "./types.ts";
-
-export type RecompileEntryKind = "rederive-handoff" | "rederive-active" | "cleanup" | "manual";
-
-export interface RecompileEntry {
-  readonly kind: RecompileEntryKind;
-  readonly page: string;
-  /** Transcript path for `rederive-handoff` entries. */
-  readonly transcript?: string;
-  readonly session_id?: string;
-  /** Why the page landed in this bucket. */
-  readonly reason: string;
-}
-
-export interface RecompilePlan {
-  readonly entries: ReadonlyArray<RecompileEntry>;
-}
+import type { RecompileEntry, RecompilePlan, RecompileResult } from "../upkeep/index.ts";
 
 export interface ExecuteRecompileOptions {
   /** The policy operations the module reads from its caller. */
@@ -62,14 +43,6 @@ export interface ExecuteRecompileOptions {
   readonly now: Date;
   /** The machine config path host or entry code resolved. */
   readonly configPath: string;
-}
-
-export interface RecompileResult {
-  readonly dry_run: boolean;
-  readonly rederived: ReadonlyArray<string>;
-  readonly archived: ReadonlyArray<string>;
-  readonly manual: ReadonlyArray<string>;
-  readonly errors: ReadonlyArray<{ page: string; message: string }>;
 }
 
 function resolveSource(vault: string, source: string): string {
@@ -87,9 +60,15 @@ export function planRecompile(
     includeActiveDigest?: boolean;
     configPath: string;
     policy: import("../brain/policy/index.ts").RulePolicyPort;
+    /**
+     * May the caller read this vault file? A recorded source it may not read
+     * is planned as a missing one, so such a plan is for showing: an entry
+     * runs only where the plan over every source holds it too.
+     */
+    readable?: (rel: string) => boolean;
   },
 ): RecompilePlan {
-  const freshness = scanFreshness(vault);
+  const freshness = scanFreshness(vault, options.readable);
   const entries: RecompileEntry[] = [];
   // Comparing the shared digest reads preferences from the whole vault.
   // Only the operator's CLI refresh opts in; scoped planners keep their existing scope.

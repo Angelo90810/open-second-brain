@@ -48,6 +48,7 @@ import {
   type ResolvedSearchRequest,
   type SearchReadOperations,
 } from "./pipeline/request.ts";
+import { entityReadsAtReach, reservedEntityIds } from "./query-expansion.ts";
 import { SEARCH_TRUST_GATE_MODE } from "./trust-gate-mode.ts";
 import {
   resolveIterativeRequest,
@@ -55,8 +56,8 @@ import {
   runIterativeRecall,
 } from "./pipeline/iterative-recall.ts";
 import { DeciderStepError, nonceRoundToken, randomRoundNonce } from "./decider-step.ts";
-import { ResponseCheckError } from "../brain/response-checks.ts";
-import { ResponseShapeError } from "../brain/response-shape.ts";
+import { ResponseCheckError } from "../answers/response-checks.ts";
+import { ResponseShapeError } from "../answers/response-shape.ts";
 import { resolveKindFilter } from "./property-pushdown.ts";
 import { noSecondPass, runSecondPassRecall } from "./pipeline/second-pass.ts";
 import { runSemanticLane, type SemanticLaneOutcome } from "./pipeline/semantic-lane.ts";
@@ -74,9 +75,10 @@ import { noteDegradation } from "./retrieval-trail.ts";
 import { RETRIEVAL_DEGRADATION, INDEX_STALE_SECONDS } from "./vocabulary.ts";
 import { indexAgeSeconds, maybeFreshenIndex } from "./freshen.ts";
 import { LAST_INDEXED_AT_STATE_KEY } from "./store/state.ts";
-import { isPathReadableAtReach, type FrontmatterCache } from "./result-filters.ts";
+import { isPathReadableAtReach } from "../sources/provenance/reach-read.ts";
+import type { FrontmatterCache } from "../brain/artifact-ref-view.ts";
 import { Store } from "./store.ts";
-import { SearchError } from "./types.ts";
+import { SearchError } from "./search-error.ts";
 import { sha256Hex } from "../integrity/index.ts";
 import { MissingOperationError } from "../paths/index.ts";
 import type { BrainSearchResult } from "./search-result.ts";
@@ -419,9 +421,10 @@ export async function search(
 export async function runSearch(
   request: ResolvedSearchRequest,
   opts: SearchRequestOptions,
-  operations: SearchReadOperations,
+  composed: SearchReadOperations,
 ): Promise<SearchOutcome> {
-  requireSearchReads(operations, opts);
+  requireSearchReads(composed, opts);
+  const operations = entityReadsAtReach(composed, opts.transportReach);
   // The resolved knob tuple (recall profile / self-tuning) replaces the
   // caller's config for the rest of the pipeline; `query` is the RESIDUAL
   // text, with any time directive already stripped into `temporalIntent`.
@@ -593,6 +596,8 @@ export async function runSearch(
           sessionFocus,
           tuned: request.tuned,
           planHash: shape.basePlan.planHash,
+          reservedEntities: () =>
+            reservedEntityIds(composed, effectiveConfig.vault, opts.transportReach),
         })
       : CACHE_BYPASSED;
     if (cache.hit !== null) {

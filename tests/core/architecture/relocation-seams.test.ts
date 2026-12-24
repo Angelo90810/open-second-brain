@@ -8,15 +8,15 @@
  * them. Every case pins the edges measured on the base, edge for edge, so
  * the suite is green on the base and a case goes red as soon as an edge is
  * added or comes back; each cut shrinks the list of its case until the list
- * is empty. Case 6 also characterises the move of `device-config.ts`: no
- * file outside the migration unit imports it, and since
+ * is empty. Case 6 also characterises the move of `device-config.ts`: the
+ * composer of the migration's operations alone imports it, and since
  * `core/store-migration` already reaches `core/machine`, moving it to the
  * host row adds no direction proposal.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { readCatalogue, type Catalogue } from "../../../scripts/boundaries/catalogue.ts";
 import { buildGraph } from "../../../scripts/boundaries/graph.ts";
@@ -33,7 +33,7 @@ const mkTemp = tempDirs();
 /** The five board page files the combined relocation moves. */
 const BOARD_PAGE_FILES: ReadonlyArray<string> = [
   "src/core/pages/desktop.ts",
-  "src/core/pages/html-paths.ts",
+  "src/core/pages/load-pages.ts",
   "src/core/pages/html-state.ts",
   "src/core/pages/opener.ts",
   "src/core/pages/render-html.ts",
@@ -57,16 +57,14 @@ const PULSE_PAGE_FILES: ReadonlyArray<string> = [
 ];
 
 const REMOVAL_MARKER = "src/core/store/removal-marker.ts";
-const LEGACY_KEPT = "src/core/store/legacy-kept.ts";
-const OWNER_ONLY_COPY = "src/core/brain/secrets/owner-only-copy.ts";
+const OWNER_ONLY_COPY = "src/core/brain/secrets/owner-copy.ts";
 const DEVICE_CONFIG = "src/core/runtime/device-config.ts";
 
-/** The one list of the twenty-two paths the combined relocation moves. */
+/** The list of the paths the combined relocation moves that still stand. */
 const MOVING: ReadonlyArray<string> = [
   ...BOARD_PAGE_FILES,
   ...PULSE_PAGE_FILES,
   REMOVAL_MARKER,
-  LEGACY_KEPT,
   OWNER_ONLY_COPY,
   DEVICE_CONFIG,
 ];
@@ -80,21 +78,12 @@ interface SeamEdge {
 }
 
 /** One value import by an `import ... from` statement. */
-const valueEdge = (from: string, to: string): SeamEdge => ({
-  from,
-  to,
-  kinds: ["value"],
-  forms: ["import-from"],
-});
-
 /**
  * The edges of the base, pinned per case: twenty-one, the twenty graph
  * edges of `buildGraph` and the `require()` literal. An
  * edge that is added or comes back fails its case; a cut that removes an
  * edge takes it out of its list here, and the list of a finished case is
- * `[]`. Cases 1 to 5 are empty after the board, pulse board, view and
- * migration cuts; case 6 keeps its three edges by design, since
- * `device-config.ts` is not cut.
+ * `[]`. Every case is empty.
  */
 const KNOWN = {
   /** Case 1: empty, the five edges of the board are cut. */
@@ -109,12 +98,8 @@ const KNOWN = {
   >,
   /** Case 5: no owner-only copy edge to a host row file remains. */
   ownerCopy: [] as Array<SeamEdge & { readonly module: string | null }>,
-  /** Case 6: the three migration files that import the device configuration. */
-  deviceConfig: [
-    valueEdge("src/core/store-migration/migrate.ts", DEVICE_CONFIG),
-    valueEdge("src/core/store-migration/outcome.ts", DEVICE_CONFIG),
-    valueEdge("src/core/store-migration/rollback.ts", DEVICE_CONFIG),
-  ],
+  /** Case 6: no migration file imports the device configuration, the caller hands its operation in. */
+  deviceConfig: [] as SeamEdge[],
 };
 
 /**
@@ -231,7 +216,7 @@ const REAL = collect(ROOT);
 const REAL_PLANNED = planned(ROOT, REAL.graph);
 
 describe("the relocation seams on the source tree", () => {
-  test("the twenty-two paths exist on the tree, so a renamed file fails the seam cases", () => {
+  test("the twenty-one paths exist on the tree, so a renamed file fails the seam cases", () => {
     const missing = MOVING.filter((path) => !existsSync(join(ROOT, path)));
     expect(missing).toEqual([]);
   });
@@ -254,10 +239,10 @@ describe("the relocation seams on the source tree", () => {
     expect(REAL.edges.filter(isViewSeam)).toEqual(KNOWN.view);
   });
 
-  test("case 4: the two migration files import only kernel or storage files, and each other", () => {
+  test("case 4: the migration file imports only kernel or storage files", () => {
     const bad = REAL.edges
-      .filter((edge) => edge.from === REMOVAL_MARKER || edge.from === LEGACY_KEPT)
-      .filter((edge) => edge.to !== REMOVAL_MARKER && edge.to !== LEGACY_KEPT)
+      .filter((edge) => edge.from === REMOVAL_MARKER)
+      .filter((edge) => edge.to !== REMOVAL_MARKER)
       .filter((edge) => {
         const module = REAL_PLANNED.moduleOf.get(edge.to);
         const layer = module === undefined ? undefined : REAL_PLANNED.layers.get(module);
@@ -288,12 +273,20 @@ describe("the relocation seams on the source tree", () => {
     expect(bad).toEqual(KNOWN.ownerCopy);
   });
 
-  test("case 6: the three migration files that import device-config.ts stay pinned, no file outside the unit imports it, and moving it to the host row adds no direction proposal", () => {
+  test("case 6: no migration file imports device-config.ts, the composer of the operations alone does, and moving it to the host row adds no direction proposal", () => {
     expect(REAL.edges.filter(isDeviceConfigSeam)).toEqual(KNOWN.deviceConfig);
     const outside = REAL.edges.filter(
       (edge) => edge.to === DEVICE_CONFIG && !edge.from.startsWith("src/core/store-migration/"),
     );
-    expect(outside).toEqual([]);
+    // The door answers the file through one loader, and the composer alone calls it.
+    expect(outside.map(({ from, kinds }) => ({ from, kinds: kinds.toSorted() }))).toEqual([
+      { from: "src/core/runtime/load-permission-warnings.ts", kinds: ["dynamic", "type"] },
+    ]);
+    const callers = REAL.graph.files
+      .map((file) => file.path)
+      .filter((path) => /^(?:src|hooks)\/.*\.ts$/.test(path))
+      .filter((path) => readFileSync(join(ROOT, path), "utf8").includes("loadDeviceConfig("));
+    expect(callers).toEqual(["src/cli/store-migration-host.ts"]);
     const moved = "src/core/runtime/device-config.ts";
     const mapPath = (path: string): string => (path === DEVICE_CONFIG ? moved : path);
     const movedGraph: ModuleGraph = {

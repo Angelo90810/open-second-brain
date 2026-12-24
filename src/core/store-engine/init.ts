@@ -19,7 +19,7 @@ import {
   STORE_FORMAT_VERSION,
   STORE_IDENTITY_FILE,
   STORE_PARTITIONS,
-} from "../store/constants.ts";
+} from "./layout.ts";
 import { sleepSyncMs } from "./atomic.ts";
 import { createFileOnce } from "./blob-write.ts";
 import {
@@ -178,6 +178,9 @@ export function initStore(location: StoreLocation, options: InitStoreOptions): I
   const requested = ordered(options.partitions ?? STORE_PARTITIONS);
   if (requested.length === 0) {
     throw new TypeError("store init needs at least one partition");
+  }
+  if (typeof options.newStoreId !== "function") {
+    throw new TypeError("newStoreId must be a function");
   }
   const candidate = options.storeId ?? options.newStoreId();
   if (!isUlid(candidate)) {

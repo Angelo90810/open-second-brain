@@ -770,6 +770,7 @@ export const CLI_CENSUS: Readonly<Record<string, CliRow>> = Object.freeze({
   "dream queue retry": o("store"),
   "dream run": w(V, ["dream", "run"]),
   "dream status": r,
+  "store clock restore": o("store"),
   "store init": o("store"),
   "store move-into-vault": o("store"),
   "store partition leave": o("store"),
@@ -1134,7 +1135,7 @@ export const WORKER_SPAWN_SITES: Readonly<Record<string, SpawnSite>> = Object.fr
   },
   // The automatic removal of the legacy tree (release 2.0.1) starts through
   // the host detached-launch port.
-  "src/core/store-migration/auto-removal.ts": {
+  "src/core/store-migration/auto-removal-notice.ts": {
     calls: 1,
     starts: ["automatic removal of the legacy tree (migrate-store --auto-remove-legacy)"],
   },
@@ -1162,7 +1163,7 @@ export const WORKER_SPAWN_SITES: Readonly<Record<string, SpawnSite>> = Object.fr
   },
   // Runs the operator's change command in a process group of its own,
   // awaited and stopped with what it started at its time limit (design D7).
-  "src/core/pulse/trigger-run.ts": {
+  "src/core/runtime/pulse-command.ts": {
     calls: 1,
     starts: ["pulse change command (the operator's own)"],
   },

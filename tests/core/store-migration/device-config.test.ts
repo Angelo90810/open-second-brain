@@ -12,6 +12,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -19,6 +20,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 
+import * as custody from "../../../src/core/brain/secrets/index.ts";
 import {
   mintAgentToken,
   revokeAgentToken,
@@ -26,14 +28,21 @@ import {
 } from "../../../src/core/brain/secrets/token-store.ts";
 import { tokenStorePath } from "../../../src/core/brain/secrets/store.ts";
 import { readBrainSettingsFromStore } from "../../../src/core/brain/policy/settings-source.ts";
-import { migrationDir } from "../../../src/core/store-migration/journal.ts";
 import { MIGRATION_STEP, runMigration } from "./fixtures/migrate.ts";
 import { rollback } from "./fixtures/outcome.ts";
-import { deviceTokenStorePath, resolveMcpToken } from "../../../src/core/serving/token-source.ts";
+import { deviceTokenStorePath } from "../../../src/core/brain/secrets/index.ts";
+import { resolveMcpToken } from "../../../src/core/serving/token-source.ts";
 import { makeFleet, type Fleet, type Machine } from "./fixtures/fleet.ts";
-import { placeDeviceTokens } from "../../../src/core/runtime/device-config.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
+import { MissingOperationError, type OwnerProtection } from "../../../src/core/paths/index.ts";
+import {
+  createOwnerOnly,
+  handBackDeviceTokens,
+  placeDeviceTokens,
+  removeDeviceTokens,
+} from "../../../src/core/runtime/device-config.ts";
+import { migrationDir } from "../../../src/core/store-migration/journal.ts";
 
 const FAST = { settleMs: 0 } as const;
 let fleet: Fleet | null = null;
@@ -313,6 +322,47 @@ describe("a revoked token stays revoked", () => {
     expect(existsSync(device)).toBe(true);
   });
 
+  test("when another map was on the device before the migration, which stays", () => {
+    const { a, device, materials } = minted();
+    copyFileSync(tokenStorePath(a.vault, restrictToOwner), device);
+    // Minted in the vault alone: the two maps differ from here on.
+    const only = mintAgentToken(
+      a.vault,
+      "mcp_token_vault",
+      "vault",
+      defaultConfigPath(),
+      restrictToOwner,
+    ).tokenMaterial;
+    expect(runMigration(a.vault, FAST).device_tokens?.status).toBe("kept");
+    revoke(a, NAMES[0]);
+    // Twice: the map notes only the material the last rotation replaced.
+    for (let turn = 0; turn < 2; turn++) {
+      rotateAgentToken(a.vault, NAMES[1], defaultConfigPath(), restrictToOwner);
+    }
+    const before = readFileSync(device, "utf8");
+    rollback(a.vault);
+    expect(accepted(a, [...materials, only])).toEqual([false, false, true]);
+    expect(readFileSync(device, "utf8")).toBe(before);
+  });
+
+  test("when the vault's map changed too and the machine's is set aside", () => {
+    const { a, device } = minted();
+    expect(runMigration(a.vault, FAST).ok).toBe(true);
+    const path = join(a.vault, ".open-second-brain", "secrets", "mcp-tokens.json");
+    const map = JSON.parse(readFileSync(path, "utf8"));
+    revoke(a, NAMES[0]);
+    // Rotated in the vault later than this machine knows of.
+    Object.assign(map.tokens[NAMES[1]], { rotated_at: "2099-01-01T00:00:00Z", token_hash: "new" });
+    writeFileSync(path, JSON.stringify(map));
+    const dir = migrationDir(a.store());
+    const vaultMap = { path, restored: null };
+    handBackDeviceTokens(dir, vaultMap);
+    const now = JSON.parse(readFileSync(path, "utf8")).tokens;
+    expect(NAMES.map((name) => now[name].status)).toEqual(["revoked", "active"]);
+    expect(now[NAMES[1]].token_hash).toBe("new");
+    expect(removeDeviceTokens(dir, vaultMap)).toBe(`${device}.rolled-back`);
+  });
+
   test("when the rollback stops right after the switch was cleared", () => {
     const { a, device, materials } = minted();
     expect(runMigration(a.vault, FAST).ok).toBe(true);
@@ -399,7 +449,8 @@ describe("a map of this device that is not the migration's copy", () => {
     atPlacing(
       device,
       () => copyFileSync(own, device),
-      () => expect(placeDeviceTokens(a.vault, defaultConfigPath(), dir).status).toBe("same"),
+      () =>
+        expect(placeDeviceTokens(a.vault, defaultConfigPath(), dir, custody).status).toBe("same"),
     );
     expect(JSON.parse(readFileSync(join(dir, "device-tokens.json"), "utf8"))).toMatchObject({
       path: device,
@@ -416,12 +467,48 @@ describe("a map of this device that is not the migration's copy", () => {
       device,
       () => writeFileSync(device, OTHER),
       () =>
-        expect(placeDeviceTokens(a.vault, defaultConfigPath(), dir)).toEqual({
+        expect(placeDeviceTokens(a.vault, defaultConfigPath(), dir, custody)).toEqual({
           status: "kept",
           path: device,
           set_aside: `${device}.unreadable`,
         }),
     );
     expect(readFileSync(device, "utf8")).toBe(OTHER);
+  });
+
+  test("the refusal of the copy is reported before the folder that stays behind it", () => {
+    const { a } = minted();
+    const source = join(dirname(a.vault), "source.json");
+    writeFileSync(source, "{}");
+    const unprotected = Object.assign(() => false, { warn: () => {} });
+    const { rmSync } = fs;
+    const spy = spyOn(fs, "rmSync").mockImplementation((path, options) => {
+      if (!String(path).includes(".place-")) rmSync(path, options);
+    });
+    let refusal: Error | undefined;
+    try {
+      createOwnerOnly(source, `${source}.copy`, unprotected as unknown as OwnerProtection);
+    } catch (error) {
+      refusal = error as Error;
+    } finally {
+      spy.mockRestore();
+    }
+    const [first, second, ...more] = refusal!.message.split("\n");
+    expect(first).toContain("could not be restricted to the current user");
+    expect(second).toContain("was not removed whole");
+    expect(more).toEqual([]);
+  });
+
+  test("without the place of the token map is refused by its name and writes nothing", () => {
+    const { a, device } = minted();
+    const dir = join(dirname(a.vault), "migration");
+    mkdirSync(dir);
+    const partial = { ...custody, tokenStorePath: undefined };
+    const held = existsSync(device);
+    const place = () => placeDeviceTokens(a.vault, defaultConfigPath(), dir, partial as never);
+    expect(place).toThrow(MissingOperationError);
+    expect(place).toThrow(/tokenStorePath/);
+    expect(readdirSync(dir)).toEqual([]);
+    expect(existsSync(device)).toBe(held);
   });
 });

@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 
-import { buildPlan } from "../../scripts/test-selection/build.ts";
+import { buildPlan, declaredBaselinePaths } from "../../scripts/test-selection/build.ts";
 import type { ChangeRecord } from "../../scripts/test-selection/classify.ts";
 import { readCheckout, gitIn } from "../../scripts/test-selection/inputs.ts";
 import type { Plan } from "../../scripts/test-selection/plan.ts";
@@ -96,12 +96,23 @@ function discoverTests(dir: string, rel = "tests"): string[] {
   return out;
 }
 
+/** Every `from "..."` specifier of an inventory file, read once for all suffix queries. */
+const fileSpecifiers = new Map<string, ReadonlyArray<string>>();
+
+function specifiersOf(path: string): ReadonlyArray<string> {
+  let specifiers = fileSpecifiers.get(path);
+  if (specifiers === undefined) {
+    const text = readFileSync(join(root, ...path.split("/")), "utf8");
+    specifiers = [...text.matchAll(/from\s+["']([^"']*)["']/g)].map((match) => match[1]!);
+    fileSpecifiers.set(path, specifiers);
+  }
+  return specifiers;
+}
+
 /** Tests whose text imports a module whose path ends with `suffix` (independent of the selector's parser). */
 function textImporters(suffix: string): string[] {
-  const escaped = suffix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`from\\s+["'][^"']*${escaped}["']`);
   return inventory.filter((path) =>
-    pattern.test(readFileSync(join(root, ...path.split("/")), "utf8")),
+    specifiersOf(path).some((specifier) => specifier.endsWith(suffix)),
   );
 }
 
@@ -197,7 +208,10 @@ function recordsAt(paths: string[]): ChangeRecord[] {
   return paths.map((path) => ({ status: "M", path, mode: tree.get(path) ?? "100644" }));
 }
 
-function selectRecords(paths: string[]): Result {
+function selectRecords(
+  paths: string[],
+  baselinePaths: ReadonlySet<string> = new Set([BASELINE]),
+): Result {
   return resultOf(
     buildPlan({
       root,
@@ -205,7 +219,7 @@ function selectRecords(paths: string[]): Result {
       base: head,
       forced: [],
       records: recordsAt(paths),
-      baselinePaths: new Set([BASELINE]),
+      baselinePaths,
     }).plan,
   );
 }
@@ -317,14 +331,14 @@ CASES.push(
     }),
   ],
   [
-    "M src/core/identity-reminder.ts",
-    () => selectRecords(["src/core/identity-reminder.ts"]),
+    "M src/openclaw/identity-reminder.ts",
+    () => selectRecords(["src/openclaw/identity-reminder.ts"]),
     affected(
       () => [
         "tests/core/identity-reminder.test.ts",
         "tests/core/board/capture-health.test.ts",
         "tests/contract/startup-smoke.test.ts",
-        ...textImporters("/core/identity-reminder.ts"),
+        ...textImporters("/openclaw/identity-reminder.ts"),
       ],
       {
         below: [60, 100],
@@ -344,22 +358,22 @@ CASES.push(
     ]),
   ],
   [
-    "M src/core/identity-reminder.ts and M README.md",
-    () => selectRecords(["src/core/identity-reminder.ts", "README.md"]),
+    "M src/openclaw/identity-reminder.ts and M README.md",
+    () => selectRecords(["src/openclaw/identity-reminder.ts", "README.md"]),
     affected(
       () => [
         "tests/core/identity-reminder.test.ts",
         "tests/core/board/capture-health.test.ts",
         ...DOCS_READERS,
       ],
-      { superset: () => [...selectRecords(["src/core/identity-reminder.ts"]).selected] },
+      { superset: () => [...selectRecords(["src/openclaw/identity-reminder.ts"]).selected] },
     ),
   ],
   [
-    "M src/core/identity-reminder.ts and M OpenSpec Markdown",
-    () => selectRecords(["src/core/identity-reminder.ts", "openspec/project.md"]),
+    "M src/openclaw/identity-reminder.ts and M OpenSpec Markdown",
+    () => selectRecords(["src/openclaw/identity-reminder.ts", "openspec/project.md"]),
     affected(() => ["tests/core/identity-reminder.test.ts", ...DOCS_READERS], {
-      superset: () => [...selectRecords(["src/core/identity-reminder.ts"]).selected],
+      superset: () => [...selectRecords(["src/openclaw/identity-reminder.ts"]).selected],
     }),
   ],
   [
@@ -423,6 +437,14 @@ CASES.push(
         readFileSync(join(root, ...p.split("/")), "utf8").includes("module-catalogue.json"),
       ),
     ]),
+  ],
+  [
+    "M boundaries/callers/cli.txt",
+    () => {
+      const path = "boundaries/callers/cli.txt";
+      return selectRecords([path], declaredBaselinePaths(new Map([[path, "100644"]])));
+    },
+    affected(() => textImporters("/boundaries/graph.ts")),
   ],
   [
     "R3 step one, one file",
@@ -601,8 +623,8 @@ describe("negative controls against the same assertions", () => {
     expect(atLimit.selected.length * den).toBeGreaterThanOrEqual(inventory.length * num);
     expect(violations(math, atLimit)).not.toEqual([]);
     const sixty = Math.ceil((inventory.length * 60) / 100);
-    const source = expectationOf("M src/core/identity-reminder.ts");
-    const base = real("M src/core/identity-reminder.ts");
+    const source = expectationOf("M src/openclaw/identity-reminder.ts");
+    const base = real("M src/openclaw/identity-reminder.ts");
     const atSixty = {
       ...base,
       selected: [...new Set([...base.selected, ...inventory])].slice(0, sixty),

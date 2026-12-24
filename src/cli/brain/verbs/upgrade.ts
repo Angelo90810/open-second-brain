@@ -4,34 +4,45 @@ import {
   BrainUpgradeError,
   BrainUpgradeStoreOnlyError,
   upgradeBlockedByStore,
-  type UpgradePlan,
+  type UpgradeReads,
 } from "../../../core/maintenance/upgrade.ts";
+import type { UpgradePlan } from "../../../core/maintenance/index.ts";
 import { basename } from "node:path";
-import {
-  brainVerbContext,
-  describeErrorChain,
-  fail,
-  ok,
-  okJson,
-  parse,
-  upgradeRenderers,
-} from "../helpers.ts";
+import { brainVerbContext, parse, upgradeRenderers } from "../helpers.ts";
+import { describeErrorChain, fail, ok, okJson } from "../../output.ts";
 import { readSingleLine } from "../rollback-prompt.ts";
 import { info } from "../../output.ts";
 import {
-  AUTO_MIGRATION_STATE,
-  autoMigrationReport,
-  autoMigrationReportJson,
+  openStoreMigration,
   type AutoMigrationReport,
-} from "../../../core/store-migration/auto-report.ts";
+  type StoreMigrationGroupsOf,
+} from "../../../core/store-migration/index.ts";
+import { openPolicy } from "../../../core/brain/policy/index.ts";
 import { runSelfHealUpgrade } from "../../../core/maintenance/self-heal-upgrade.ts";
 import {
   clearSelfHealUpgradeFailure,
   describeSelfHealUpgradeFailure,
   readSelfHealUpgradeFailure,
   recordSelfHealUpgradeFailure,
-  type SelfHealUpgradeFailure,
 } from "../../../core/maintenance/self-heal-upgrade-state.ts";
+import type { SelfHealUpgradeFailure } from "../../../core/store-migration/index.ts";
+import { storeMachinePlace } from "../../../core/config.ts";
+import { resolveConfiguredStoreRoot } from "../../../core/store/store-paths.ts";
+import { processFacts } from "../../../core/runtime/index.ts";
+import { machineStateRoot } from "../../../core/state/machine-state.ts";
+
+/** The report of the store migration, loaded before the upgrade writes. */
+type Reports = StoreMigrationGroupsOf<"report">;
+
+/** What a plan reads of the policy and of the install module, each through its door. */
+async function upgradeReads(vault: string, configPath: string): Promise<UpgradeReads> {
+  const { openInstall } = await import("../../../core/install/index.ts");
+  const [{ loadBrainConfig }, { DEFAULT_BRAIN_CONFIG_YAML }] = await Promise.all([
+    openPolicy({ vault, configPath }).settingReads(),
+    openInstall().configTemplate(),
+  ]);
+  return { loadBrainConfig, DEFAULT_BRAIN_CONFIG_YAML };
+}
 
 /** JSON shape of a recorded automatic-upgrade failure. */
 function failureJson(failure: SelfHealUpgradeFailure): Record<string, unknown> {
@@ -53,6 +64,7 @@ async function printPlan(
   plan: UpgradePlan,
   failure: SelfHealUpgradeFailure | null,
   migration: AutoMigrationReport,
+  reports: Reports,
   json: boolean,
 ): Promise<void> {
   const { printUpgradePlanText, renderUpgradePlanJson } = await upgradeRenderers();
@@ -60,7 +72,7 @@ async function printPlan(
     okJson({
       ...renderUpgradePlanJson(plan),
       self_heal_failure: failure === null ? null : failureJson(failure),
-      store_migration: autoMigrationReportJson(migration),
+      store_migration: reports.autoMigrationReportJson(migration),
       // A file the plan could not read or plan makes the preview
       // incomplete: `ok` says so, as the dry run's exit code 1 does.
       ok: plan.errors === 0,
@@ -71,11 +83,14 @@ async function printPlan(
   if (failure !== null) {
     info(`last automatic upgrade: ${describeSelfHealUpgradeFailure(failure)}`);
   }
-  printMigrationLine(migration);
+  printMigrationLine(migration, reports);
 }
 
 /** The store migration's one text line, unless nothing is to migrate. */
-function printMigrationLine(migration: AutoMigrationReport): void {
+function printMigrationLine(
+  migration: AutoMigrationReport,
+  { AUTO_MIGRATION_STATE }: Reports,
+): void {
   if (migration.state !== AUTO_MIGRATION_STATE.notNeeded) {
     info(
       `store migration: ${migration.state}; the next start ${migration.nextStart}` +
@@ -110,6 +125,7 @@ export async function cmdBrainUpgrade(argv: string[]): Promise<number> {
   const selfHealToken = flags["self-heal"] as string | undefined;
   if (selfHealToken !== undefined) {
     runSelfHealUpgrade(vault, {
+      ...(await upgradeReads(vault, config)),
       lockToken: selfHealToken,
       configPath: config,
     });
@@ -125,6 +141,12 @@ export async function cmdBrainUpgrade(argv: string[]): Promise<number> {
   // planning or prompting, and record no failure for it. Asked to apply,
   // that is a refusal (exit 1, `ok: false`); asked to look, it is the
   // answer (exit 0, `ok: true`), so the exit code and `ok` always agree.
+  const site = {
+    ...storeMachinePlace(resolveConfiguredStoreRoot, config),
+    ...processFacts(),
+    stateRoot: machineStateRoot,
+  };
+  const reports = await openStoreMigration().report();
   let blocked: boolean;
   try {
     blocked = upgradeBlockedByStore(vault);
@@ -136,7 +158,7 @@ export async function cmdBrainUpgrade(argv: string[]): Promise<number> {
     const refused = Boolean(flags["apply"]);
     // A look still carries the store migration's state: a switch an
     // attempt did not finish is what the next start finishes.
-    const migration = refused ? null : autoMigrationReport({ vault, configPath: config });
+    const migration = refused ? null : reports.autoMigrationReport({ vault, at: site });
     if (flags["json"]) {
       okJson(
         refused
@@ -145,33 +167,34 @@ export async function cmdBrainUpgrade(argv: string[]): Promise<number> {
               ok: true,
               store_only: true,
               note: message,
-              store_migration: autoMigrationReportJson(migration!),
+              store_migration: reports.autoMigrationReportJson(migration!),
             },
       );
     } else {
       process.stderr.write(`${message}\n`);
-      if (migration !== null) printMigrationLine(migration);
+      if (migration !== null) printMigrationLine(migration, reports);
     }
     return refused ? 1 : 0;
   }
 
+  const reads = await upgradeReads(vault, config);
   let plan: UpgradePlan;
   try {
-    plan = planUpgrade(vault, config);
+    plan = planUpgrade(vault, config, reads);
   } catch (exc) {
     return fail(`upgrade plan failed: ${(exc as Error).message ?? exc}`);
   }
 
-  const failure = readSelfHealUpgradeFailure(vault);
-  const migration = autoMigrationReport({ vault, configPath: config });
+  const failure = readSelfHealUpgradeFailure(vault, site);
+  const migration = reports.autoMigrationReport({ vault, at: site });
 
   if (flags["check"]) {
-    await printPlan(plan, failure, migration, Boolean(flags["json"]));
+    await printPlan(plan, failure, migration, reports, Boolean(flags["json"]));
     return plan.pending > 0 || plan.errors > 0 ? 2 : 0;
   }
 
   if (!flags["apply"]) {
-    await printPlan(plan, failure, migration, Boolean(flags["json"]));
+    await printPlan(plan, failure, migration, reports, Boolean(flags["json"]));
     // A file the plan could not read (a permission, an I/O error) is
     // printed as an ERROR line: the preview is incomplete, so it does not
     // exit as a clean one.
@@ -193,8 +216,7 @@ export async function cmdBrainUpgrade(argv: string[]): Promise<number> {
     if (flags["json"]) {
       okJson({ run_id: "", snapshot_path: "", files_updated: [], ...notRepaired });
     } else if (byHand.length > 0) {
-      const { printUpgradePlanText } = await upgradeRenderers();
-      printUpgradePlanText({ ...plan, files: byHand });
+      (await upgradeRenderers()).printUpgradePlanText({ ...plan, files: byHand });
     } else {
       ok("upgrade: nothing to do; all managed files match the current release.");
     }

@@ -6,7 +6,7 @@
  * property names the row's wrong result first; a counter below ten throws
  * a generator error even when every history held.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   closeSync,
   existsSync,
@@ -22,17 +22,13 @@ import { dirname, join, resolve } from "node:path";
 
 import { migrationGatePath, readMigrationGate } from "../../../src/core/migration-gate.ts";
 import { processAlive } from "../../../src/core/runtime/process-alive.ts";
-import {
-  forceReleaseGate,
-  MigrationGateBusyError,
-  holdGateFor,
-} from "../../../src/core/store-migration/quiesce.ts";
+import { holdGateFor } from "../../../src/core/store-migration/quiesce.ts";
 import {
   DEVICE_SWITCHED_KIND,
   MIGRATION_COHORT_KIND,
-  MIGRATION_DONE_KIND,
   MIGRATION_STREAM,
-} from "../../../src/core/store-migration/migration-records.ts";
+} from "../../../src/core/store/switch-facts.ts";
+import { MIGRATION_DONE_KIND } from "../../../src/core/store-migration/migration-records.ts";
 import {
   MigrationBackupError,
   takeMigrationBackups,
@@ -49,9 +45,11 @@ import {
   CRASH_AFTER_RECORD,
   CRASH_AFTER_REPLAY,
   expectHookCrash,
+  forceReleaseGate,
   logRow,
   makeSandbox,
   migrateStoreEntry,
+  MigrationGateBusyError,
   productionHost,
   replacedOf,
   readAllText,
@@ -63,6 +61,7 @@ import {
   type Sandbox,
 } from "./adapter.ts";
 import type { StoreMigrationRow } from "./schedules.ts";
+import { migrationSite } from "../../helpers/store-migration-site.ts";
 
 /** Fixed, so every run explores the same histories. */
 export const PROPERTY_SEED = 20261218;
@@ -178,7 +177,7 @@ function prepareSwitched(sandbox: Sandbox, cohort: ReadonlyArray<string> = []): 
   });
 }
 
-function sample<T>(arb: fc.Arbitrary<T>, numRuns: number): T[] {
+function sample<T>(arb: fc.Arbitrary<T>, numRuns: number): Promise<T[]> {
   return fc.sample(arb, { seed: PROPERTY_SEED, numRuns });
 }
 
@@ -189,7 +188,7 @@ async function gateHeld(history: {
   const sandbox = makeSandbox("o2b-prop-gate-", { withStore: false });
   try {
     if (history.holderLive) {
-      holdGateFor(sandbox.vault, history.runId);
+      holdGateFor(sandbox.vault, migrationSite(), history.runId);
     } else {
       mkdirSync(dirname(migrationGatePath()), { recursive: true });
       writeFileSync(
@@ -229,7 +228,7 @@ async function gateHeld(history: {
 
 function forceRelease(_vault: string): string {
   try {
-    const result = forceReleaseGate();
+    const result = forceReleaseGate(migrationSite());
     return result.kind === "none" ? "none" : result.kind;
   } catch (error) {
     if (error instanceof MigrationGateBusyError) return "error";
@@ -245,7 +244,7 @@ async function oneRunnerPerVault(history: {
   const sandbox = makeSandbox("o2b-prop-runner-", { withStore: false });
   try {
     if (history.holderLive) {
-      holdGateFor(sandbox.vault, history.firstId);
+      holdGateFor(sandbox.vault, migrationSite(), history.firstId);
     } else {
       mkdirSync(dirname(migrationGatePath()), { recursive: true });
       writeFileSync(
@@ -262,7 +261,7 @@ async function oneRunnerPerVault(history: {
     const observedLive = before !== null && processAlive(before.pid);
     let started = false;
     try {
-      holdGateFor(sandbox.vault, history.secondId);
+      holdGateFor(sandbox.vault, migrationSite(), history.secondId);
       started = true;
     } catch (error) {
       if (!(error instanceof MigrationGateBusyError)) throw error;
@@ -327,7 +326,7 @@ async function backupBeforeImport(history: {
         migrationCatalogue(sandbox.vault),
         dir,
         null,
-        productionHost().protectToOwner,
+        productionHost,
         history.tampered
           ? {
               afterManifest: () => {
@@ -962,7 +961,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
   };
   switch (row) {
     case "gateHeld": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           holderLive: fc.boolean(),
           runId: fc.integer({ min: 0, max: 999 }).map((n) => `migrate-${latinLetters(n)}`),
@@ -977,7 +976,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "oneRunnerPerVault": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           holderLive: fc.boolean(),
           firstId: fc.integer({ min: 0, max: 999 }).map((n) => `migrate-${latinLetters(n)}`),
@@ -993,7 +992,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "backupBeforeImport": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           tampered: fc.boolean(),
           target: fc.boolean().map((last) => (last ? "last" : "note") as "last" | "note"),
@@ -1010,7 +1009,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "importOnce": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           crash: fc.boolean(),
           text: fc.integer({ min: 0, max: 999 }).map((n) => `once-${latinLetters(n)}`),
@@ -1025,7 +1024,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "laterMachineWaitsForCut": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           cut: fc
             .integer({ min: 0, max: 2 })
@@ -1048,7 +1047,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "removalAfterVerifiedCopy": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           gap: fc.boolean(),
           text: fc.integer({ min: 0, max: 999 }).map((n) => latinLetters(n)),
@@ -1063,7 +1062,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "removalWaitsForCohort": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           variant: fc
             .integer({ min: 0, max: 3 })
@@ -1089,7 +1088,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "nothingLeavesUnkept": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           twoRoots: fc.boolean(),
           collision: fc.boolean(),
@@ -1105,7 +1104,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "lateLinesBeforeRemoval": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           scenario: fc
             .integer({ min: 0, max: 2 })
@@ -1128,7 +1127,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "lateLinesOnce": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           change: fc
             .integer({ min: 0, max: 2 })
@@ -1151,7 +1150,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "rollbackOnce": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           lateArrived: fc.boolean(),
           text: fc.integer({ min: 0, max: 999 }).map((n) => `late-rb-${latinLetters(n)}`),
@@ -1166,7 +1165,7 @@ export async function runProperty(row: StoreMigrationRow): Promise<Record<string
       return counters;
     }
     case "rollbackRestoresWhole": {
-      const cases = sample(
+      const cases = await sample(
         fc.record({
           scenario: fc
             .integer({ min: 0, max: 2 })

@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { readDeviceId } from "../../src/core/config.ts";
 import {
   brainDirs,
   preferencePath,
@@ -34,6 +35,7 @@ import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../src/core/runtime/markdown-neutralize-mode.ts";
 import { dream } from "../helpers/dream.ts";
 import { attestationIndexStamp } from "../helpers/host-inputs.ts";
+import { diagnosticHost } from "../helpers/diagnostic-host.ts";
 import { searchOperations } from "../helpers/search-ports.ts";
 import { CHMOD_CANNOT_DENY, IS_WINDOWS } from "../helpers/platform.ts";
 import { doctorRulePolicy as testRulePolicy } from "../helpers/doctor-policy.ts";
@@ -65,7 +67,12 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const context = () => ({ policy: testRulePolicy, platformDirsEnv: processDirsEnv(), configPath });
+const context = () => ({
+  policy: testRulePolicy,
+  platformDirsEnv: processDirsEnv(),
+  readDeviceId,
+  configPath,
+});
 
 const pass = (day: string) =>
   dream(vault, { ...context(), now: new Date(`${day}T20:00:00Z`), agentName: "tester" });
@@ -197,6 +204,7 @@ describe("a consumed signal whose name is taken in processed/", () => {
         searchOperations,
         protectToOwner: restrictToOwner,
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       },

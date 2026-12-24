@@ -41,15 +41,17 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { normalizeAgentArgument } from "../../agent-identity.ts";
+import { normalizeAgentArgument } from "../../paths/index.ts";
 import { resolveAgentName } from "../../config.ts";
 import { sanitiseTextField } from "../../redactor.ts";
-import { parseFrontmatterText, SLUG_MAX_LEN, titleSlug } from "../../vault.ts";
+import { remoteDenyVisibilityTokens } from "../../paths/index.ts";
+import { parseFrontmatterText } from "../../vault.ts";
+import { SLUG_MAX_LEN, titleSlug } from "../../text/index.ts";
 import { appendLogEvent } from "../../brain/log.ts";
 import { BRAIN_DECISIONS_REL } from "../../brain/path-constants.ts";
 import { decisionsDir, decisionPath } from "../../brain/paths.ts";
-import { isoDate, isoSecond } from "../../brain/time.ts";
-import { BRAIN_LOG_EVENT_KIND } from "../../brain/types.ts";
+import { isoDate, isoSecond } from "../../paths/index.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../paths/index.ts";
 import { recordDecision, takenDecisionSlug } from "./record.ts";
 import { appendDecisionChangeReceipt, DECISION_CHANGE_REASON } from "./receipts.ts";
 import { lockDirSync } from "../../fs-lock.ts";
@@ -57,12 +59,14 @@ import {
   assertLaneWrite,
   lanePageExists,
   listLaneFiles,
+  parseLanePage,
   readLaneFile,
   readLaneText,
+  rewriteLaneText,
   writeLaneText,
-  lanePagesInStore,
   withLaneLock,
 } from "../../store/lane-pages.ts";
+import { lanePagesInStore } from "../../store/lane-entry-store.ts";
 import { assertCreateMatchAtReach, takenOnWholeFold } from "../../store/lane-reach-guard.ts";
 
 // ----- Vocabulary -----------------------------------------------------------
@@ -941,6 +945,8 @@ export function resolveOpenDecision(
         ...(input.configPath !== undefined ? { configPath: input.configPath } : {}),
         ...(input.origin !== undefined ? { origin: input.origin } : {}),
         ...(input.readable !== undefined ? { readable: input.readable } : {}),
+        // The page repeats the question's title, so it repeats its reservation.
+        visibility: [...remoteDenyVisibilityTokens(parseLanePage(vault, record.path)[0])],
       });
       decisionId = minted.record.id;
     }
@@ -952,7 +958,7 @@ export function resolveOpenDecision(
       choice,
       decision: `[[${decisionId}]]`,
     });
-    writeLaneText(vault, record.path, renderRecord(stamped));
+    rewriteLaneText(vault, record.path, renderRecord(stamped));
 
     try {
       appendLogEvent(
@@ -1029,7 +1035,7 @@ export function discardOpenDecision(
       discardedAt: isoSecond(now),
       discardReason: reason,
     });
-    writeLaneText(vault, record.path, renderRecord(stamped));
+    rewriteLaneText(vault, record.path, renderRecord(stamped));
 
     try {
       appendLogEvent(

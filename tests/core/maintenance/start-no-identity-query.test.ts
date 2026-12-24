@@ -17,10 +17,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { readDeviceId } from "../../../src/core/config.ts";
 import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { collectRuntimeNotices } from "../../../src/core/brain/runtime-notices.ts";
 import { writeSignal } from "../../../src/core/rules/signal.ts";
-import { resetFreezeMarkerCache } from "../../../src/core/brain/freeze-marker.ts";
+import { resetFreezeMarkerCache } from "../../../src/core/store/freeze-gate.ts";
 import { resetVaultIdentityPins } from "../../../src/core/brain/vault-identity.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import { AUTO_MIGRATION_SPAWN, ensureVaultCurrent } from "../../helpers/ensure-current.ts";
@@ -31,7 +32,7 @@ import {
   autoMigrationLockPath,
   recordAutoMigrationWaiting,
 } from "../../../src/core/store-migration/auto-state.ts";
-import { AUTO_LEGACY_REMOVAL_FLAG } from "../../../src/core/store-migration/auto-removal.ts";
+import { AUTO_LEGACY_REMOVAL_FLAG } from "../../../src/core/store-migration/auto-removal-notice.ts";
 import { runAutoStoreMigration } from "../store-migration/fixtures/auto-worker.ts";
 import * as processIdentity from "../../../src/core/runtime/process-identity.ts";
 import * as o2bCommand from "../../../src/core/maintenance/o2b-command.ts";
@@ -39,6 +40,7 @@ import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
 import { searchMembers } from "../../helpers/search-members.ts";
+import { migrationSite } from "../../helpers/store-migration-site.ts";
 
 const DEVICE = "dev-a";
 const ENV_KEYS = [
@@ -93,7 +95,7 @@ beforeEach(() => {
       date: "2026-11-17",
       slug: "legacy-signal",
     },
-    { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+    { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
   );
 });
 
@@ -184,9 +186,9 @@ describe("a start queries no process identity", () => {
 
   test("a legacy machine whose worker runs: it starts nothing", async () => {
     const pid = liveHolder();
-    mkdirSync(dirname(autoMigrationLockPath(vault)), { recursive: true });
+    mkdirSync(dirname(autoMigrationLockPath(vault, migrationSite())), { recursive: true });
     writeFileSync(
-      autoMigrationLockPath(vault),
+      autoMigrationLockPath(vault, migrationSite()),
       JSON.stringify({ token: "t", pid, started: "test:worker", since: new Date().toISOString() }),
     );
     const watch = watchStart();
@@ -217,6 +219,7 @@ describe("a start queries no process identity", () => {
   test("a machine waiting for another device's store: it starts nothing", async () => {
     recordAutoMigrationWaiting(
       vault,
+      migrationSite(),
       { missing: [], firstMachines: ["dev-b"], awaitsStore: true },
       new Date(),
     );

@@ -1,3 +1,4 @@
+import { PULSE_SETTINGS } from "../../helpers/pulse-settings.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * The writers of a display name (change pulse-project-names, design D4.4
@@ -22,18 +23,19 @@ import {
 } from "../../../src/core/pulse/project-names.ts";
 import { listenPulseWake, type PulseWakeChannel } from "../../../src/core/pages/pulse/web-wake.ts";
 import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { readStreamRecords } from "../../../src/core/store/read/stream-read.ts";
 import { listShards } from "../../../src/core/store/shard-list.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { tempDirs } from "../../helpers/temp-dir.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
 import { repoProject } from "./fixtures/project.ts";
 import { pulseWrite } from "../../../src/core/pulse/handler.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 const DEVICE = "dev-a";
 const WORKER = join(import.meta.dir, "fixtures", "name-worker.ts");
@@ -59,7 +61,7 @@ afterEach(async () => {
 const ctx = {
   vault: null,
   agent: "owner-agent",
-  forgetDreamOwnerCheck: () => {},
+  settings: PULSE_SETTINGS,
   configPath: defaultConfigPath(),
 } as const;
 const asDevice = <T>(fn: () => T): T => withDeviceId(DEVICE, fn);
@@ -194,7 +196,7 @@ describe("a name is one entry record of the owner", () => {
       writePulseProjectName(handle, "my-app", "See [[Notes/secret]]", {
         vault,
         agent: "owner-agent",
-        forgetDreamOwnerCheck: () => {},
+        settings: PULSE_SETTINGS,
         configPath: defaultConfigPath(),
       }),
     );

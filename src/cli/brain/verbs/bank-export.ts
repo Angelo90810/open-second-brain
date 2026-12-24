@@ -12,13 +12,9 @@ import {
   egressContentClassSplit,
   redactForEgress,
 } from "../../../core/egress/guard.ts";
-import {
-  assertDestinationOutsideView,
-  bankExportOperations,
-  brainVerbContext,
-  fail,
-  parse,
-} from "../helpers.ts";
+import { assertDestinationOutsideView } from "../../helpers.ts";
+import { bankExportOperations, brainVerbContext, parse } from "../helpers.ts";
+import { fail } from "../../output.ts";
 import { viewPageOmissionNotice } from "../../helpers.ts";
 import { assertDestinationOutsideGatedVault } from "../../../core/migration-gate.ts";
 
@@ -103,12 +99,12 @@ export async function cmdBrainBankExport(argv: string[]): Promise<number> {
   const { vault } = brainVerbContext(flags);
   const classPolicy = { contentClass: { include: flags["include-prompt-derived"] === true } };
   const includeReserved = flags["include-reserved"] === true;
-  const viewPages: string[] = [];
   const { exportBankBundleDetailed, preferenceDenialNotice } = await (
     await import("../../../core/brain/portability/index.ts")
   )
     .openPortability()
     .groups("bank", "preferences");
+  const viewPages: string[] = [];
 
   let json: string;
   let redacted: boolean;

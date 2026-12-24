@@ -1,3 +1,4 @@
+import { OWN_STORE } from "../../helpers/own-store.ts";
 import { defaultConfigPath } from "../../../src/core/config.ts";
 /**
  * `brain_digest` v0.10.11 — `most_applied` block in Markdown + JSON.
@@ -14,8 +15,9 @@ import { join } from "node:path";
 
 import { renderDigest } from "../../helpers/topic-review.ts";
 import { appendLogEvent } from "../../../src/core/brain/log.ts";
-import { BrainConfigError } from "../../../src/core/brain/policy/config-exports.ts";
-import { BRAIN_APPLY_RESULT, BRAIN_LOG_EVENT_KIND } from "../../../src/core/brain/types.ts";
+import { BrainConfigError } from "../../../src/core/paths/index.ts";
+import { BRAIN_APPLY_RESULT } from "../../../src/core/brain/types.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../../src/core/paths/index.ts";
 import { storePagesIn } from "../../../src/core/rules/memory-pages.ts";
 
 let vault: string;
@@ -74,6 +76,7 @@ describe("digest most_applied block — defaults", () => {
     const result = renderDigest(
       vault,
       {
+        boardStore: OWN_STORE,
         policy: testRulePolicy,
         storePagesIn,
         format: "json",
@@ -94,6 +97,7 @@ describe("digest most_applied block — defaults", () => {
     const result = renderDigest(
       vault,
       {
+        boardStore: OWN_STORE,
         policy: testRulePolicy,
         storePagesIn,
         format: "markdown",
@@ -112,6 +116,7 @@ describe("digest most_applied block — defaults", () => {
     const result = renderDigest(
       vault,
       {
+        boardStore: OWN_STORE,
         policy: testRulePolicy,
         storePagesIn,
         format: "json",
@@ -132,6 +137,7 @@ describe("digest most_applied block — defaults", () => {
     const result = renderDigest(
       vault,
       {
+        boardStore: OWN_STORE,
         policy: testRulePolicy,
         storePagesIn,
         format: "markdown",
@@ -157,6 +163,7 @@ describe("digest most_applied block — custom config", () => {
     const result = renderDigest(
       vault,
       {
+        boardStore: OWN_STORE,
         policy: testRulePolicy,
         storePagesIn,
         format: "json",
@@ -182,6 +189,7 @@ describe("digest most_applied block — custom config", () => {
     const result = renderDigest(
       vault,
       {
+        boardStore: OWN_STORE,
         policy: testRulePolicy,
         storePagesIn,
         format: "markdown",
@@ -208,6 +216,7 @@ describe("digest most_applied block — custom config", () => {
       renderDigest(
         vault,
         {
+          boardStore: OWN_STORE,
           policy: testRulePolicy,
           storePagesIn,
           format: "json",

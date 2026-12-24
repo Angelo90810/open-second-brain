@@ -4,8 +4,9 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { buildRecord, type StoreRecord } from "../../../src/core/store/envelope.ts";
-import { foldViewWriter } from "../../../src/core/view/writer-fold.ts";
+import { buildRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
+import { foldViewWriter } from "../../helpers/view-writer.ts";
 
 let ms = 1_000;
 function rec(device: string, kind: string, body: Record<string, unknown>): StoreRecord {

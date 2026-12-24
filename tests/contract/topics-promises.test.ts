@@ -9,13 +9,13 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { resetFreezeMarkerCache } from "../../src/core/brain/freeze-marker.ts";
+import { resetFreezeMarkerCache } from "../../src/core/store/freeze-gate.ts";
 import { openPolicy } from "../../src/core/brain/policy/index.ts";
 import { openDream, type DreamPassStep } from "../../src/core/dream/index.ts";
 import { withPrivateWithheld } from "../../src/core/store/caller-reach.ts";
 import { newUlid } from "../../src/core/store/ulid.ts";
 import { openTopics, type TopicActionInput } from "../../src/core/topics/index.ts";
-import { runTopicShowWithPage } from "../../src/core/view/topic-show.ts";
+import { runTopicShowWithPage } from "../helpers/view-topics.ts";
 import { switchDevice } from "../core/brain/store-only/fixtures.ts";
 import { closedFixture, type ClosedFixture } from "../core/topics/fixtures/closed-fixture.ts";
 import { ask } from "../core/topics/fixtures/closed-run.ts";

@@ -6,7 +6,6 @@
  * private partition removes the page without the store"; lead brief point
  * 5).
  */
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
@@ -15,10 +14,8 @@ import { join } from "node:path";
 
 import { publishBoardHtml, refreshBoardHtml } from "../../../src/core/pages/html-state.ts";
 import { boardHeld, boardStillHeld } from "../../../src/core/board/read.ts";
-import {
-  recordSessionTranscriptPath,
-  sessionPathsLockTarget,
-} from "../../../src/core/board/session-paths.ts";
+import { recordSessionTranscriptPath } from "../../../src/core/board/session-paths.ts";
+import { sessionPathsLockTarget } from "../../../src/core/store/session-paths-clear.ts";
 import * as projection from "../../../src/core/board/projection.ts";
 import { dream } from "../../helpers/dream.ts";
 import * as heldLedger from "../../../src/core/store/held-ledger.ts";
@@ -49,6 +46,8 @@ import { card, writeSource } from "../board/fixtures/projection.ts";
 import { switchDevice } from "../brain/store-only/fixtures.ts";
 import { makeStoreEnv, type StoreEnv } from "./fixtures/store-env.ts";
 import { VIEW_TARGET_HOST } from "../../../src/core/config.ts";
+import { VIEW_PORTS } from "../../helpers/view-ports.ts";
+import { BOARD_FOLD } from "../../helpers/board-topics.ts";
 
 /** The real lock, for spies that forward to it. */
 const realAcquireDirLock = localLock.acquireDirLock;
@@ -172,7 +171,8 @@ describe("the leave removes the page", () => {
       expect(during.length).toBeGreaterThanOrEqual(1);
       for (const answer of during) expect(answer).toEqual({ busy: true });
       expect(heldLedger.isHeldPartitionMarked(e.storeRoot, "private")).toBe(true);
-      expect(existsSync(paths.page)).toBe(true);
+      // The private page does not wait for the staging folder.
+      expect(existsSync(paths.page)).toBe(false);
     },
   );
 });
@@ -195,7 +195,11 @@ describe("a publisher in flight during the leave", () => {
       result = withLockTimersCleared(() =>
         withBackgroundLockWait(
           () =>
-            refreshBoardHtml(store, e.vault, Date.now(), { waitMs: 5_000, view: VIEW_TARGET_HOST }),
+            refreshBoardHtml(store, e.vault, Date.now(), {
+              ...BOARD_FOLD,
+              waitMs: 5_000,
+              view: VIEW_TARGET_HOST,
+            }),
           {
             sleep: (ms) => {
               expect(builds).not.toHaveBeenCalled();
@@ -276,7 +280,7 @@ describe("a lost private partition, with no store handle", () => {
         expect(res.stderr).toContain("o2b store partition leave private");
       } else if (entry === "session-start") {
         const result = runAutoViewPass({
-          pulse: PULSE_VIEW_OPERATIONS,
+          ...VIEW_PORTS,
           trigger: "session-start",
           configPath: e.configPath,
         });

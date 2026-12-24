@@ -8,7 +8,10 @@
  * shim, at which the import edges to it were recorded (rule R4). A line
  * of the first kind never leaves the file once a base holds it; a line
  * of the other two leaves with its module or shim. `cuts` marks the
- * making of the cut list, and never leaves either.
+ * making of the cut list, and never leaves either. `callers flat-roots`
+ * and `callers units` mark the first recording of the lists of the callers
+ * for the flat roots and for the undeclared units (rule D7), and never
+ * leave either.
  */
 
 import { ENFORCED_RULES } from "./entries.ts";
@@ -21,6 +24,17 @@ const SHIM_PREFIX = "shim ";
 
 /** The line of the making of the cut list. */
 export const CUTS_LINE = "cuts";
+
+/** The line of the first recording of the lists of the callers for the flat roots. */
+export const CALLERS_FLAT_LINE = "callers flat-roots";
+
+/** The line of the first recording of the lists of the callers for the undeclared units. */
+export const CALLERS_UNITS_LINE = "callers units";
+
+/** Whether a line marks a recording of the lists of the callers. */
+export function isCallersLine(line: string): boolean {
+  return line === CALLERS_FLAT_LINE || line === CALLERS_UNITS_LINE;
+}
 
 /** The line of the first recording of a rule. */
 export function ruleLine(rule: string): string {
@@ -71,6 +85,7 @@ const LINE_KINDS: ReadonlyArray<(line: string) => boolean> = [
   (line) => moduleOfLine(line) !== null,
   (line) => shimOfLine(line) !== null,
   (line) => line === CUTS_LINE,
+  isCallersLine,
 ];
 
 /** Whether a line of `recorded.txt` is of a known kind. */
@@ -80,13 +95,14 @@ export function isKnownRecordedLine(line: string): boolean {
 
 /** Whether a line, once a base holds it, may never leave the tree. */
 export function isPermanentLine(line: string): boolean {
-  return ruleOfLine(line) !== null || line === CUTS_LINE;
+  return ruleOfLine(line) !== null || line === CUTS_LINE || isCallersLine(line);
 }
 
-/** The rule id a finding about a line names: the rule, D1 for a module, R4 for a shim. */
+/** The rule id a finding about a line names: the rule, D1 for a module, R4 for a shim, D7 for the callers. */
 export function ruleOfRecordedLine(line: string): string | null {
   if (moduleOfLine(line) !== null) return "D1";
   if (shimOfLine(line) !== null) return "R4";
+  if (isCallersLine(line)) return "D7";
   return ruleOfLine(line);
 }
 

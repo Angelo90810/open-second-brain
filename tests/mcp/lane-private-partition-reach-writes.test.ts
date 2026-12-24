@@ -28,8 +28,8 @@ import { addObligation } from "../../src/core/commitments/obligations.ts";
 import { createPledgePage } from "../../src/core/commitments/pledges.ts";
 import { withPrivateWithheld } from "../../src/core/store/caller-reach.ts";
 import { laneStoreFold } from "../../src/core/store/lane-fold-cache.ts";
+import { laneEntryInPrivate } from "../../src/core/store/lane-entry-store.ts";
 import {
-  laneEntryInPrivate,
   moveLanePage,
   readLaneText,
   removeLanePage,
@@ -42,7 +42,7 @@ import {
   raiseWithoutTombstone,
   sharedLaneRecord,
 } from "./lane-private-partition-reach-store-fixture.ts";
-import { TRANSPORT_REACH } from "../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../src/core/paths/index.ts";
 import { makeLaneEnv, type LaneEnv, type LaneMode } from "../core/lanes/fixtures/lane-env.ts";
 import {
   call,
@@ -145,6 +145,7 @@ describe("private-partition lane entries are withheld below local reach", () => 
   for (const { mode, tool, write } of lanes) {
     test(`a local list after a remote list sees the private-partition entry (${mode})`, async () => {
       const e = env(mode);
+      if (mode === "store") sourcePage(e);
       const hidden = write(e, "Zqentryhidden report", true);
       const shared = write(e, "Zqentryshared report", false);
       expect(laneEntryInPrivate(e.vault, hidden.path)).toBe(true);

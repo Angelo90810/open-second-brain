@@ -4,15 +4,30 @@ import {
   BLOB_REF_KEY,
   ENVELOPE_FIELDS,
   STORE_FORMAT_VERSION,
-} from "../../../src/core/store/constants.ts";
+} from "../../../src/core/store-engine/index.ts";
 import {
+  BODY_TOO_DEEP_REASON,
   bodyChecksum,
-  buildRecord,
+  bodyTooDeep,
+  canonicalBodyText,
+  isBlobRef,
+  isRecordLabel,
+  RECORD_KIND_RE,
+} from "../../../src/core/store-engine/index.ts";
+import { buildRecord } from "../../../src/core/store/envelope.ts";
+import {
   compareRecords,
   EnvelopeError,
   verifyEnvelope,
-} from "../../../src/core/store/envelope.ts";
-import { isUlid, newUlid, ulidTime } from "../../../src/core/store/ulid.ts";
+} from "../../../src/core/store-engine/index.ts";
+import {
+  buildRecord as engineBuildRecord,
+  isUlid,
+  verifyEnvelope as engineVerifyEnvelope,
+  type RecordBody,
+} from "../../../src/core/store-engine/index.ts";
+import { sha256Hex } from "../../../src/core/integrity/index.ts";
+import { newUlid, ulidTime } from "../../../src/core/store/ulid.ts";
 
 describe("ulid", () => {
   test("is 26 Crockford base32 characters carrying the time", () => {
@@ -150,5 +165,175 @@ describe("record envelope", () => {
       "dev-a",
       "dev-b",
     ]);
+  });
+});
+
+// Recorded vectors of the checks of a record. They were recorded while the
+// older record file and the store engine each held a copy of these checks;
+// the engine holds the only one now and the older file hands it on. Each
+// vector asks the check by its name and shows what the engine builds or
+// refuses with it.
+
+const ID = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
+const DEVICE = "dev-0123456789abcdef";
+const HASH = "a".repeat(64);
+const OTHER_HASH = "b".repeat(64);
+const TOO_DEEP = "body nests deeper than 64 levels";
+
+/** What a writer hands to the engine, with one field changed by a vector. */
+function engineRecord(change: Record<string, unknown> = {}) {
+  const input = {
+    hlc: { physical: 1_700_000_000_000, counter: 0 },
+    device: DEVICE,
+    agent: "agent",
+    kind: "note",
+    scope: null,
+    topic: null,
+    body: {},
+    ...change,
+  };
+  return engineBuildRecord(input as Parameters<typeof engineBuildRecord>[0], ID);
+}
+
+/** The engine's reason against a stored line with `change`, or `null` when the line is valid. */
+function engineReason(change: Record<string, unknown>): string | null {
+  const check = engineVerifyEnvelope({ ...engineRecord(), ...change });
+  return check.ok ? null : check.reason;
+}
+
+/** An object that nests `depth` levels, itself the first. */
+function nested(depth: number, list = false): RecordBody {
+  let value: unknown = {};
+  for (let level = 2; level < depth; level += 1) value = list ? [value] : { a: value };
+  return { a: value };
+}
+
+describe("the id of a record", () => {
+  const input = {
+    hlc: { physical: 1_700_000_000_000, counter: 0 },
+    device: DEVICE,
+    agent: "agent",
+    kind: "note",
+    body: {},
+  };
+
+  test.each([
+    ["device", { device: "" }],
+    ["agent", { agent: " " }],
+    ["kind", { kind: "Not A Kind" }],
+    ["scope", { scope: "two\nlines" }],
+    ["topic", { topic: "not-a-ulid" }],
+    ["body", { body: nested(65) }],
+  ])("is not minted when the %s is refused", (_name, change) => {
+    let minted = 0;
+    const mint = (): string => {
+      minted += 1;
+      return ID;
+    };
+    expect(() => engineBuildRecord({ ...input, ...change }, mint)).toThrow(EnvelopeError);
+    expect(minted).toBe(0);
+    expect(engineBuildRecord(input, mint).id).toBe(ID);
+    expect(minted).toBe(1);
+  });
+
+  test("is the one the caller gives", () => {
+    expect(buildRecord({ ...input, id: ID }).id).toBe(ID);
+  });
+});
+
+describe("the text and the checksum of a body", () => {
+  test.each([
+    ["no keys", {}, "{}", "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"],
+    [
+      "keys out of order at two levels",
+      { b: 1, a: { d: [3, { z: 1, y: 2 }], c: null } },
+      `{"a":{"c":null,"d":[3,{"y":2,"z":1}]},"b":1}`,
+      "76aa76d553c645f69dc7fdd1677b11e51e7ea839d2d9a7e021b41af7d7cf5a06",
+    ],
+    [
+      "text beyond ASCII and escapes",
+      { text: 'D\u00e9j\u00e0 vu\n"\\', n: -0.5, t: true },
+      `{"n":-0.5,"t":true,"text":"D\u00e9j\u00e0 vu\\n\\"\\\\"}`,
+      "77349b737ca56f5c18698ae8fde1b1010161531ad8731ecf883c27612f01087c",
+    ],
+  ])("%s", (_name, body, text, sum) => {
+    expect(canonicalBodyText(body)).toBe(text);
+    expect(bodyChecksum(body)).toBe(sum);
+    // The engine hashes its own text of the body, so an equal sum is an equal text.
+    expect(engineRecord({ body }).sum).toBe(sum);
+    expect(sha256Hex(text)).toBe(sum);
+    expect(engineReason({ body, sum })).toBeNull();
+    expect(engineReason({ body, sum: HASH })).toBe("checksum mismatch");
+  });
+});
+
+describe("the depth of a body", () => {
+  test.each([
+    ["64 objects", nested(64), false],
+    ["65 objects", nested(65), true],
+    ["64 levels of lists in an object", nested(64, true), false],
+    ["65 levels of lists in an object", nested(65, true), true],
+  ])("%s", (_name, body, deep) => {
+    expect(bodyTooDeep(body)).toBe(deep);
+    expect(BODY_TOO_DEEP_REASON).toBe(TOO_DEEP);
+    expect(engineReason({ body, sum: bodyChecksum(body) })).toBe(deep ? TOO_DEEP : null);
+    if (deep) expect(() => engineRecord({ body })).toThrow(`record ${TOO_DEEP}`);
+    else expect(engineRecord({ body }).body).toEqual(body);
+  });
+});
+
+describe("a reference to a blob", () => {
+  test.each([
+    ["a hash and a size", { $blob: HASH, bytes: 12 }, true],
+    ["a size of zero", { $blob: HASH, bytes: 0 }, true],
+    ["a negative size", { $blob: HASH, bytes: -1 }, false],
+    ["a fraction", { $blob: HASH, bytes: 1.5 }, false],
+    ["a size past the safe integers", { $blob: HASH, bytes: 2 ** 53 }, false],
+    ["a size as text", { $blob: HASH, bytes: "12" }, false],
+    ["no size", { $blob: HASH }, false],
+    ["a third key", { $blob: HASH, bytes: 12, more: 1 }, false],
+    ["a hash that is no text", { $blob: 1, bytes: 12 }, false],
+  ])("%s", (_name, body: RecordBody, reference) => {
+    expect(isBlobRef(body)).toBe(reference);
+    // A reference is judged by its hash, any other body by its own checksum.
+    expect(engineReason({ body, sum: OTHER_HASH })).toBe(
+      reference ? "checksum mismatch: blob reference does not match sum" : "checksum mismatch",
+    );
+    expect(engineReason({ body, sum: HASH })).toBe(reference ? null : "checksum mismatch");
+  });
+});
+
+describe("a label", () => {
+  test.each([
+    ["one character", "a", true],
+    ["200 characters", "a".repeat(200), true],
+    ["201 characters", "a".repeat(201), false],
+    ["a line feed", "a\nb", false],
+    ["a carriage return", "a\rb", false],
+    ["a tab", "a\tb", true],
+    ["blanks at the ends", " a ", true],
+    ["no character", "", false],
+    ["blanks alone", " \t ", false],
+    ["a number", 7, false],
+  ])("%s", (_name, label: unknown, valid) => {
+    expect(isRecordLabel(label)).toBe(valid);
+    expect(engineReason({ agent: label })).toBe(valid ? null : "invalid agent");
+    expect(engineReason({ scope: label })).toBe(valid ? null : "invalid scope");
+    if (valid) expect(engineRecord({ agent: label, scope: label }).agent).toBe(label as string);
+    else expect(() => engineRecord({ agent: label })).toThrow("agent");
+  });
+});
+
+describe("a kind", () => {
+  test.each([
+    ["64 characters", `a${"b".repeat(63)}`, true],
+    ["65 characters", `a${"b".repeat(64)}`, false],
+    ["words and digits", "note-2-more", true],
+    ["a digit first", "2note", false],
+    ["a capital", "Note", false],
+    ["no character", "", false],
+  ])("%s", (_name, kind, valid) => {
+    expect(RECORD_KIND_RE.test(kind)).toBe(valid);
+    expect(engineReason({ kind })).toBe(valid ? null : "invalid kind");
   });
 });

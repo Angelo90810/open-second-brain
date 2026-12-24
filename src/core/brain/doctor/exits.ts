@@ -43,7 +43,7 @@
  */
 
 import { REVIEW_OBLIGATION_SHARED_EXIT } from "./review-obligation-exit.ts";
-import { resolveNextStep } from "../next-step.ts";
+import { resolveNextStep } from "../../answers/next-step.ts";
 
 /** One doctor code with no single command, and the reason it has none. */
 export interface DoctorExitExclusion {
@@ -262,6 +262,13 @@ const EXCLUSIONS: ReadonlyArray<DoctorExitExclusion> = [
       "the repair runs only on a machine that holds the private partition, which may be " +
       "another machine than the one running doctor, and on a store where none holds it the " +
       "partition must first be added on one; the finding names which of the two applies",
+  },
+  {
+    code: "store-clock-unreadable",
+    reason:
+      "the file that holds this device's saved clock is there and could not be read (permissions, " +
+      "a disk error, a folder in its place); the cause is named in the finding, and what removes " +
+      "it differs per machine",
   },
   {
     code: "store-device-state-foreign",

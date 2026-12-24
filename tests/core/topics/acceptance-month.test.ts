@@ -18,7 +18,6 @@
  * (`planNoteTopic`, the note, `attachNoteToTopic`); the nightly side is the
  * planner with the default bar and the content repair `topics-by-project`.
  */
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
@@ -29,18 +28,22 @@ import { runRepairs } from "../../../src/core/repairs/runner.ts";
 import { topicsByProjectRule } from "../../../src/core/repairs/rules/topics-by-project.ts";
 import { appendRecords } from "../../../src/core/store/appender.ts";
 import { readStreamRecords } from "../../../src/core/store/read/stream-read.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
 import { newUlid } from "../../../src/core/store/ulid.ts";
 import { runTopicAction } from "../../../src/core/topics/actions.ts";
 import { topicCandidates } from "../../../src/core/topics/candidates.ts";
 import { heldRecordIds } from "../../../src/core/topics/held-records.ts";
 import { attachNoteToTopic, planNoteTopic } from "../../../src/core/topics/note-topic.ts";
-import { planTopics, type PlanSettings } from "../../../src/core/topics/plan.ts";
+import { planTopics } from "../../../src/core/topics/plan.ts";
+import type { PlanSettings } from "../../../src/core/dream/index.ts";
 import { readTopics } from "../../../src/core/topics/read.ts";
 import { runViewPass } from "../../../src/core/view/render.ts";
-import { claimViewWriter } from "../../../src/core/view/writer.ts";
+import { claimViewWriter } from "../../helpers/view-writer.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
 import { repairsOn } from "../repairs/helpers.ts";
+import { VIEW_RULES, VIEW_TOPICS } from "../../helpers/view-ports.ts";
+import { VIEW_BOARD, VIEW_PULSE } from "../../helpers/pulse-operations.ts";
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -147,7 +150,10 @@ function render(): void {
   claimViewWriter(store, { agent: "t", now: () => NOW });
   for (let i = 0; i < 2; i++) {
     runViewPass(store, {
-      pulse: PULSE_VIEW_OPERATIONS,
+      pulse: VIEW_PULSE,
+      board: VIEW_BOARD,
+      rules: VIEW_RULES,
+      topics: VIEW_TOPICS,
       target: view,
       vault: null,
       agent: "t",
@@ -369,7 +375,10 @@ test("one click from the newest week to a feature and its hub, from a decision t
   // An idle render changes no byte.
   const bytes = all.map(text);
   runViewPass(store, {
-    pulse: PULSE_VIEW_OPERATIONS,
+    pulse: VIEW_PULSE,
+    board: VIEW_BOARD,
+    rules: VIEW_RULES,
+    topics: VIEW_TOPICS,
     target: view,
     vault: null,
     agent: "t",

@@ -15,7 +15,7 @@ import { join, relative, sep } from "node:path";
 
 import { forgetMachineStateCache } from "../../../src/core/state/machine-state.ts";
 import { deviceSwitchedHere } from "../../../src/core/store/store-only.ts";
-import { inspectStore } from "../../../src/core/store/store-open.ts";
+import { inspectStore } from "../../../src/core/store/store-inspect.ts";
 import { deviceStateDirFor } from "../../../src/core/store/store-paths.ts";
 import { ownMigrationRunRead } from "../../../src/core/store-migration/auto-probe.ts";
 import {
@@ -36,6 +36,7 @@ import {
   makeMigrationBench,
   type MigrationBench,
 } from "./fixtures/migration-env.ts";
+import { migrationSite } from "../../helpers/store-migration-site.ts";
 
 setDefaultTimeout(60_000);
 
@@ -93,7 +94,7 @@ describe("the run state is read once", () => {
     let reads = 0;
     const spy = failingStateReads(() => ++reads === 1);
     try {
-      const read = ownMigrationRunRead();
+      const read = ownMigrationRunRead(migrationSite());
       expect(read.kind === "run" && read.run.state.kind).toBe("unreadable");
     } finally {
       spy.mockRestore();
@@ -101,7 +102,12 @@ describe("the run state is read once", () => {
     reads = 0;
     const again = failingStateReads(() => ++reads === 1);
     try {
-      const g = gatherGate({ vault: bench.vault, asker: "worker", now: new Date() });
+      const g = gatherGate({
+        at: migrationSite(),
+        vault: bench.vault,
+        asker: "worker",
+        now: new Date(),
+      });
       expect(g.state.run).toEqual({ phase: "unreadable" });
       expect(g.decision).toEqual({ act: "none", why: "run-unreadable" });
     } finally {
@@ -140,9 +146,9 @@ describe("the run state is read once", () => {
     }
     expect(run.outcome).toBe(AUTO_MIGRATION_OUTCOME.failed);
     expect(run.error).toContain("does not read back as finished");
-    expect(readAutoMigrationNotice(bench.vault)).toBeNull();
+    expect(readAutoMigrationNotice(bench.vault, migrationSite())).toBeNull();
     // The attempt stays pending: the next start finishes or publishes it.
-    expect(readAutoMigrationFailure(bench.vault)?.attempt).toBe(true);
+    expect(readAutoMigrationFailure(bench.vault, migrationSite())?.attempt).toBe(true);
   });
 });
 

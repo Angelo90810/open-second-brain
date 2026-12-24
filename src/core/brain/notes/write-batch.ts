@@ -43,7 +43,7 @@ import {
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
-import type { FrontmatterMap } from "../../types.ts";
+import type { FrontmatterMap } from "../../text/index.ts";
 import { atomicWriteFileSync, FileDriftError, fileMatchesExpected } from "../../fs-atomic.ts";
 import {
   NOTE_WRITE_POLICY_MEMBERS,
@@ -64,8 +64,8 @@ import {
   parseFrontmatterTextWithNotices,
   readPageForEdit,
 } from "../../vault.ts";
-import { hasPrivacyDenyMarker, PRIVACY_MARKER_KEYS } from "../../graph/privacy-markers.ts";
-import { normToken } from "../../graph/visibility.ts";
+import { hasPrivacyDenyMarker, PRIVACY_MARKER_KEYS } from "../../paths/index.ts";
+import { normToken } from "../../paths/index.ts";
 import { DEGRADATION_CODE } from "../../integrity/index.ts";
 import { writePathAdvisoryField, type WritePathAdvisoryField } from "./write-path-advisory.ts";
 import type { AppendApplyEvidenceInput, AppendApplyEvidenceOptions } from "../../rules/index.ts";
@@ -73,22 +73,24 @@ import { appendBrainNote, type AppendBrainNoteInput } from "./note.ts";
 import { ORIGIN_CHANNEL, ORIGIN_CHANNEL_FIELD, originChannelStamp } from "../../origin-channel.ts";
 import { CONTENT_CLASS_FIELD } from "../../origin-channel.ts";
 import { preferencePath, validateSlug } from "../paths.ts";
-import type { WriteSubject } from "../../audit/receipts/types.ts";
+import type { WriteSubject } from "../../rules/index.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
-import { VaultUnexaminableError } from "../../vault-unexaminable.ts";
+import { VaultUnexaminableError } from "../../fs/index.ts";
 import { writeBatchPrivacy } from "./write-batch-privacy.ts";
 import type { NoteBatchPolicy, NoteTargetPolicy } from "./note-walk.ts";
 import type { OperationPrivacy } from "../../store/operation-privacy.ts";
 import { withOperationPrivacy } from "../../store/operation-scope.ts";
 import { BRAIN_APPLY_RESULT } from "../types.ts";
-import { ROUTE_STAGE, timeStageSync } from "../../route-scope.ts";
+import { ROUTE_STAGE, timeStageSync } from "../../answers/route-scope.ts";
 import {
   computePayloadHash,
   IdempotencyPayloadMismatchError,
+  batchReceiptPlace,
   lookupKey,
   REMEMBER_KEY_STATUS,
   rememberKey,
   type RememberKeyStatus,
+  type ReceiptPlace,
 } from "../idempotency-ledger.ts";
 
 export {
@@ -402,10 +404,11 @@ export function applyWriteBatch(
   // duplicate must never re-validate (the original already passed) and an
   // invalid ID must surface before anything is written.
   const requestId = opts.requestId;
+  const place = requestId === undefined ? {} : batchReceiptPlace(opts.configPath);
   const idempotency =
     requestId === undefined
       ? undefined
-      : consultBatchKey(vault, requestId, operations, opts.origin);
+      : consultBatchKey(vault, requestId, operations, opts.origin, place);
   if (idempotency?.retained !== undefined) return idempotency.retained;
 
   // A note target may appear at most once per batch: projecting each note
@@ -451,13 +454,17 @@ export function applyWriteBatch(
       };
       // The receipt's coordinates do not say what the batch touched, so the
       // batch hands the ledger its own verdict for the store copy.
-      const remembered = rememberKey(vault, {
-        key: requestId,
-        namespace: WRITE_BATCH_KEY_NAMESPACE,
-        contentHash: idempotency.contentHash,
-        ref: stored,
-        private: privacy,
-      });
+      const remembered = rememberKey(
+        vault,
+        {
+          key: requestId,
+          namespace: WRITE_BATCH_KEY_NAMESPACE,
+          contentHash: idempotency.contentHash,
+          ref: stored,
+          private: privacy,
+        },
+        place,
+      );
       // The unlocked consult above can miss a concurrent call's record; the
       // locked re-check's verdict is acted on, never dropped. Either way this
       // call's writes have landed, so the verdict is a receipt status on the
@@ -507,6 +514,7 @@ function consultBatchKey(
   requestId: string,
   operations: ReadonlyArray<WriteOperation>,
   origin: RecordOrigin | undefined,
+  place: ReceiptPlace,
 ): { readonly contentHash: string; readonly retained?: ReceiptedWriteBatchResult } {
   // The batch's project is stored on its log lines, so a retry from another
   // project is a different write (a payload mismatch), as for a signal. A
@@ -518,7 +526,7 @@ function consultBatchKey(
     operations: [...operations],
     project: stampsProject ? origin?.project : undefined,
   });
-  const existing = lookupKey(vault, requestId, WRITE_BATCH_KEY_NAMESPACE);
+  const existing = lookupKey(vault, requestId, WRITE_BATCH_KEY_NAMESPACE, place);
   if (existing === null) return { contentHash };
   if (existing.contentHash !== contentHash) {
     throw new IdempotencyPayloadMismatchError(requestId, existing.contentHash, contentHash);
@@ -833,7 +841,7 @@ function mutationChannelStamp(existing: FrontmatterMap): FrontmatterMap {
  * `sensitivity`). Unlike {@link RESERVED_UPDATE_FRONTMATTER_KEYS} these are
  * boundary state one layer over: the read roots resolve a deny value under
  * any of them to the same reserved remote-deny token
- * (`graph/privacy-markers.ts`). A caller-named update may rewrite a
+ * (`paths/privacy-markers.ts`). A caller-named update may rewrite a
  * marker's VALUE freely while the note's deny status stands still - an
  * `access: read-only`, or a move from `access: public` to `access: team`,
  * changes nothing the read roots act on - but a merge that would CLEAR the

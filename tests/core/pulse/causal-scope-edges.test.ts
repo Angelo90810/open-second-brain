@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { PULSE_STALE_MS, PULSE_TRIGGER_SCHEMA } from "../../../src/core/pulse/constants.ts";
+import { pulseDispatcherHost } from "../../../src/core/runtime/pulse-command.ts";
 import { pulseWrite, type PulseWriteInput } from "../../../src/core/pulse/handler.ts";
 import {
   pulseSnapshotPath,
@@ -18,8 +19,9 @@ import {
 import { pulseTriggerFiles } from "../../../src/core/pulse/trigger.ts";
 import { runPulseDispatcher } from "../../../src/core/pulse/trigger-run.ts";
 import type { PulseChanges } from "../../../src/core/pulse/types.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
 import {
@@ -47,7 +49,8 @@ import {
   transitionRec,
 } from "./fixtures/records.ts";
 import { commandCalls, commandLine, writeMachineConfig } from "./fixtures/trigger.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_HOST_FACTS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 const DEVICE = "dev-a";
 
@@ -88,7 +91,12 @@ function holdDispatcher(): void {
 }
 
 const dispatch = (): Promise<number> =>
-  runPulseDispatcher(handle, { configPath: config, now: Date.now });
+  runPulseDispatcher(handle, {
+    configPath: config,
+    now: Date.now,
+    host: pulseDispatcherHost(),
+    settings: PULSE_HOST_FACTS,
+  });
 
 const caller = {
   project: repoProject("alpha"),

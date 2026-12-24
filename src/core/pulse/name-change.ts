@@ -23,11 +23,14 @@
  */
 
 import { PULSE_OUTSIDE_GROUP, PULSE_QUOTE_MAX, type PulseAuthority } from "./constants.ts";
-import { PULSE_NAME_MAX, pulseNameRefusal, pulseTrimName } from "./name-rule.ts";
-import type { ChangeRefusal, PulseChangeInput } from "./outcomes.ts";
+import { PULSE_NAME_MAX, pulseTrimName } from "../store/setting-grammar.ts";
+import { pulseNameRefusal } from "./name-rule.ts";
+import type { ChangeRefusal, PulseChangeInput } from "./change-context.ts";
 import { ownerClearNameCommand, ownerNameCommand } from "./owner-command.ts";
 import { pulseNameWriteCheck, type PulseNameContext } from "./project-names.ts";
-import { ownerQuoteTurns, type SessionTurnsRead } from "./rename.ts";
+import type { PulseQuoteOperations } from "./quote-operations.ts";
+import { ownerQuoteTurns } from "./rename.ts";
+import type { SessionTurnsRead } from "../board/index.ts";
 import type { StoreHandle } from "../store/store-open.ts";
 
 /** What a `name` change does: a refusal, a whole-call refusal, or the name to write after the board records. */
@@ -42,13 +45,14 @@ export type NamePlan =
 
 /**
  * Plan a `name` change at `index` (design D8): `group` is the caller's
- * group, `transcript` the calling session's log the tool read.
+ * group, `transcript` the calling session's log the tool read, `quotes` its check.
  */
 export function planName(
   ctx: {
     readonly group: string | null;
     readonly authority: PulseAuthority;
     readonly transcript?: SessionTurnsRead | null;
+    readonly quotes?: PulseQuoteOperations;
     readonly store: StoreHandle;
     readonly names: PulseNameContext;
     /** The caller project's letters when on the board, for `owner_command` (design D10.2). */
@@ -136,7 +140,7 @@ export function planName(
     "The name is quoted for a POSIX shell (sh, bash, zsh); in PowerShell type the name " +
     "in its own quoting. ";
   const withNote = (message: string) => `${quotedNote}${message}`;
-  const found = ownerQuoteTurns(quote, ctx.transcript);
+  const found = ownerQuoteTurns(quote, ctx.transcript, ctx.quotes);
   if ("problem" in found)
     return refuse("quote", withNote(`${found.problem}. Owner command: ${cmd}`), cmd);
   // The name as the owner typed it (NFC only): in the quote, and in an owner's

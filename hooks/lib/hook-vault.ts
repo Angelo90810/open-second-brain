@@ -9,7 +9,7 @@
  * A hook whose work needs vault pages returns quietly on `null`, exactly
  * as before, and its output does not change. A hook that audits without a
  * vault uses the store's device-local hook audit (`deviceHookAuditDir` in
- * `src/core/view/auto-render.ts`, as `view-render` does).
+ * `hooks/lib/device-audit-dir.ts`, as `view-render` does).
  *
  * {@link resolveHookVault} needs only the config reader. With no vault,
  * {@link resolveHookTarget} also asks whether this machine has a brain
@@ -19,9 +19,10 @@
 import { discoverConfig, resolveVault } from "../../src/core/config.ts";
 import { noVaultRoot } from "../../src/core/runtime/platform-dirs.ts";
 import { configuredStore } from "../../src/core/store/read/store-entities.ts";
+import type { AnswerQuoteCheckReads } from "../../src/core/runtime/index.ts";
 import type { UnreachableVault } from "../../src/core/store/store-only.ts";
 import type { ConfigDiscovery } from "../../src/core/types.ts";
-import { lookAtDirectory } from "../../src/core/vault-unexaminable.ts";
+import { lookAtDirectory } from "../../src/core/fs/index.ts";
 import type {
   PackStampReads,
   ReindexStartInput,
@@ -226,6 +227,12 @@ export async function packStampOperations(): Promise<PackStampReads> {
     .openRules()
     .groups("recordReads");
   return { ...policy, listPreferenceFiles: rules.listPreferenceFiles };
+}
+
+/** The two reads of the settings in a store that the modes of the quote check take. */
+export async function quoteCheckReads(): Promise<AnswerQuoteCheckReads> {
+  const { openPolicy } = await import("../../src/core/brain/policy/index.ts");
+  return openPolicy({ vault: null, configPath: "unused" }).groups("settingReads");
 }
 
 /**

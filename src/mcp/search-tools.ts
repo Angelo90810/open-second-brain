@@ -24,7 +24,7 @@ import {
   type SearchGroupsOf,
   type SearchOutcome,
 } from "../core/search/index.ts";
-import { REMOTE_DENY_VISIBILITY_TOKEN, normToken } from "../core/graph/visibility.ts";
+import { REMOTE_DENY_VISIBILITY_TOKEN, normToken } from "../core/paths/index.ts";
 import { rethrowVaultUnreadable } from "./vault-unreachable.ts";
 import {
   defaultConfigPath,
@@ -55,7 +55,7 @@ import {
   recallAdequacyPairing,
 } from "./coerce.ts";
 import { decisionAnswerableFor, type DecisionAnswerableOutcome } from "./decision-answerable.ts";
-import { decisionModelSearchEnvelope } from "../core/decision-model/answerable.ts";
+import { openDecisionModel } from "../core/decision-model/index.ts";
 import { MCP_PREVIEW_BUDGET } from "./preview-budget.ts";
 import {
   deriveSearchInputSchema,
@@ -73,8 +73,8 @@ import {
   RECALL_CHANNEL,
 } from "../core/audit/gate-telemetry.ts";
 import { emitGatedTelemetry } from "../core/audit/continuity/emit.ts";
-import { restrictToOwner } from "../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../core/runtime/platform-dirs.ts";
+import { restrictToOwner } from "../core/runtime/index.ts";
+import { processDirsEnv } from "../core/runtime/index.ts";
 import { searchConfigOperations } from "./rule-claims-operations.ts";
 
 /**
@@ -848,6 +848,7 @@ async function toolBrainSearch(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { decisionModelSearchEnvelope } = await openDecisionModel().answerable();
   // `null` on a server with no vault: the index holds the brain store only,
   // keyed by the store id (D14 item 14). A cross-vault union reads
   // `ctx.vault`, which refuses with `vault_required` there.

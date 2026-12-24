@@ -25,10 +25,7 @@
  * a shorter summary, and says how many it did not list.
  */
 
-import {
-  fenceUntrustedContent,
-  neutralizeUntrustedText,
-} from "../brain/policy/untrusted-source.ts";
+import { fenceUntrustedContent, neutralizeUntrustedText } from "../text/index.ts";
 import { PULSE_BLOCK_ORIGIN, pulseOneLine } from "./constants.ts";
 import { PULSE_STRINGS, pulseGroupLabel, pulseTokenMarks, type PulseStrings } from "./i18n.ts";
 import { cutText } from "./read.ts";
@@ -36,9 +33,9 @@ import {
   parseSpelling,
   resolveSpelling,
   type SpellingEntry,
-  type SpellingIndex,
   type SpellingResolution,
 } from "./resolver.ts";
+import type { SpellingIndex } from "./types.ts";
 import type { PulseSnapshot, SnapshotItem } from "./types.ts";
 
 /**

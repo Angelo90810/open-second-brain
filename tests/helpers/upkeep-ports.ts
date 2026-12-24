@@ -5,12 +5,14 @@
  */
 
 import { openClaims } from "../../src/core/claims/index.ts";
+import type { EntityAliasVerdictPort } from "../../src/core/brain/doctor/index.ts";
 import { openDecisionModel } from "../../src/core/decision-model/index.ts";
 import { runJsonCommandBridge } from "../../src/core/reliability/command-bridge.ts";
 import { openRules } from "../../src/core/rules/index.ts";
 import { openUpkeep } from "../../src/core/upkeep/index.ts";
 import { oneRecoveryPointGate } from "../../src/core/snapshots/snapshot-gate.ts";
 import type { DestructiveSnapshotGate } from "../../src/core/brain/types.ts";
+import { archivePage, executeRecompile, planRecompile } from "../../src/core/brain/recompile.ts";
 import { runHygieneScan } from "../../src/core/upkeep/hygiene/scan.ts";
 import type { SnapshotHygieneScan } from "../../src/core/brain/temporal/operator-snapshot.ts";
 import { openPolicy } from "../../src/core/brain/policy/index.ts";
@@ -74,12 +76,21 @@ export const dedupVerdictPort: DedupVerdictPort = {
   decisionOperations: () => openDecisionModel().groups("advisory", "questions", "verdicts"),
 };
 
+/** What the verdicts on alias candidates read. */
+export const aliasVerdictPort: EntityAliasVerdictPort = {
+  ...(await openClaims().diagnosticReads()),
+  decisionOperations: dedupVerdictPort.decisionOperations,
+};
+
 /** The call of a configured conflict resolver, as entry code passes it. */
 export const resolveConflict = runJsonCommandBridge;
 
 /** The hygiene scan of an operator snapshot. */
 export const snapshotHygieneScan: SnapshotHygieneScan = (vault, options) =>
   runHygieneScan(vault, { ...options, operations: hygieneScanPort });
+
+/** The recompile operations the entry files hand to a hygiene apply. */
+export const recompileOperations = { archivePage, executeRecompile, planRecompile };
 
 /** The recovery point gate of a run with this configuration. */
 export function hygieneGate(configPath: string): DestructiveSnapshotGate {

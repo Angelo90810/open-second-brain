@@ -64,7 +64,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { isFlatRootFile, readCatalogue } from "../../../scripts/boundaries/catalogue.ts";
 import type { Finding } from "../../../scripts/boundaries/gate.ts";
@@ -630,6 +630,9 @@ const DOCTOR_OWNER = "core/brain/doctor";
 /** The live repair driver, whose public operations only composition binds. */
 const REPAIR_DRIVER = "src/core/brain/doctor/repair.ts";
 
+/** The door of the doctor: its opener and types; `*` is the opener reached through a dynamic import. */
+const DOCTOR_DOOR = "src/core/brain/doctor/index.ts";
+
 /** The live doctor provider. */
 const DOCTOR_PROVIDER = "src/core/brain/doctor/run.ts";
 
@@ -647,9 +650,6 @@ const DOCTOR_ENTITY_ALIAS = "src/core/brain/doctor/entity-alias-verdicts.ts";
 
 /** The health remediation file the entry binds. */
 const HEALTH_REMEDIATION = "src/core/brain/doctor/health/remediation.ts";
-
-/** The doctor's dormant relocation shim. */
-const HEALTH_EDIT_HISTORY = "src/core/brain/health/edit-history.ts";
 
 /** A kernel file of the text module. */
 const TEXT_SIMILARITY = "src/core/brain/similarity.ts";
@@ -698,13 +698,7 @@ const REPAIR_BINDING_NAMES: ReadonlySet<string> = new Set([
 
 /** The files the design names as the planned doctor owner, frozen against the catalogue. */
 function isPlannedDoctorFile(path: string): boolean {
-  if (
-    path.startsWith(DOCTOR_DIR) ||
-    path.startsWith(HEALTH_DIR) ||
-    path.startsWith(parentDir(HEALTH_EDIT_HISTORY))
-  ) {
-    return true;
-  }
+  if (path.startsWith(DOCTOR_DIR) || path.startsWith(HEALTH_DIR)) return true;
   if (path === REPAIR_DRIVER) return true;
   const brainRoot = parentDir(DOCTOR_PROVIDER);
   const rest = path.slice(brainRoot.length);
@@ -727,65 +721,64 @@ interface Binding extends Pair {
 
 /**
  * The named composition bindings of the doctor on the source tree. Each
- * file binds the doctor provider beside the command or tool that runs it
- * and passes narrow operations on; no other entry file imports the
+ * file reaches the door of the doctor beside the command or tool that runs
+ * it and passes narrow operations on; no other entry file imports the
  * doctor, and no file below the entries does.
  */
 const DOCTOR_BINDINGS: ReadonlyArray<Binding> = [
-  { from: "src/cli/brain/verbs/doctor.ts", to: DOCTOR_PROVIDER, names: ["runDoctor"] },
   {
-    from: "src/cli/brain/verbs/doctor.ts",
-    to: DOCTOR_EXITS,
-    names: ["NO_EXIT_KEY", "noExitReasons"],
+    from: "src/cli/brain/helpers.ts",
+    to: DOCTOR_DOOR,
+    names: [
+      "DoctorBoardPort",
+      "DoctorDreamPort",
+      "DoctorMigrationPort",
+      "DoctorReadsPort",
+      "DoctorRepairPort",
+      "DoctorTopicsPort",
+      "DoctorUpkeepPort",
+      "DoctorViewPort",
+      "EntityAliasVerdictPort",
+      "SemanticHealthPolicy",
+    ],
+  },
+  {
+    from: "src/mcp/rule-claims-operations.ts",
+    to: DOCTOR_DOOR,
+    names: [
+      "DoctorBoardPort",
+      "DoctorDreamPort",
+      "DoctorMigrationPort",
+      "DoctorReadsPort",
+      "DoctorRepairPort",
+      "DoctorTopicsPort",
+      "DoctorUpkeepPort",
+      "DoctorViewPort",
+      "EntityAliasVerdictPort",
+    ],
   },
   {
     from: "src/cli/brain/verbs/doctor.ts",
-    to: DOCTOR_ENTITY_ALIAS,
-    names: ["annotateEntityAliasIssues"],
+    to: DOCTOR_DOOR,
+    names: [
+      "*",
+      "DoctorExitsGroup",
+      "DoctorPolicy",
+      "DoctorRemediationGroup",
+      "DoctorRepairPolicy",
+      "RepairOutcome",
+      "RunDoctorResult",
+    ],
   },
-  {
-    from: "src/cli/brain/verbs/doctor.ts",
-    to: HEALTH_REMEDIATION,
-    names: ["applyRemediation", "collectDriftedSlugs", "collectWidePermissions", "planRemediation"],
-  },
-  {
-    from: "src/cli/brain/verbs/doctor.ts",
-    to: REPAIR_DRIVER,
-    names: ["applyRepair", "RepairOutcome"],
-  },
-  { from: "src/cli/brain/verbs/explorer.ts", to: DOCTOR_PROVIDER, names: ["runDoctor"] },
-  { from: "src/cli/brain/verbs/health.ts", to: DOCTOR_PROVIDER, names: ["runDoctor"] },
-  { from: "src/cli/brain/verbs/status.ts", to: DOCTOR_PROVIDER, names: ["runDoctor"] },
-  { from: "src/cli/brain/verbs/summary.ts", to: DOCTOR_PROVIDER, names: ["runDoctor"] },
-  { from: "src/cli/brain/verbs/trigger.ts", to: DOCTOR_PROVIDER, names: ["runDoctor"] },
-  {
-    from: "src/cli/brain/verbs/vitals.ts",
-    to: DOCTOR_PROVIDER,
-    names: ["computeSemanticHealth"],
-  },
-  { from: "src/mcp/brain/brief-tools.ts", to: DOCTOR_PROVIDER, names: ["runDoctor"] },
-  { from: "src/mcp/brain/health-tools.ts", to: DOCTOR_PROVIDER, names: ["runDoctor"] },
-  {
-    from: "src/mcp/brain/health-tools.ts",
-    to: DOCTOR_EXITS,
-    names: ["NO_EXIT_KEY", "noExitReasons"],
-  },
-  {
-    from: "src/mcp/brain/health-tools.ts",
-    to: DOCTOR_ENTITY_ALIAS,
-    names: ["annotateEntityAliasIssues"],
-  },
-  {
-    from: "src/mcp/brain/health-tools.ts",
-    to: HEALTH_RECONCILE,
-    names: ["foldSemanticHealthVerdict"],
-  },
-  { from: "src/mcp/brain/health-tools.ts", to: REPAIR_DRIVER, names: ["applyRepair"] },
-  {
-    from: "src/mcp/brain/workspace-tools.ts",
-    to: DOCTOR_PROVIDER,
-    names: ["runDoctor"],
-  },
+  { from: "src/cli/brain/verbs/explorer.ts", to: DOCTOR_DOOR, names: ["*"] },
+  { from: "src/cli/brain/verbs/health.ts", to: DOCTOR_DOOR, names: ["*"] },
+  { from: "src/cli/brain/verbs/status.ts", to: DOCTOR_DOOR, names: ["*"] },
+  { from: "src/cli/brain/verbs/summary.ts", to: DOCTOR_DOOR, names: ["*"] },
+  { from: "src/cli/brain/verbs/trigger.ts", to: DOCTOR_DOOR, names: ["*"] },
+  { from: "src/cli/brain/verbs/vitals.ts", to: DOCTOR_DOOR, names: ["*"] },
+  { from: "src/mcp/brain/brief-tools.ts", to: DOCTOR_DOOR, names: ["*"] },
+  { from: "src/mcp/brain/health-tools.ts", to: DOCTOR_DOOR, names: ["*", "RunDoctorResult"] },
+  { from: "src/mcp/brain/workspace-tools.ts", to: DOCTOR_DOOR, names: ["*"] },
 ];
 
 /**
@@ -1518,15 +1511,15 @@ describe("the doctor rule on the source tree", () => {
     expect(report.unusedBindings).toEqual([]);
   });
 
-  test("the pairs to the repair driver are the bindings of its public operations alone", () => {
-    expect(report.signals).toEqual([
-      { from: "src/cli/brain/verbs/doctor.ts", to: REPAIR_DRIVER },
-      { from: "src/mcp/brain/health-tools.ts", to: REPAIR_DRIVER },
+  test("the repair driver is reached through the door alone", () => {
+    expect(report.signals.map(({ from }) => from).toSorted()).toEqual([
+      DOCTOR_DOOR,
+      "src/core/brain/doctor/open.ts",
     ]);
     expect(report.forbiddenSignals).toEqual([]);
-    expect(
-      sourceDoctorTree.namesOf("src/mcp/brain/health-tools.ts", REPAIR_DRIVER).map((n) => n.name),
-    ).toEqual(["applyRepair"]);
+    expect(sourceDoctorTree.namesOf(DOCTOR_DOOR, REPAIR_DRIVER).map((n) => n.name)).toEqual([
+      "RepairOutcome",
+    ]);
   });
 
   test("the original and the corrected mapping give the doctor rule the same answer", () => {
@@ -1540,6 +1533,8 @@ describe("the doctor rule on the source tree", () => {
       (edge) =>
         !edge.external &&
         isPlannedDoctorFile(edge.from) &&
+        // The door forwards types of its own files and nothing else.
+        !(edge.from === DOCTOR_DOOR && edge.kinds.every((kind) => kind === "type")) &&
         !sourceDoctorTree.shims.has(edge.from) &&
         edge.forms.includes(RE_EXPORT) &&
         (edge.to === REPAIR_DRIVER || sourceDoctorTree.ownerOf(edge.to) !== DOCTOR_OWNER),
@@ -1547,11 +1542,10 @@ describe("the doctor rule on the source tree", () => {
     expect(forwarders.map(({ from, to }) => ({ from, to }))).toEqual([]);
   });
 
-  test("the dormant relocation shims among the doctor's files are listed apart, and nothing imports them", () => {
-    const dormant = [...sourceDoctorTree.shims.keys()].filter(isPlannedDoctorFile);
-    expect(dormant).toEqual([HEALTH_EDIT_HISTORY]);
+  test("no relocation shim remains among the doctor's files, and nothing imports the old folder", () => {
+    expect([...sourceDoctorTree.shims.keys()].filter(isPlannedDoctorFile)).toEqual([]);
     const importers = sourceDoctorTree.graph.edges.filter(
-      (edge) => !edge.external && dormant.includes(edge.to),
+      (edge) => !edge.external && edge.to.startsWith("src/core/brain/health/"),
     );
     expect(importers.map(({ from, to }) => ({ from, to }))).toEqual([]);
   });
@@ -1955,11 +1949,13 @@ const SERVING_LEAVES: ReadonlyArray<string> = [
 /**
  * What the serving door may not reach by static run-time imports: the
  * transports and the drain, the token lookup, the shared control, lock,
- * C library, listener, descriptor channel and watch module, the
+ * C library, listener, descriptor channel and watch module, the host
+ * record of the diagnostics, the
  * configuration, the install environment, the token store, the pulse
  * watch, and the built-ins they load.
  */
 const SERVING_HEAVY: ReadonlyArray<string> = [
+  "src/core/serving/diagnostic-host.ts",
   "src/core/serving/http.ts",
   "src/core/serving/stdio.ts",
   "src/core/serving/drain.ts",
@@ -3452,12 +3448,7 @@ const FORWARDS_MARK = `(${RE_EXPORT})`;
  * reported apart: a new destination must be claimed before storage may
  * import it.
  */
-const UNCLAIMED_STORAGE_TARGETS: ReadonlyArray<Pair> = [
-  { from: "src/core/brain/log-events-at-reach.ts", to: "src/core/brain/artifact-ref-view.ts" },
-  { from: "src/core/brain/payload-registry.ts", to: "src/core/short-name.ts" },
-  { from: "src/core/state/surfaces.ts", to: "src/core/brain/audit-dirs.ts" },
-  { from: "src/core/store/reference-privacy.ts", to: "src/core/brain/artifact-ref-resolve.ts" },
-];
+const UNCLAIMED_STORAGE_TARGETS: ReadonlyArray<Pair> = [];
 
 /** A storage pair the rule rejects, in the form a failure is read in. */
 interface StorageRejected extends Pair {

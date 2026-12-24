@@ -13,13 +13,13 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import type { DreamPlace } from "../place.ts";
-import type { StorePartition } from "../../store/constants.ts";
+import type { StorePartition } from "../../store-engine/index.ts";
 import { compareRecords } from "../../store-engine/index.ts";
 import { readShard } from "../../store/reader.ts";
 import { listShards } from "../../store/shard-list.ts";
 import { readStreamRecords } from "../../store/read/stream-read.ts";
 import { configuredStore } from "../../store/read/store-entities.ts";
-import { partitionDir } from "../../store/store-paths.ts";
+import { partitionDir } from "../../store-engine/index.ts";
 import { DREAM_OWNER_HERE_COMMAND } from "../owner/constants.ts";
 import { DREAM_OWNER_KINDS, foldDreamOwner, type DreamOwnerState } from "../owner/fold.ts";
 import { DreamReplayUnreadableError, foldDreamReplay, type DreamReplayState } from "./fold.ts";
@@ -205,7 +205,8 @@ const OWNER_WAITS =
  * window the last release names, whether that release named this device or
  * nobody, until it covered a later one itself. A forced claim ends both
  * waits for what another device wrote, so an owner that is gone for good
- * never stops the brain.
+ * never stops the brain. `withholdPrivate` is for an answer below local
+ * reach: what waits for the `private` partition is not looked at.
  */
 export function waitForSync(
   store: {
@@ -214,14 +215,15 @@ export function waitForSync(
     readonly partitions: ReadonlySet<StorePartition>;
   },
   state: DreamReplayState,
-  options: { readonly whole?: boolean } = {},
+  options: { readonly whole?: boolean; readonly withholdPrivate?: boolean } = {},
 ): string | null {
   const { root, device } = store;
   const owner = ownerState(root, options.whole);
   const isOwner = owner.owner?.device === device;
   // A claim on a brain that never had an owner ends no wait (`takeDreamOwner`).
   const forceEnds = isOwner || (owner.owner === null && owner.released !== null);
-  if (store.partitions.has("private")) {
+  const withheld = options.withholdPrivate === true;
+  if (store.partitions.has("private") && !withheld) {
     const own = (window: string) => state.admissions.get(window)?.device === device;
     const lost = state.unmergedParts.filter(own);
     if (lost.length > 0) {
@@ -255,6 +257,7 @@ export function waitForSync(
     return `the admission of ${covered.window} has not synced here yet; ${OWNER_WAITS}`;
   }
   for (const position of admission.body.positions) {
+    if (withheld && position.partition === "private") continue;
     const path = join(partitionDir(root, position.partition as StorePartition), position.shard);
     let size = -1;
     try {
@@ -277,6 +280,7 @@ export function replayWaitsForSync(
   vault: string | null,
   state: DreamReplayState,
   place: DreamPlace,
+  options: { readonly withholdPrivate?: boolean } = {},
 ): string | null {
   void vault;
   const store = configuredStore(place.configPath);
@@ -285,6 +289,7 @@ export function replayWaitsForSync(
   if (device === null) return null;
   return waitForSync({ root: store.root, device, partitions: store.partitions }, state, {
     whole: true,
+    ...options,
   });
 }
 

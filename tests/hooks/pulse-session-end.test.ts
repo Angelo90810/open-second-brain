@@ -18,7 +18,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { sessionKey } from "../../src/core/delivery/agent-context/session-identity.ts";
+import { sessionKey } from "../../src/core/text/index.ts";
 import {
   PULSE_REFRESH_LOCK,
   PULSE_SESSION_END_KIND,
@@ -28,18 +28,18 @@ import {
 import { foldPulse, readPulseRecords } from "../../src/core/pulse/fold.ts";
 import { appendRecord } from "../../src/core/store/appender.ts";
 import { clockFilePath } from "../../src/core/store/clock-store.ts";
-import type { StoreRecord } from "../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../src/core/store-engine/index.ts";
 import { acquireDirLock, STORE_LOCK_STALE_MS } from "../../src/core/store/local-lock.ts";
 import { initStore } from "../../src/core/store/store-init.ts";
 import { openStore } from "../../src/core/store/store-open.ts";
 import { newUlid } from "../../src/core/store/ulid.ts";
-import { renderPulsePage } from "../../src/core/view/pulse-page.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
 import { lingerGuardEnv } from "../helpers/hook-linger.ts";
 import { homeEnv } from "../helpers/platform.ts";
 import { tempDirs } from "../helpers/temp-dir.ts";
 import { TEST_DEVICE_ID } from "../helpers/test-vault.ts";
 import { snapshotOn } from "../core/pulse/fixtures/machines.ts";
+import { renderPulsePage } from "../helpers/pulse-page.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 

@@ -31,24 +31,22 @@ import {
 } from "../../../core/serving/index.ts";
 import { discoverConfig, defaultConfigPath } from "../../../core/config.ts";
 import { currentRuntime } from "../../../core/maintenance/o2b-command.ts";
-import { noDesktopReason } from "../../../core/pages/desktop.ts";
-import { boardMachineSettings } from "../../../core/board/machine-settings.ts";
-import { openerProgram, openTarget } from "../../../core/pages/opener.ts";
-import { openPulseStore } from "../../../core/pulse/handler.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../core/maintenance/pulse-operations.ts";
+import { openPulse, type PulseGroupsOf } from "../../../core/pulse/index.ts";
 import {
-  pulseWatchStatus,
-  spawnPulseWatch,
-  startPulseWatch,
-  SYSTEM_WATCH_CLOCK,
+  PULSE_HOST_FACTS,
+  pulseViewOperations,
+} from "../../../core/maintenance/pulse-operations.ts";
+import {
+  openPages,
+  type PagesWatchGroup,
   type PulseWatchStatus,
-} from "../../../core/pages/pulse/watch.ts";
-import { PULSE_WATCH_CONFIG_EXIT } from "../../../core/pages/pulse/watch-unit.ts";
-import { runningPulseWatch } from "../../../core/pages/pulse/watch-state.ts";
-import { readPulseWebSettings } from "../../../core/pages/pulse/web-settings.ts";
+  runningPulseWatch,
+} from "../../../core/pages/index.ts";
 import type { FlagsSchema } from "../../argparse.ts";
 import type { McpSharedOps } from "../../mcp-shared.ts";
-import { CliError, fail, ok, okJson, parse, usageError } from "../helpers.ts";
+import { CliError } from "../../argparse.ts";
+import { fail, ok, okJson } from "../../output.ts";
+import { parse, usageError } from "../helpers.ts";
 
 const JSON_FLAG: FlagsSchema = { json: { type: "boolean" } };
 
@@ -113,7 +111,7 @@ function statusDocument(status: PulseWatchStatus): Record<string, unknown> {
 }
 
 /** `watch status [--json]`. */
-function cmdStatus(argv: ReadonlyArray<string>): number {
+async function cmdStatus(argv: ReadonlyArray<string>): Promise<number> {
   let parsed: ReturnType<typeof parse>;
   try {
     parsed = parse([...argv], JSON_FLAG);
@@ -123,9 +121,11 @@ function cmdStatus(argv: ReadonlyArray<string>): number {
   }
   if (parsed.positional.length > 0) return usageError(WATCH_USAGE);
   const configPath = defaultConfigPath();
-  const opened = openPulseStore(configPath);
+  const { openPulseStore } = await openPulse().call();
+  const opened = openPulseStore(configPath, PULSE_HOST_FACTS);
   if (opened.store === null) return notOnStore("watch status", opened.cause);
-  const status = pulseWatchStatus(opened.store, configPath);
+  const { pulseWatchStatus } = await openPages().watch();
+  const status = pulseWatchStatus(opened.store, configPath, await pulseViewOperations());
   if (parsed.flags["json"]) {
     okJson(statusDocument(status));
     return 0;
@@ -167,7 +167,7 @@ export function sharedWatchOn(env: Readonly<Record<string, string | undefined>>)
  * service as a process of its own.
  */
 async function runAsSharedProcess(
-  store: NonNullable<ReturnType<typeof openPulseStore>["store"]>,
+  store: NonNullable<ReturnType<PulseGroupsOf<"call">["openPulseStore"]>["store"]>,
   configPath: string,
   loadMcpShared: () => Promise<McpSharedOps>,
 ): Promise<number | null> {
@@ -213,7 +213,9 @@ async function cmdRun(
 ): Promise<number> {
   if (argv.length > 0) return usageError(WATCH_USAGE);
   const configPath = defaultConfigPath();
-  const opened = openPulseStore(configPath);
+  const { openPulseStore } = await openPulse().call();
+  const opened = openPulseStore(configPath, PULSE_HOST_FACTS);
+  const { PULSE_WATCH_CONFIG_EXIT } = await openPages().unit();
   // A start that fails on its configuration exits with the one code its
   // unit does not restart on (`PULSE_WATCH_CONFIG_EXIT`).
   if (opened.store === null) {
@@ -228,12 +230,13 @@ async function cmdRun(
   // heap timer setting and stand-in mark; its children run with neither.
   delete process.env[SHARED_GC_TIMER_ENV];
   delete process.env[SHARED_STAND_IN_ENV];
-  let start: Awaited<ReturnType<typeof startPulseWatch>>;
+  const { startPulseWatch, SYSTEM_WATCH_CLOCK } = await openPages().watch();
+  let start: Awaited<ReturnType<PagesWatchGroup["startPulseWatch"]>>;
   try {
     start = await startPulseWatch(opened.store, {
       configPath,
       clock: SYSTEM_WATCH_CLOCK,
-      view: PULSE_VIEW_OPERATIONS,
+      view: await pulseViewOperations(),
     });
   } catch (err) {
     fail(`pulse watch: ${err instanceof Error ? err.message : String(err)}`);
@@ -279,7 +282,7 @@ export async function cmdPulseWatch(
   argv: ReadonlyArray<string>,
   loadMcpShared: () => Promise<McpSharedOps>,
 ): Promise<number> {
-  if (argv[0] === "status") return cmdStatus(argv.slice(1));
+  if (argv[0] === "status") return await cmdStatus(argv.slice(1));
   return await cmdRun(argv, loadMcpShared);
 }
 
@@ -302,18 +305,22 @@ async function servingStatus(
 export async function cmdPulseOpen(argv: ReadonlyArray<string>): Promise<number> {
   if (argv.length > 0) return usageError(OPEN_USAGE);
   const configPath = defaultConfigPath();
-  const opened = openPulseStore(configPath);
+  const { openPulseStore } = await openPulse().call();
+  const opened = openPulseStore(configPath, PULSE_HOST_FACTS);
   if (opened.store === null) return notOnStore("open", opened.cause);
   const store = opened.store;
+  const { readPulseWebSettings } = await openPages().webSettings();
   if (!readPulseWebSettings(configPath).enabled) {
     ok("pulse open: the web page is off on this machine (pulse_web: off); nothing was opened");
     return 0;
   }
-  const read = (): PulseWatchStatus => pulseWatchStatus(store, configPath);
+  const view = await pulseViewOperations();
+  const { pulseWatchStatus, spawnPulseWatch } = await openPages().watch();
+  const read = (): PulseWatchStatus => pulseWatchStatus(store, configPath, view);
   let status = read();
   if (!status.running) {
     try {
-      spawnPulseWatch(store, configPath, PULSE_VIEW_OPERATIONS.launch);
+      spawnPulseWatch(store, configPath, view.launch);
     } catch (err) {
       return fail(
         `pulse open: the watch service could not be started: ${err instanceof Error ? err.message : String(err)}`,
@@ -346,6 +353,12 @@ export async function cmdPulseOpen(argv: ReadonlyArray<string>): Promise<number>
   }
   const address = status.web_address;
   ok(`pulse open: ${address}`);
+  // Loaded here: the other commands of the pulse board load no door of the task board.
+  const { boardMachineSettings } = await (
+    await import("../../../core/board/index.ts")
+  )
+    .openBoard()
+    .settings();
   const settings = readPulseWebSettings(configPath);
   // With an access token the page answers under its prefix only.
   const target = settings.token === null ? address : `${address}${settings.token}/`;
@@ -356,6 +369,7 @@ export async function cmdPulseOpen(argv: ReadonlyArray<string>): Promise<number>
     // an unreadable config: the platform's opener
   }
   const openCommand = boardMachineSettings(config, process.env, {}).openCommand;
+  const { noDesktopReason, openerProgram, openTarget } = await openPages().opener();
   const program = openerProgram(openCommand, process.platform, process.env);
   if (program === null) {
     ok("pulse open: opening is off on this machine (board_open_command: none); nothing was opened");

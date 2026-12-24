@@ -57,24 +57,23 @@ import { platform as nodePlatform } from "node:process";
 import { atomicWriteFileSync } from "../../fs-atomic.ts";
 import { pathIsInsideOn } from "../../path-safety.ts";
 import {
-  resolveSessionRootsFor,
-  isSessionRuntimeId,
-  realPathKeyLookup,
-  realPathOf,
-  SESSION_RUNTIME_IDS,
   type HostContext,
   type ResolvedSessionRoot,
+  SESSION_RUNTIME_IDS,
   type SessionRuntimeId,
-} from "../../runtime/host-facts.ts";
+  isSessionRuntimeId,
+  resolveSessionRootsFor,
+} from "../../runtime/index.ts";
+import { realPathKeyLookup, realPathOf } from "../../fs/index.ts";
 import { hashFile } from "../../sources/ingest/content-manifest.ts";
 import { DERIVED_STORE_DIR } from "../path-constants.ts";
-import { progressCounter, type ProgressSink } from "../progress.ts";
+import { progressCounter, type ProgressSink } from "../../answers/progress.ts";
 import { OPERATION, type Safeguard } from "../policy/index.ts";
 import { acquireLockSyncWithRetry, ingestLockRemedy } from "../sync-lockfile.ts";
-import { isoSecondAt } from "../../paths/index.ts";
+import { claudeSessionRootsSettingOf, isoSecondAt } from "../../paths/index.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
 import { machineStatePath } from "../../state/machine-state.ts";
-import { claudeSessionRootsSettingOfProcess } from "../../board/machine-settings.ts";
+import { discoverConfig } from "../../config.ts";
 
 /** Only ledger schema this build understands. Anything else is refused. */
 export const SESSION_LEDGER_SCHEMA_VERSION = 1 as const;
@@ -190,11 +189,12 @@ export interface SessionImportRecord {
  * still walked.
  */
 function currentHost(): { host: HostContext; settingProblems: ReadonlyArray<string> } {
-  const setting = claudeSessionRootsSettingOfProcess();
+  const env = process.env;
+  const setting = claudeSessionRootsSettingOf(() => discoverConfig().data, env);
   return {
     host: {
-      home: process.env["HOME"] ?? "",
-      env: process.env,
+      home: env["HOME"] ?? "",
+      env,
       claudeSessionRoots: setting.roots,
     },
     settingProblems: setting.problems,

@@ -22,9 +22,10 @@ import {
   TOOL_SCOPES,
   type ToolScope,
 } from "../core/serving/index.ts";
-import { callerEnv } from "../core/runtime/connection-context.ts";
-import { restrictToOwner } from "../core/runtime/owner-acl.ts";
-import { ConfigReadError, discoverConfig } from "../core/config.ts";
+import { callerEnv, loadVaultPathField } from "../core/runtime/index.ts";
+import { restrictToOwner } from "../core/runtime/index.ts";
+import { ConfigReadError } from "../core/paths/index.ts";
+import { discoverConfig } from "../core/config.ts";
 import { deviceConfigSecretData, installNamedSecretResolver } from "../core/config.ts";
 import { redactConfigMapping } from "../core/egress/guard.ts";
 import {
@@ -32,19 +33,20 @@ import {
   resolvedSecretLiterals,
 } from "../core/brain/secrets/secret-resolver.ts";
 import type { ConfigDiscovery } from "../core/types.ts";
-import { REMOVED_TOOLS } from "../core/removed-surfaces.ts";
-import { computeBrainStatus } from "../core/delivery/status.ts";
-import { TRANSPORT_REACH } from "../core/graph/transport-reach.ts";
+import { REMOVED_TOOLS } from "../core/repairs/removed-surfaces.ts";
+import { computeBrainStatus, logFileShown } from "../core/delivery/status.ts";
+import { TRANSPORT_REACH } from "../core/paths/index.ts";
 import { doctor } from "../core/doctor.ts";
-import { nextCommandField } from "../core/brain/next-step.ts";
+import { nextCommandField } from "../core/answers/next-step.ts";
 import { collectRuntimeNotices } from "../core/brain/runtime-notices.ts";
 import { probeVaultDirectory, type UnresolvedField } from "../core/vault-presence.ts";
-import { resolveVaultScope, walkVaultScope } from "../core/brain/policy/vault-scope/index.ts";
 import { cursorOffsetArg, CURSOR_SCHEMA } from "./brain/pagination.ts";
-import { pageSlice } from "../core/brain/offset-cursor.ts";
+import { pageSlice } from "../core/answers/offset-cursor.ts";
 import { buildSearchStatusBlock } from "./search-tools.ts";
 import { buildStoreStatusBlock } from "../core/delivery/store-status.ts";
 import { storeStatusForCaller } from "./brain/device-path.ts";
+import { readableAtContextReach } from "./brain/reach-readable.ts";
+import { requestRefView } from "./brain/reach-events.ts";
 import { TOOL_HYDRATE_NAME } from "./hydrate-tool.ts";
 import {
   composeTools,
@@ -54,12 +56,12 @@ import {
   writerTools,
 } from "./registrations/compose.ts";
 import { TOOL_OWNERS } from "./registrations/owners.ts";
-import { normalizeAgentArgument } from "../core/agent-identity.ts";
+import { normalizeAgentArgument } from "../core/paths/index.ts";
 import { vaultRelative } from "../core/path-safety.ts";
-import { isOwnerVisible, normalizeAgentScope, pageOwner } from "../core/graph/agent-scope.ts";
+import { isOwnerVisible, normalizeAgentScope, pageOwner } from "../core/paths/index.ts";
 import { listVaultPages } from "../core/vault.ts";
 import { DEGRADATION_CODE, type DegradationNotice } from "../core/integrity/index.ts";
-import { TOOL_CEILING_KINDS } from "../core/runtime/host-facts.ts";
+import { TOOL_CEILING_KINDS } from "../core/runtime/index.ts";
 import { inventoryStateSurfaces } from "../core/state/surfaces.ts";
 import { MCPError } from "./protocol.ts";
 import { INVALID_PARAMS, METHOD_NOT_FOUND } from "../core/serving/index.ts";
@@ -72,7 +74,6 @@ import {
   type RuntimeCapabilityContext,
   type ToolCapabilityEvaluation,
 } from "./capabilities.ts";
-import { vaultPathField } from "../core/runtime/vault-path-field.ts";
 import { unresolvedField } from "./vault-path-field.ts";
 import {
   contextReach,
@@ -81,12 +82,12 @@ import {
   type ToolCapabilityReport,
   type ToolDefinition,
 } from "./tool-contract.ts";
-import { processDirsEnv } from "../core/runtime/platform-dirs.ts";
+import { processDirsEnv } from "../core/runtime/index.ts";
 
 // Entry code wires the named-secret resolver before any configuration use.
 installNamedSecretResolver({ resolveNamedSecret });
 
-// normalizeAgentArgument lives in `src/core/agent-identity.ts` so the
+// normalizeAgentArgument lives in `src/core/paths/agent-identity.ts` so the
 // OpenClaw native plugin shares the same normalisation without reaching
 // across to the MCP module.
 
@@ -133,6 +134,7 @@ function discoverConfigOrReason(configPath: string | undefined): ConfigDiscovery
 }
 
 async function toolStatus(ctx: ServerContext): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const discovered = discoverConfigOrReason(ctx.configPath ?? undefined);
   const broken = discovered instanceof ConfigReadError ? discovered : null;
   // `exists: true` on the broken branch is the whole point of the read
@@ -157,10 +159,15 @@ async function toolStatus(ctx: ServerContext): Promise<Record<string, unknown>> 
     broken === null ? Object.keys(discovery.data).toSorted() : unresolvedField(broken);
   // Safe to call on a vault that has no Brain layer yet — returns
   // `present: false` with zero counts.
+  // Below local reach every count is taken over what the caller may read.
+  const restricted = contextReach(ctx) !== TRANSPORT_REACH.local;
+  const refs = restricted && vaultExists ? requestRefView(ctx) : undefined;
   const brain = vaultExists
-    ? computeBrainStatus(ctx.vault, ctx.configPath ?? defaultConfigPath(), {
-        withholdsPrivate: contextReach(ctx) !== TRANSPORT_REACH.local,
-      })
+    ? computeBrainStatus(
+        ctx.vault,
+        ctx.configPath ?? defaultConfigPath(),
+        refs !== undefined ? { refs } : {},
+      )
     : unexaminable;
   // On the broken branch this gate is unresolvable, so the block is built
   // rather than skipped: `buildSearchStatusBlock` resolves its own config
@@ -186,9 +193,25 @@ async function toolStatus(ctx: ServerContext): Promise<Record<string, unknown>> 
   // taking the whole `second_brain_status` payload down with it.
   let vault: Record<string, unknown> | UnresolvedField | null = unexaminable;
   if (vaultExists) {
+    const { resolveVaultScopeAt, walkVaultScopeAt } = await (
+      await import("../core/brain/policy/index.ts")
+    )
+      .openPolicy({ vault: null, configPath: "unused" })
+      .diagnosticSettings();
     try {
-      const scope = resolveVaultScope(ctx.vault, defaultConfigPath());
-      const walk = walkVaultScope(ctx.vault, scope);
+      const scope = resolveVaultScopeAt(ctx.vault, defaultConfigPath());
+      const readable = refs === undefined ? undefined : readableAtContextReach(ctx);
+      const walk = walkVaultScopeAt(
+        ctx.vault,
+        scope,
+        // Only a page carries a reservation, and a file of the day log
+        // answers by its events; another file is not opened.
+        refs &&
+          readable &&
+          ((rel) =>
+            logFileShown(ctx.vault, rel, refs) &&
+            (!rel.toLowerCase().endsWith(".md") || readable(rel))),
+      );
       vault = {
         ignore_source: scope.source,
         rules: scope.rules.ignore.map((r) => ({ raw: r.raw, kind: r.kind })),
@@ -257,6 +280,7 @@ async function toolQuery(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   // Refusing either way, but not with the same reason: an operator told
   // their vault is missing goes and creates one, which is the wrong move
   // when the directory is there behind a parent it cannot traverse.
@@ -334,6 +358,7 @@ async function toolVaultHealth(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const repoArg = coerceStr(args, "repo", false);
   const repoRoot = repoArg ?? ctx.repoRoot;
   const results = doctor({
@@ -519,7 +544,7 @@ const CAPABILITIES_OUTPUT_SCHEMA: OutputSchema = {
  * generic METHOD_NOT_FOUND, so a stale client learns the migration
  * from the error message itself. Zero token cost: tombstones are
  * never advertised. The canonical map lives in core
- * (src/core/removed-surfaces.ts) so `brain_doctor` shares it without
+ * (src/core/repairs/removed-surfaces.ts) so `brain_doctor` shares it without
  * importing the MCP layer; re-exported here for the server and tests.
  */
 export { REMOVED_TOOLS };

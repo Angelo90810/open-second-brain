@@ -29,7 +29,8 @@ import { basename, join } from "node:path";
 import type { LinkGraphStore } from "./graph-store.ts";
 import { getGraphSnapshot } from "./graph-index.ts";
 import { isoSecondAt } from "../../paths/index.ts";
-import { OPERATION, progressCounter, withProgress, type ProgressCounter } from "../progress.ts";
+import { OPERATION } from "../policy/index.ts";
+import { progressCounter, withProgress, type ProgressCounter } from "../../answers/progress.ts";
 import { formatFrontmatter } from "../../vault.ts";
 import {
   assertLaneWrite,
@@ -37,7 +38,7 @@ import {
   listLaneFiles,
   parseLanePage,
   removeLanePage,
-  writeLaneText,
+  rewriteLaneText,
 } from "../../store/lane-pages.ts";
 import type { DestructiveSnapshotGate } from "../types.ts";
 
@@ -80,7 +81,7 @@ export interface DetectCommunitiesOptions {
    * same boundaries the deadline is checked at; absence means nobody
    * asked and the pass behaves exactly as before.
    */
-  readonly onProgress?: import("../progress.ts").ProgressSink;
+  readonly onProgress?: import("../../answers/progress.ts").ProgressSink;
 }
 
 /** The one stage this pass has: it propagates labels, sweep by sweep. */
@@ -302,7 +303,7 @@ export function materializeClusterNotes(
   assertLaneWrite(vault);
   const dir = clustersDir(vault);
   const writeNote =
-    opts.writeNote ?? ((path: string, text: string) => writeLaneText(vault, path, text));
+    opts.writeNote ?? ((path: string, text: string) => rewriteLaneText(vault, path, text));
   // The default writer creates its parent; a caller's writer is handed an
   // existing `Brain/clusters/` on an unswitched machine, as it always was.
   if (opts.writeNote !== undefined && !lanePagesInStore(vault)) mkdirSync(dir, { recursive: true });

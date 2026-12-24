@@ -13,13 +13,10 @@
  * recall-budget primitive so one oversized entry cannot dominate.
  */
 
-import {
-  quietCardQuestions,
-  renderQuietQuestions,
-  type QuietQuestion,
-  type QuietReader,
-} from "../../board/dream-step.ts";
-import { TRANSPORT_REACH } from "../../graph/transport-reach.ts";
+import type { BoardStoreSource, QuietQuestion, QuietReader } from "../../board/index.ts";
+import { requireBoardStoreSource } from "../../board/read.ts";
+import { quietCardQuestions, renderQuietQuestions } from "../../board/dream-step.ts";
+import { TRANSPORT_REACH } from "../../paths/index.ts";
 import { posix } from "node:path";
 
 import { type ArtifactRefView, readerRefView } from "../artifact-ref-view.ts";
@@ -27,12 +24,13 @@ import { BRAIN_PREFERENCES_REL } from "../path-constants.ts";
 import { brainDirs } from "../paths.ts";
 import { collectPreferences, resolveOwnerScopeDelivery } from "../../rules/preferences-collect.ts";
 import { applyCharBudget } from "../../audit/receipts/char-budget.ts";
-import { logDayReader } from "../log-days.ts";
+import { logDayReader } from "../../audit/log-days.ts";
 import { logEntryAtReach } from "../log-events-at-reach.ts";
 import { reconcileTopicPreferenceId } from "../log.ts";
 import { renderActivityTimeline, type ActivityItem } from "./render/activity-line.ts";
-import { isoDate, relativeAge } from "../time.ts";
-import { BRAIN_LOG_EVENT_KIND, BRAIN_PREFERENCE_STATUS } from "../types.ts";
+import { isoDate, relativeAge } from "../../paths/index.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../paths/index.ts";
+import { BRAIN_PREFERENCE_STATUS } from "../types.ts";
 
 export interface MorningBriefPreference {
   readonly id: string;
@@ -58,7 +56,7 @@ export interface MorningBrief {
   readonly totalChars: number;
   /**
    * The board's pending quiet questions (change task-board, design L4.4):
-   * present only under {@link MorningBriefOptions.includePrivateBoard}.
+   * present only under {@link MorningBriefOptions.privateBoard}.
    */
   readonly board?: ReadonlyArray<QuietQuestion>;
 }
@@ -94,12 +92,13 @@ export interface MorningBriefOptions {
    */
   readonly withholdsPrivate?: boolean;
   /**
-   * List the board's quiet questions after the other sections. Passed only
-   * by a caller at local reach (the CLI verb, and `brain_brief view=morning`
-   * at local reach); the callers that write a page (the profile document,
-   * idea discovery) never pass it (change task-board, design L4.4).
+   * The store whose board's quiet questions are listed after the other
+   * sections. Handed over only by a caller at local reach (the CLI verb, and
+   * `brain_brief view=morning` at local reach); the callers that write a page
+   * (the profile document, idea discovery) never do, and `null` or no store
+   * lists none (change task-board, design L4.4).
    */
-  readonly includePrivateBoard?: boolean;
+  readonly privateBoard?: BoardStoreSource | null;
   /**
    * Who reads those questions: `person` for the CLI's text; absent, an
    * agent (their titles inside an untrusted-content fence; review of
@@ -229,6 +228,8 @@ export function buildMorningBrief(
   configPath: string,
 ): MorningBrief {
   const lookbackDays = opts.lookbackDays ?? 7;
+  const privateBoard = opts.privateBoard ?? null;
+  if (privateBoard !== null) requireBoardStoreSource(privateBoard, "buildMorningBrief", ["look"]);
 
   const ranked = collectConfirmed(
     vault,
@@ -308,8 +309,12 @@ export function buildMorningBrief(
   const timelineText = renderActivityTimeline(timeline, opts.now);
   const brief = timelineText === "" ? "" : `${TIMELINE_HEADER}\n${timelineText}`;
   const board =
-    opts.includePrivateBoard === true
-      ? quietCardQuestions(vault, { reach: TRANSPORT_REACH.local, now: opts.now })
+    privateBoard !== null
+      ? quietCardQuestions(vault, {
+          reach: TRANSPORT_REACH.local,
+          now: opts.now,
+          source: privateBoard,
+        })
       : null;
   const boardText = board === null ? "" : renderQuietQuestions(board, opts.boardReader);
   const text = [brief, boardText].filter((part) => part !== "").join("\n\n");

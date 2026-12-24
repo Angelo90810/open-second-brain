@@ -32,10 +32,8 @@ import {
   readRawBrainSettingsFromStore,
   STORE_SETTINGS_SOURCE,
 } from "../../../src/core/brain/policy/settings-source.ts";
-import {
-  brainSettingKey,
-  importBrainSettings,
-} from "../../../src/core/store-migration/brain-settings.ts";
+import { brainSettingKey } from "../../../src/core/text/index.ts";
+import { importBrainSettings } from "../../../src/core/store-migration/brain-settings.ts";
 import { brainConfigPath } from "../../../src/core/brain/paths.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
 import { SETTING_SET_KIND, SETTING_UNSET_KIND } from "../../../src/core/store/constants.ts";
@@ -43,6 +41,7 @@ import { openStore } from "../../../src/core/store/store-open.ts";
 import { CHMOD_CANNOT_DENY } from "../../helpers/platform.ts";
 import { makeStoreEnv, type StoreEnv } from "../store/fixtures/store-env.ts";
 import { switchDevice } from "./store-only/fixtures.ts";
+import { MIGRATION_HOST } from "../../helpers/store-migration-operations.ts";
 
 let env: StoreEnv | null = null;
 afterEach(() => {
@@ -189,7 +188,7 @@ describe("brain settings without _brain.yaml", () => {
     );
     const fromFile = loadBrainConfig(env.vault, defaultConfigPath());
     const store = openStore({ root: env.storeRoot, device: "dev-a" });
-    const imported = importBrainSettings(env.vault, store, "test");
+    const imported = importBrainSettings(env.vault, store, "test", MIGRATION_HOST.settings);
     appendFileSync(env.configPath, imported.device.map((d) => `${d.line}\n`).join(""));
     const fromStore = readBrainSettingsFromStore({ configPath: env.configPath }).config;
     expect(fromStore).toEqual(fromFile);

@@ -14,15 +14,10 @@ import { legacyVaultOf } from "../brain/no-vault.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import { remoteDenyVisibilityTokens } from "../graph/privacy-markers.ts";
-import type { FrontmatterMap } from "../types.ts";
-import type {
-  CorruptedEntry,
-  PreferenceRecord,
-  RetiredRecord,
-  ScanResult,
-  SignalRecord,
-} from "./dream-plan.ts";
+import { remoteDenyVisibilityTokens } from "../paths/index.ts";
+import type { FrontmatterMap } from "../text/index.ts";
+import type { CorruptedEntry, PreferenceRecord, RetiredRecord, ScanResult } from "./dream-plan.ts";
+import type { SignalRecord } from "../rules/index.ts";
 import {
   chainVerdict,
   isTombstoned,
@@ -33,13 +28,13 @@ import {
 } from "../paths/index.ts";
 import { brainDirs, brainDirsOf, collisionCandidateName } from "../brain/paths.ts";
 import type { MemoryFolder, MemoryPage, RulesDreamScanGroup } from "../rules/index.ts";
+import { OPERATION } from "../brain/policy/index.ts";
 import {
-  OPERATION,
   progressCounter,
   withProgress,
   type ProgressCounter,
   type ProgressSink,
-} from "../brain/progress.ts";
+} from "../answers/progress.ts";
 import type { Safeguard } from "../brain/policy/index.ts";
 
 const MARKDOWN_EXT = ".md";
@@ -464,8 +459,8 @@ function entryNamesIn(dir: string): ReadonlySet<string> {
 
 /** What the archive rule needs from the inbox, read the way the pass reads it. */
 export interface InboxArchiveScan {
-  /** Markdown files directly in `inbox/`, the files the pass walks. */
-  readonly inboxFiles: number;
+  /** Paths of the Markdown files directly in `inbox/`, the files the pass walks. */
+  readonly inboxPaths: ReadonlyArray<string>;
   /** Active inbox signal records: tombstoned and unparseable files left out. */
   readonly signals: ReadonlyArray<SignalRecord>;
   /** Every entry name in `inbox/archived/`. */
@@ -488,7 +483,7 @@ export function scanInboxForArchive(
   const signals: SignalRecord[] = [];
   collectSignals(operations, inbox, true, signals, [], { step: () => {} });
   return {
-    inboxFiles: inbox.length,
+    inboxPaths: inbox.map((page) => page.path),
     signals,
     archivedNames: archivedNamesOf(operations, vault, dirs.archived, configPath),
   };

@@ -1,20 +1,13 @@
-import {
-  HealthBaselineError,
-  readHealthBaseline,
-  writeHealthBaseline,
-} from "../../../core/upkeep/health-baseline.ts";
 import { isValidIsoInstant } from "../../../core/text/index.ts";
 import {
   brainVerbContext,
   resolveBrainAgent,
-  fail,
-  normalizeFlagString,
-  ok,
-  okJson,
   parse,
   policyGroups,
   usageError,
 } from "../helpers.ts";
+import { fail, ok, okJson } from "../../output.ts";
+import { normalizeFlagString } from "../../helpers.ts";
 
 /**
  * `o2b brain health-baseline` - operate the acknowledge-before watermark
@@ -38,6 +31,8 @@ export async function cmdBrainHealthBaseline(argv: string[]): Promise<number> {
     json: { type: "boolean" },
   });
   const json = flags["json"] === true;
+  const { openUpkeep } = await import("../../../core/upkeep/index.ts");
+  const { readHealthBaseline, writeHealthBaseline } = await openUpkeep().healthBaseline();
 
   if (sub === "get") {
     const { vault, config } = brainVerbContext(flags);
@@ -92,13 +87,13 @@ export async function cmdBrainHealthBaseline(argv: string[]): Promise<number> {
 }
 
 /**
- * Surface a {@link HealthBaselineError} (or a config-load failure) as an
+ * Surface a `HealthBaselineError` (or a config-load failure) as an
  * operational failure - the `{ ok: false, message }` envelope under
  * `--json`, otherwise a plain `fail()` line. Any other error is a genuine
  * bug and rethrown.
  */
 function handleBaselineError(op: string, exc: unknown, json: boolean): number {
-  if (exc instanceof HealthBaselineError || exc instanceof Error) {
+  if (exc instanceof Error) {
     const message = `health-baseline ${op} failed: ${exc.message}`;
     if (json) {
       okJson({ ok: false, message });

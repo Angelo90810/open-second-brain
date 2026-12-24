@@ -21,28 +21,31 @@ import { existsSync } from "node:fs";
 import { recordOriginOf } from "./record-origin.ts";
 import { basename, isAbsolute, join } from "node:path";
 
-import { delegatedAgentName } from "../agent-identity.ts";
+import { delegatedAgentName } from "../paths/index.ts";
 import { boardHeld, boardStillHeld, configuredBoardStore } from "../board/read.ts";
 import { recordSessionTranscriptPath } from "../board/session-paths.ts";
+import { boardStoreLook } from "../maintenance/board-store.ts";
 import { appendAuditRecord } from "../reliability/audit.ts";
 import { appendLogEvent } from "./log.ts";
 import { SESSION_LIFECYCLE_AUDIT_DIR } from "./audit-dirs.ts";
 import { brainDirsForWrite } from "./paths.ts";
-import { buildCaptureBoundary, type SessionCaptureDecision } from "../rules/capture-boundary.ts";
+import { buildCaptureBoundary } from "../rules/capture-boundary.ts";
+import type { SessionCaptureDecision } from "../rules/index.ts";
 import { extractFacts, routeExtractedFacts } from "../claims/fact-extract.ts";
 import { emitIngestDedupReport } from "../audit/dedup-telemetry.ts";
 import { computeDedupHash, type DedupIndexEntry } from "./dedup-hash.ts";
-import { buildDedupIndex, loadDedupIndex } from "../audit/dedup-telemetry.ts";
+import { buildDedupIndex, loadDedupIndex } from "../audit/dedup-index-cache.ts";
 import type { Safeguard } from "./policy/index.ts";
 import type { NotesMarkersGroup } from "./notes/index.ts";
 import { FACT_ROUTE_HOST, writeSignal } from "../rules/signal.ts";
-import { isoDate, isoSecond } from "./time.ts";
-import { BRAIN_LOG_EVENT_KIND, BRAIN_SIGNAL_SOURCE_TYPE } from "./types.ts";
+import { isoDate, isoSecond } from "../paths/index.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../paths/index.ts";
+import { BRAIN_SIGNAL_SOURCE_TYPE } from "./types.ts";
 import { discoverConfig, resolveSessionHandoff, VIEW_TARGET_HOST } from "../config.ts";
 import type { HandoffNoteResult } from "../delivery/handoff.ts";
 import { detectAdapterFromHead } from "./sessions/registry.ts";
-import { readSessionDetectHead } from "./sessions/head.ts";
-import type { SessionTurn } from "./sessions/types.ts";
+import { readSessionDetectHead } from "../paths/index.ts";
+import type { SessionTurn } from "../paths/index.ts";
 import {
   lineageGapSessionIds,
   readLineageLedger,
@@ -58,11 +61,14 @@ import { readGitWorkspaceIdentity } from "../project-history/git/reader.ts";
 import { type DegradationNotice, formatDegradationNotice } from "../integrity/index.ts";
 import { isCompressionEvidenceEvent, type SessionLineage } from "../audit/lineage/types.ts";
 import { refreshAnticipatoryCache } from "../delivery/anticipatory-cache.ts";
-import type { OwnerProtection } from "./secrets/owner-protection.ts";
+import type { OwnerProtection } from "../paths/index.ts";
 import {
   requirePolicyOperations,
+  requireDeviceIdReader,
+  type DeviceIdReader,
   type PlatformDirsEnv,
   MissingOperationError,
+  withConfigFile,
   beginsWithDreamSessionLine,
   insideDreamSession,
 } from "../paths/index.ts";
@@ -94,6 +100,8 @@ export interface CaptureSessionLifecycleOptions {
   /** What a resolution of the search configuration takes from its caller. */
   readonly searchOperations: SearchConfigOperations;
   readonly platformDirsEnv: PlatformDirsEnv;
+  /** Reads this machine's device id, forwarded to the signal writer. */
+  readonly readDeviceId: DeviceIdReader;
   /** The warning sink of the caller for the permissions document read. */
   readonly warn?: ((path: string, field: string, message: string) => void) | undefined;
   readonly now?: Date;
@@ -317,6 +325,16 @@ export async function captureSessionLifecycleEvent(
 ): Promise<CaptureSessionLifecycleResult> {
   // The capture steps below are fail-soft: a missing operation refuses the call instead.
   requirePolicyOperations(opts?.policy, CAPTURE_POLICY_MEMBERS, "captureSessionLifecycleEvent");
+  requireDeviceIdReader(opts.readDeviceId, "captureSessionLifecycleEvent");
+  // Every step, also after an await, follows the given configuration.
+  return await withConfigFile(opts.configPath, () => captureEvent(vault, payload, opts));
+}
+
+async function captureEvent(
+  vault: string,
+  payload: unknown,
+  opts: CaptureSessionLifecycleOptions,
+): Promise<CaptureSessionLifecycleResult> {
   const {
     PACK_STAMP_READ_MEMBERS,
     SEARCH_CONFIG_MEMBERS,
@@ -458,7 +476,7 @@ export async function captureSessionLifecycleEvent(
       // leaves every rung below exactly as it was.
       const identity = resolveWorkIdentity({
         vault,
-        readConfigData: () => discoverConfig().data,
+        readConfigData: () => discoverConfig(opts.configPath).data,
         ...(normalized.workId !== undefined ? { payloadWorkId: normalized.workId } : {}),
         ...(normalized.laneId !== undefined ? { payloadLaneId: normalized.laneId } : {}),
         ...(normalized.cwd !== undefined ? { worktree: normalized.cwd } : {}),
@@ -486,12 +504,12 @@ export async function captureSessionLifecycleEvent(
           ...(identity?.laneId !== undefined ? { laneId: identity.laneId } : {}),
         },
         {
-          ledger: readLineageLedger(vault),
+          ledger: readLineageLedger(vault, { configPath: opts.configPath }),
           // Unit C / block C: a session whose observation the writer
           // lock refused has history the ledger cannot show. Without
           // this the crutch reads it as brand new and stitches it onto
           // an unrelated parallel session in the same directory.
-          gapSessionIds: lineageGapSessionIds(vault),
+          gapSessionIds: lineageGapSessionIds(vault, { configPath: opts.configPath }),
           nowMs: now.getTime(),
           notices: lineageNotices,
         },
@@ -504,19 +522,23 @@ export async function captureSessionLifecycleEvent(
         // return type exists to remove: the same audit record that
         // reports a refused continuation can report a lost observation,
         // and the two are the same class of finding.
-        const recorded = recordLineageObservation(vault, {
-          sessionId: normalized.sessionId,
-          at: now.toISOString(),
-          ...(normalized.cwd !== undefined ? { cwd: normalized.cwd } : {}),
-          event: normalized.event,
-          ...(isCompressionEvidenceEvent(normalized.event, normalized.sessionStartSource)
-            ? { compressionEvidence: true }
-            : {}),
-          ...(lineage.source !== "flat" ? { lineage } : {}),
-          ...(workspace !== null ? { workspace } : {}),
-          ...(identity?.workId !== undefined ? { workId: identity.workId } : {}),
-          ...(identity?.laneId !== undefined ? { laneId: identity.laneId } : {}),
-        });
+        const recorded = recordLineageObservation(
+          vault,
+          {
+            sessionId: normalized.sessionId,
+            at: now.toISOString(),
+            ...(normalized.cwd !== undefined ? { cwd: normalized.cwd } : {}),
+            event: normalized.event,
+            ...(isCompressionEvidenceEvent(normalized.event, normalized.sessionStartSource)
+              ? { compressionEvidence: true }
+              : {}),
+            ...(lineage.source !== "flat" ? { lineage } : {}),
+            ...(workspace !== null ? { workspace } : {}),
+            ...(identity?.workId !== undefined ? { workId: identity.workId } : {}),
+            ...(identity?.laneId !== undefined ? { laneId: identity.laneId } : {}),
+          },
+          { configPath: opts.configPath },
+        );
         if (recorded.notice !== undefined) lineageDrops.push(recorded.notice);
         recordWorktreeIdentityMarker(vault, normalized.cwd, identity, now.getTime());
       }
@@ -543,6 +565,7 @@ export async function captureSessionLifecycleEvent(
         {
           ...(await ambientGuardrails(vault, opts.configPath)),
           host: FACT_ROUTE_HOST,
+          readDeviceId: opts.readDeviceId,
           platformDirsEnv: opts.platformDirsEnv,
           policy: opts.policy,
           warn: opts.warn,
@@ -643,6 +666,7 @@ export async function captureSessionLifecycleEvent(
             {
               ...(await ambientGuardrails(vault, opts.configPath)),
               host: FACT_ROUTE_HOST,
+              readDeviceId: opts.readDeviceId,
               platformDirsEnv: opts.platformDirsEnv,
               warn: opts.warn,
               policy: opts.policy,
@@ -808,7 +832,7 @@ export async function captureSessionLifecycleEvent(
     isAbsolute(normalized.transcriptPath)
   ) {
     try {
-      const store = configuredBoardStore();
+      const store = configuredBoardStore(boardStoreLook(opts.configPath));
       if (store !== null && boardHeld(store)) {
         // Under the index's lock the board is asked again before the
         // rename, from the disk (the handle above names the partitions it
@@ -1109,6 +1133,7 @@ function emitSignal(
       signal,
       sessionRef,
       opts.platformDirsEnv,
+      opts.readDeviceId,
       opts.warn,
       opts.policy,
     );
@@ -1132,6 +1157,7 @@ function writeSignalFor(
   signal: SignalPayload,
   sessionRef: string,
   platformDirsEnv: PlatformDirsEnv,
+  readDeviceId: DeviceIdReader,
   warn: ((path: string, field: string, message: string) => void) | undefined,
   policy: import("../brain/policy/index.ts").RulePolicyPort,
 ): ReturnType<typeof writeSignal> {
@@ -1155,7 +1181,7 @@ function writeSignalFor(
       // (`record-origin.ts`); a payload without them stamps neither.
       origin: recordOriginOf(payload.cwd, vault, payload.sessionId),
     },
-    { platformDirsEnv, warn, policy },
+    { platformDirsEnv, readDeviceId, warn, policy },
   );
 }
 

@@ -37,19 +37,19 @@ setDefaultTimeout(CLI_SPAWN_BUDGET_MS * 3);
 
 /** The resolved files each route loads in a fresh process on this head. */
 const HEAD_PINS = {
-  noteMove: 639,
-  sessionSubmit: 416,
-  sessionApprove: 412,
-  panelSubmit: 412,
-  scanInline: 465,
-  applyMarkers: 414,
-  pendingList: 411,
-  pendingListNotes: 390,
-  pendingApply: 395,
-  pendingPreview: 390,
-  pendingReject: 395,
-  pendingSignal: 416,
-  dedupApply: 387,
+  noteMove: 593,
+  sessionSubmit: 378,
+  sessionApprove: 374,
+  panelSubmit: 374,
+  scanInline: 428,
+  applyMarkers: 377,
+  pendingList: 378,
+  pendingListNotes: 357,
+  pendingApply: 369,
+  pendingPreview: 364,
+  pendingReject: 362,
+  pendingSignal: 383,
+  dedupApply: 354,
 } as const;
 
 /**
@@ -78,6 +78,7 @@ const SIGNAL_READER = "src/core/rules/signal.ts";
 const DECISION_LEDGER = "src/core/brain/policy/permissions/ledger.ts";
 
 function expectWithinPin(name: keyof typeof HEAD_PINS, files: number): void {
+  console.log(`${name} loads ${files} src files (before ${BASE_FIGURES[name]})`);
   expect(files).toBeLessThanOrEqual(HEAD_PINS[name]);
   expect(HEAD_PINS[name]).toBeLessThanOrEqual(BASE_FIGURES[name]);
 }
@@ -241,7 +242,7 @@ describe("the routes that load the operations of the notes files at their demand
     expectWithinPin("pendingListNotes", trace.files.length);
   });
 
-  test("brain pending resolves a page without the rules handle, and a preview without the ledger", () => {
+  test("brain pending opens the rules for the view folder guard of an apply alone, and a preview without the ledger", () => {
     for (const [name, verb, status, extra] of [
       ["pendingPreview", "apply", "would-apply", ["--dry-run"]],
       ["pendingApply", "apply", "applied", []],
@@ -253,7 +254,9 @@ describe("the routes that load the operations of the notes files at their demand
       expect(trace.exitCode).toBe(0);
       expect(JSON.parse(trace.stdout)).toMatchObject({ status });
       console.log(`brain pending ${verb} ${extra.join(" ")}: ${trace.files.length} files`);
-      expect(trace.files).not.toContain(RULES_DOOR);
+      // An applied page asks whether its target lies in the view folder.
+      expect(trace.files.includes(RULES_DOOR)).toBe(verb === "apply");
+      expect(trace.files).not.toContain(SIGNAL_READER);
       expect(trace.files.includes(DECISION_LEDGER)).toBe(name !== "pendingPreview");
       expectWithinPin(name, trace.files.length);
       expect(trace.files.length).toBeLessThanOrEqual(BASE_FIGURES[name]);

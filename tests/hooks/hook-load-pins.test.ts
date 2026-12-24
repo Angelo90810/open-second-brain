@@ -2,7 +2,8 @@
  * The resolved load pins of every hook entry: each hook runs in a fresh
  * process against a copy of the rules-output fixture with the minimal
  * payload of its event, and its resolved `src/` files stay within the
- * figure measured on this tree.
+ * figure measured on this tree. Each figure is also held against what the
+ * hook loaded in release 2.6.4 (`tests/helpers/released-start-load.ts`).
  */
 import {
   afterAll,
@@ -22,6 +23,7 @@ import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
 import { lingerGuardEnv } from "../helpers/hook-linger.ts";
 import { homeEnv } from "../helpers/platform.ts";
 import { PROCESS_MARK_ENV, markedProcesses } from "../helpers/process-mark.ts";
+import { RELEASED_HOOK_LOADS } from "../helpers/released-start-load.ts";
 import {
   CONCISE_PREFERENCE_ID,
   ROUTE_NOW_ISO,
@@ -107,15 +109,15 @@ const HOOKS: ReadonlyArray<HookPin> = [
   {
     name: "session-capture",
     event: "UserPromptSubmit",
-    pin: 490,
+    pin: 468,
     base: 647,
-    decisionPin: 504,
+    decisionPin: 482,
     reaches: NOTES_DOOR,
   },
   {
     name: "session-capture",
     event: "UserPromptSubmit",
-    pin: 490,
+    pin: 468,
     base: 647,
     route: "marked prompt",
     extra: { prompt: '@o2b feedback positive topic=pins principle="Pin every route"' },
@@ -124,7 +126,7 @@ const HOOKS: ReadonlyArray<HookPin> = [
   {
     name: "session-capture",
     event: "PostToolUse",
-    pin: 505,
+    pin: 481,
     base: 661,
     route: "replayed feedback call",
     extra: {
@@ -136,112 +138,159 @@ const HOOKS: ReadonlyArray<HookPin> = [
   {
     name: "session-capture",
     event: "SessionEnd",
-    pin: 486,
+    pin: 464,
     base: 647,
     route: "handoff note",
     extra: { transcript_path: TRANSCRIPT },
     env: { OPEN_SECOND_BRAIN_SESSION_HANDOFF: "true" },
     reaches: "src/core/delivery/handoff.ts",
   },
-  { name: "recall-inject", event: "UserPromptSubmit", pin: 296, base: 543 },
+  { name: "recall-inject", event: "UserPromptSubmit", pin: 286, base: 543 },
   {
     name: "recall-inject",
     event: "UserPromptSubmit",
-    pin: 533,
+    pin: 517,
     base: 567,
     route: "enabled",
     env: { OPEN_SECOND_BRAIN_RECALL_INJECT_ENABLED: "true" },
     reaches: "src/core/search/search.ts",
     indexed: true,
-    decisionPin: 535,
+    decisionPin: 519,
   },
-  { name: "nav-inject", event: "UserPromptSubmit", pin: 217, base: 525 },
+  { name: "nav-inject", event: "UserPromptSubmit", pin: 206, base: 525 },
   {
     name: "nav-inject",
     event: "UserPromptSubmit",
-    pin: 317,
+    pin: 303,
     base: 527,
     route: "enabled",
     env: { OPEN_SECOND_BRAIN_NAV_TIER_ENABLED: "true" },
     reaches: "src/core/search/search-config.ts",
     indexed: true,
-    decisionPin: 331,
+    decisionPin: 317,
   },
-  { name: "neighbour-updates", event: "UserPromptSubmit", pin: 349, base: 558, decisionPin: 351 },
-  { name: "counterparty-brief", event: "UserPromptSubmit", pin: 247, base: 249 },
-  { name: "pulse-reply", event: "UserPromptSubmit", pin: 526, base: 533 },
-  { name: "reground-deliver", event: "UserPromptSubmit", pin: 158, base: 160 },
-  { name: "post-write-reminder", event: "PostToolUse", pin: 84, base: 84 },
+  { name: "neighbour-updates", event: "UserPromptSubmit", pin: 336, base: 558, decisionPin: 338 },
+  { name: "counterparty-brief", event: "UserPromptSubmit", pin: 72, base: 249 },
+  {
+    name: "counterparty-brief",
+    event: "UserPromptSubmit",
+    pin: 232,
+    base: 249,
+    route: "enabled",
+    env: { OPEN_SECOND_BRAIN_COUNTERPARTY_BRIEF_ENABLED: "true" },
+    reaches: "src/core/commitments/counterparty-brief.ts",
+  },
+  { name: "pulse-reply", event: "UserPromptSubmit", pin: 282, base: 533 },
+  { name: "reground-deliver", event: "UserPromptSubmit", pin: 76, base: 160 },
+  { name: "post-write-reminder", event: "PostToolUse", pin: 4, base: 84 },
   {
     name: "subagent-inject",
     event: "PostToolUse",
-    pin: 466,
+    pin: 348,
     base: 666,
-    decisionPin: 466,
+    decisionPin: 348,
     withoutDecisionModel:
       "a write outside a sub-agent carries no agent id, so the hook ends before it composes",
   },
   {
     name: "subagent-inject",
     event: "SubagentStart",
-    pin: 488,
+    pin: 381,
     base: 669,
-    decisionPin: 502,
+    decisionPin: 395,
     route: "sub-agent delivery",
     extra: { agent_id: "hook-load-pin-agent" },
     reaches: CLAIMS_DOOR,
     rendersMemory: true,
   },
-  { name: "pretool-orient", event: "PreToolUse", pin: 211, base: 213 },
-  { name: "pretool-host-backup", event: "PreToolUse", pin: 74, base: 74 },
-  { name: "pulse-gate", event: "PreToolUse", pin: 76, base: 76 },
+  { name: "pretool-orient", event: "PreToolUse", pin: 72, base: 213 },
+  { name: "pretool-host-backup", event: "PreToolUse", pin: 0, base: 74 },
+  { name: "pulse-gate", event: "PreToolUse", pin: 2, base: 76 },
   {
     name: "active-inject",
     event: "SessionStart",
-    pin: 827,
+    pin: 680,
     base: 930,
-    decisionPin: 829,
+    decisionPin: 682,
     reaches: CLAIMS_DOOR,
     rendersMemory: true,
     indexed: true,
   },
-  { name: "gap-agenda", event: "SessionStart", pin: 233, base: 235 },
-  { name: "backlog-nudge", event: "SessionStart", pin: 169, base: 171 },
-  { name: "log-catchup", event: "SessionStart", pin: 221, base: 223 },
-  { name: "view-render", event: "SessionStart", pin: 483, base: 487 },
-  { name: "stop-log-guardrail", event: "Stop", pin: 507, base: 511 },
-  { name: "answer-quote-check", event: "Stop", pin: 263, base: 265 },
-  { name: "hygiene-digest", event: "Stop", pin: 157, base: 160 },
+  { name: "gap-agenda", event: "SessionStart", pin: 72, base: 235 },
+  {
+    name: "gap-agenda",
+    event: "SessionStart",
+    pin: 224,
+    base: 235,
+    route: "enabled",
+    env: { OPEN_SECOND_BRAIN_GAP_LOOP_ENABLED: "true" },
+    reaches: "src/core/search/gaps/gap-loop.ts",
+  },
+  { name: "backlog-nudge", event: "SessionStart", pin: 72, base: 171 },
+  {
+    name: "backlog-nudge",
+    event: "SessionStart",
+    pin: 283,
+    base: 294,
+    route: "enabled",
+    env: { OPEN_SECOND_BRAIN_BACKLOG_NUDGE_ENABLED: "true" },
+    reaches: "src/core/brain/sessions/mining-census.ts",
+  },
+  { name: "log-catchup", event: "SessionStart", pin: 207, base: 223 },
+  { name: "view-render", event: "SessionStart", pin: 448, base: 487 },
+  { name: "stop-log-guardrail", event: "Stop", pin: 224, base: 511 },
+  { name: "answer-quote-check", event: "Stop", pin: 255, base: 265 },
+  { name: "hygiene-digest", event: "Stop", pin: 72, base: 160 },
   {
     name: "hygiene-digest",
     event: "Stop",
-    pin: 492,
+    pin: 478,
     base: 590,
     route: "full digest",
     env: { OPEN_SECOND_BRAIN_HYGIENE_DIGEST_ENABLED: "true" },
     reaches: "src/core/search/link-ratchet.ts",
     indexed: true,
     wroteNote: true,
-    decisionPin: 505,
+    decisionPin: 491,
   },
-  { name: "stop-advisory-deliver", event: "Stop", pin: 90, base: 92 },
-  { name: "pulse-session-end", event: "SessionEnd", pin: 518, base: 525 },
-  { name: "gap-promote", event: "SessionEnd", pin: 283, base: 536 },
+  { name: "stop-advisory-deliver", event: "Stop", pin: 72, base: 92 },
+  { name: "pulse-session-end", event: "SessionEnd", pin: 276, base: 525 },
+  { name: "gap-promote", event: "SessionEnd", pin: 268, base: 536 },
   {
     name: "gap-promote",
     event: "SessionEnd",
-    pin: 455,
+    pin: 437,
     base: 536,
     route: "enabled",
     env: { OPEN_SECOND_BRAIN_GAP_LOOP_ENABLED: "true" },
     indexed: true,
-    decisionPin: 468,
+    decisionPin: 450,
   },
 ];
 
 const SESSION_ID = "hook-load-pin-session";
 const PROMPT = "Review the current notes.";
 const TOOL_NAME = "Write";
+
+describe("the hook pins against release 2.6.4", () => {
+  const pins = new Map(
+    HOOKS.map((h) => [h.route === undefined ? h.name : `${h.name} (${h.route})`, h.pin]),
+  );
+
+  test("the route each hook takes by default has its figure", () => {
+    const plain = HOOKS.filter((hook) => hook.route === undefined).map((hook) => hook.name);
+    expect(plain.filter((name) => RELEASED_HOOK_LOADS[name] === undefined)).toEqual([]);
+  });
+
+  for (const [label, { released, above }] of Object.entries(RELEASED_HOOK_LOADS)) {
+    test(`${label} is at or below its figure, or names why it is above`, () => {
+      const pin = pins.get(label);
+      expect(pin).toBeDefined();
+      // Both ways: a reason that is no longer needed fails too.
+      expect(pin! > released).toBe(above !== undefined);
+    });
+  }
+});
 
 let template: Fixture;
 const fresh: Fixture[] = [];
@@ -390,6 +439,8 @@ describe("the load pins of the hook entries", () => {
           expect(files.includes(DECISION_DOOR)).toBe(hook.withoutDecisionModel === undefined);
         }
         console.log(`${label} loads ${files.length} src files`);
+        const through = RELEASED_HOOK_LOADS[label]?.above?.through;
+        if (through !== undefined) expect(files).toContain(through);
         if (hook.reaches !== undefined) expect(files).toContain(hook.reaches);
         if (hook.rendersMemory === true) {
           expect(trace.stdout.trim()).not.toBe("");

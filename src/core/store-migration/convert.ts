@@ -41,15 +41,17 @@
  * that key and checksum) all see one item, imported once.
  */
 
+import type { PreferenceBodies } from "./destinations.ts";
 import { lstatSync, readFileSync } from "node:fs";
 import { relative, sep } from "node:path";
 
 import { canonicalJson, sha256Hex } from "../integrity/index.ts";
-import { PartitionUnavailableError } from "../store/appender.ts";
+import { PartitionUnavailableError } from "../store-engine/index.ts";
 import { LOG_CHAIN_FIELDS } from "../brain/log.ts";
-import { LOG_EVENT_KIND, VAULT_ID_FIELD, type StorePartition } from "../store/constants.ts";
+import { LOG_EVENT_KIND, VAULT_ID_FIELD } from "../store/constants.ts";
+import type { StorePartition } from "../store-engine/index.ts";
 import type { DualWriteRecord } from "../store/dual-write.ts";
-import type { RecordBody, StoreRecord } from "../store/envelope.ts";
+import type { RecordBody, StoreRecord } from "../store-engine/index.ts";
 import type { StoreHandle } from "../store/store-open.ts";
 import { endPrivacyBatchChunk, withPrivacyBatch } from "../store/reference-privacy.ts";
 import type { UnparseableItem } from "./backup.ts";
@@ -76,12 +78,9 @@ import {
   type SyncConflictCopy,
   type SyncCopyReport,
 } from "./sync-leftovers.ts";
-import {
-  LEGACY_DEVICE_FIELD,
-  MIGRATED_FIELD,
-  migratedMark,
-  writtenWhileSwitched,
-} from "./migration-records.ts";
+import { LEGACY_DEVICE_FIELD, migratedMark } from "../store/lane-records.ts";
+import { MIGRATED_FIELD } from "../store/constants.ts";
+import { writtenWhileSwitched } from "./migration-records.ts";
 
 /**
  * Fault-injection points; the CLI never sets them. They stay because a
@@ -115,6 +114,8 @@ export interface ConvertContext {
   readonly scope: JournalScope;
   /** The dual-written copies (of any device) not matched yet, by content key. */
   readonly pool: DualWritePool;
+  /** For the preference pages the run imports. */
+  readonly preferenceText: PreferenceBodies;
   readonly hooks?: ConvertHooks;
   /** Called after each batch of items is journaled, with how many it held. */
   readonly onJournaled?: (items: number) => void;
@@ -466,7 +467,7 @@ function runPass(ctx: ConvertContext): PassResult {
         }
         // A shape error here marks the item unparseable: it is archived,
         // not imported, and does not block the migration.
-        const records = itemRecords(ctx.vault, destination, item);
+        const records = itemRecords(ctx.vault, destination, item, ctx.preferenceText);
         families.get(item.path)?.add(recordsSignature(records));
         importOne(item, records, key, sum);
       });
@@ -496,7 +497,7 @@ function runPass(ctx: ConvertContext): PassResult {
       // lines of the original are. Its rows join the family afterwards.
       const mine: string[] = [];
       scanCopyLines(copy.locator, copy.path, copy.original, tally, (item) => {
-        const records = itemRecords(ctx.vault, destination, item);
+        const records = itemRecords(ctx.vault, destination, item, ctx.preferenceText);
         const signature = recordsSignature(records);
         if (family.has(signature)) {
           copies.identical(copy);
@@ -514,7 +515,7 @@ function runPass(ctx: ConvertContext): PassResult {
       else {
         let records: ReadonlyArray<DualWriteRecord>;
         try {
-          records = itemRecords(ctx.vault, destination, verdict.item);
+          records = itemRecords(ctx.vault, destination, verdict.item, ctx.preferenceText);
         } catch (error) {
           copies.kept(copy, (error as Error).message);
           continue;

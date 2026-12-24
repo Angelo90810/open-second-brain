@@ -10,9 +10,7 @@ import { defaultConfigPath } from "../../core/config.ts";
 
 import {
   assertContextReceiptWindowBound,
-  CONTEXT_RECEIPT_TRIGGERS,
   getContextReceipt,
-  isContextReceiptTrigger,
   listContextReceipts,
   lookupReceiptReplyPresence,
   RECEIPT_ITEM_ACTIVE_BODY,
@@ -20,6 +18,10 @@ import {
   summarizeContextReceipt,
   summarizeContextReceiptSession,
 } from "../../core/audit/context-receipts.ts";
+import {
+  CONTEXT_RECEIPT_TRIGGERS,
+  isContextReceiptTrigger,
+} from "../../core/audit/context-receipt-trigger.ts";
 import { verifyContextReceipt } from "../../core/audit/context-receipts-verify.ts";
 import type { ContinuityRecord } from "../../core/audit/continuity/types.ts";
 import {
@@ -29,17 +31,18 @@ import {
 } from "../../core/audit/continuity/operator-rule-receipts.ts";
 import { observedReuseRates } from "../../core/audit/observed-use.ts";
 import { EventTraceSelectorError, resolveLogEventTraces } from "../../core/audit/event-trace.ts";
-import { gatedOwnerScopeView } from "../../core/brain/owner-scope-view.ts";
-import { pageSlice } from "../../core/brain/offset-cursor.ts";
+import { everyArtifactRefView } from "../../core/brain/artifact-ref-view.ts";
+import { gatedOwnerScopeView } from "../../core/sources/owner-scope-view.ts";
+import { pageSlice } from "../../core/answers/offset-cursor.ts";
 import { cursorOffsetArg } from "./pagination.ts";
 import { BRAIN_LOG_EVENT_KIND_SET, type BrainLogEventKind } from "../../core/brain/types.ts";
 import { MCPError } from "../protocol.ts";
 import { INTERNAL_ERROR, INVALID_PARAMS } from "../../core/serving/index.ts";
 import type { ServerContext } from "../tool-contract.ts";
 import { contextReach } from "../tool-contract.ts";
-import { reachView } from "../../core/brain/reach-view.ts";
-import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
-import { vaultPathField } from "../../core/runtime/vault-path-field.ts";
+import { reachView } from "../../core/sources/reach-view.ts";
+import { TRANSPORT_REACH } from "../../core/paths/index.ts";
+import { loadVaultPathField } from "../../core/runtime/index.ts";
 import { coerceBool, unknownOperationError } from "../coerce.ts";
 import { coercePositiveInteger, optionalStringArg } from "./shared.ts";
 
@@ -49,6 +52,7 @@ export async function toolBrainContextReceipts(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const operation = optionalStringArg("brain_context_receipts", args, "operation");
   if (operation === "list") {
     const trigger = optionalStringArg("brain_context_receipts", args, "trigger");
@@ -292,6 +296,7 @@ export async function summarizeReceipts(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const trigger = optionalStringArg("brain_context_receipts", args, "trigger");
   if (trigger !== undefined && !isContextReceiptTrigger(trigger)) {
     throw new MCPError(
@@ -406,6 +411,7 @@ export async function toolBrainEventTrace(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   const kind = optionalStringArg("brain_event_trace", args, "kind");
   if (kind !== undefined && !BRAIN_LOG_EVENT_KIND_SET.has(kind)) {
     throw new MCPError(INVALID_PARAMS, `brain_event_trace: unknown event kind '${kind}'`);
@@ -442,16 +448,18 @@ export async function toolBrainEventTrace(
       ...(keepPrivate === true ? { keepPrivate: true } : {}),
       // The event body is echoed verbatim and log payloads carry
       // artifact paths (a-label-is-not-a-boundary, U3).
-      ownerScope: gatedOwnerScopeView(
-        ctx.vault,
-        ctx.agentName,
-        defaultConfigPath(),
-        OWNER_SCOPE_DELIVERY_POLICY,
-      ).scope,
-      // A note-write body carries the page's whole-file digest and byte
-      // size, so an event naming a page the caller may not read at its
-      // reach is dropped exactly as an event about an absent page is.
-      view: reachView(ctx.vault, contextReach(ctx)),
+      view: everyArtifactRefView(
+        gatedOwnerScopeView(
+          ctx.vault,
+          ctx.agentName,
+          defaultConfigPath(),
+          OWNER_SCOPE_DELIVERY_POLICY,
+        ),
+        // A note-write body carries the page's whole-file digest and byte
+        // size, so an event naming a page the caller may not read at its
+        // reach is dropped exactly as an event about an absent page is.
+        reachView(ctx.vault, contextReach(ctx)),
+      ),
     });
   } catch (err) {
     // A selector-validation error (bad date/at/kind, checked before any IO) is

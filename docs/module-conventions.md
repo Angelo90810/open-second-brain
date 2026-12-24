@@ -6,17 +6,17 @@ This page holds the conventions of the source tree of Open Second Brain, written
 
 It is not a description of today's code. Most of the tree does not follow these rules yet and is brought in line gradually, one module at a time.
 
-| Code | Rules that bind it |
-| --- | --- |
-| A declared module (a unit root with a `module.json`) | every rule |
-| All code, declared or not, for what a change adds | B1; L1 (no new `require()` or other alternate loading form); L4 (no new file in a flat root); L5; D2 (no new `export *`); Y2 (the top-directory directions); R1 to R5 for every relocation; D6 for a change that declares a module or moves an importer to a door; C2 and C3 for code under `src/core` that is not host code as Y1 defines it |
-| Existing breaches | tolerated exactly as far as the baseline records them (B1); a unit carries into its declaration every entry whose file or importing file lies in it, of any rule, and those entries keep the module from graduating (G2) |
+| Code                                                 | Rules that bind it                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A declared module (a unit root with a `module.json`) | every rule                                                                                                                                                                                                                                                                                                                                                        |
+| All code, declared or not, for what a change adds    | B1; L1 (no new `require()` or other alternate loading form); L4 (no new file in a flat root); L5; D2 (no new `export *`); Y2 (the top-directory directions); R1 to R5 for every relocation; D6 for a change that declares a module or moves an importer to a door; D7 for the callers; C2 and C3 for code under `src/core` that is not host code as Y1 defines it |
+| Existing breaches                                    | tolerated exactly as far as the baseline records them (B1); a unit carries into its declaration every entry whose file or importing file lies in it, of any rule, and those entries keep the module from graduating (G2)                                                                                                                                          |
 
 For code that is not yet in a declared module, whether it is host code is decided in review; once that is known, the named uses of C2 and C3 are checked like any Static rule. A declared module states its layer, so nothing is left to decide.
 
 Every numbered rule carries an id and one of two kinds. A Static rule can be decided by a program from the tree and the baseline, and, where the rule speaks of what a change adds or removes, from the tree before and after that change; until such a program exists it is applied by hand. A Review rule is enforced by review and by tests. Guidance that is neither is unnumbered prose.
 
-Exceptions. A Static rule has exactly two forms of exception, both recorded in the tree: an entry of the baseline (B1) and an entry of `exceptions` in a `module.json` (M1, M2). There is no other. An exception to a Review rule is stated, with the rule id and the condition under which it ends, in the pull request that introduces it; for a declared module it is also recorded on the module's contract page under `## Exceptions`, as one line `- <rule id> <subject>: until <condition>` whose rule id is that of a Review rule. Every declared module has a contract page, whatever its tier ("Tiers"). The entries of the baseline a module carries are not written on its page: the baseline is their only record. R1 and D6 take no exception.
+Exceptions. A Static rule has exactly three forms of exception, all recorded in the tree: an entry of the baseline (B1), an entry of `exceptions` in a `module.json` (M1, M2) and a line of the lists of the callers (D7). There is no other. An exception to a Review rule is stated, with the rule id and the condition under which it ends, in the pull request that introduces it; for a declared module it is also recorded on the module's contract page under `## Exceptions`, as one line `- <rule id> <subject>: until <condition>` whose rule id is that of a Review rule. Every declared module has a contract page, whatever its tier ("Tiers"). The entries of the baseline a module carries are not written on its page: the baseline is their only record. R1 and D6 take no exception.
 
 Authority. The [module catalogue](module-catalogue.md), a separate document, defines the planned modules with their layers, tiers and dependencies, and it is the only source of the planned owner of a file. For a declared module its valid `module.json` is what is enforced, and the catalogue entry of a declared module agrees with its declaration. The steps by which a planned module is declared and graduates are fixed in the [graduation template](module-graduation.md).
 
@@ -33,18 +33,19 @@ Authority. The [module catalogue](module-catalogue.md), a separate document, def
 
 Import edge: a pair of an importing file and a resolved target, created by one of five forms: `import ... from "x"`; the side-effect form `import "x"`; a re-export `export ... from "x"`, `export *` included; a dynamic `import("x")`; and `import("x").T` in type position. The target is a source file under `src/` or, for anything else, an external target: a relative specifier that resolves outside `src/` becomes its resolved path relative to the repository root, written with a leading `./`, and any other specifier is kept as written. Every rule that says "imports" means import edges of every kind unless it names a kind.
 
-| Kind | Forms |
-| --- | --- |
-| Type-only | a whole statement `import type ... from` or `export type ... from`, and `import("x").T` in type position |
-| Value | every other static form, including the side-effect form, a re-export, and a statement that marks single names with an inline `type` modifier |
-| Dynamic | `import("x")` as an expression; resolved when its argument is a string literal, unresolved otherwise |
-| Run-time | value and dynamic edges together |
+| Kind      | Forms                                                                                                                                        |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Type-only | a whole statement `import type ... from` or `export type ... from`, and `import("x").T` in type position                                     |
+| Value     | every other static form, including the side-effect form, a re-export, and a statement that marks single names with an inline `type` modifier |
+| Dynamic   | `import("x")` as an expression; resolved when its argument is a string literal, unresolved otherwise                                         |
+| Run-time  | value and dynamic edges together                                                                                                             |
 
 - Portable module: a module of the kernel, storage or domain layer.
 - Host module: a module of the host layer.
 - Entry unit: a top directory of `src/` other than `src/core`.
 - Context: the explicit values that tell a module which vault, store and identity it works on.
 - Handle: an object created from a context that holds state and has a `close()`.
+- Caller: an entry unit, `hooks` or `plugins`; its files are the TypeScript files below that directory (D7).
 - Shim: the re-export file a relocation leaves at the old path, in the exact form of R2.
 - Baseline: the recorded list of tolerated breaches (B1).
 - Shipped file: a file the package publishes, which `package-files.txt` lists.
@@ -55,7 +56,7 @@ Import edge: a pair of an importing file and a resolved target, created by one o
 
 The tree does not follow the rules yet, and a program that looks at one tree cannot tell an old breach from a new one. One recorded list makes the difference decidable and lets it only shrink.
 
-**B1.** The baseline is a list kept in the repository. Each entry names a rule id and a file, and for a rule about imports the import edge: the importing file and the resolved target; for any other rule, the number of breaches the file holds. A breach of a Static rule is tolerated only while its entry exists; a breach without an entry is new and is forbidden. For a rule about imports the breach an entry tolerates is the edge it names; for any other rule it tolerates the breaches of its file up to the number it records, and a breach beyond that number is new. Until the baseline is first made, every breach already in the tree counts as recorded in it, and only a breach that a change adds is new. Entries are recorded at exactly three moments, and only for what already exists in the tree at that moment: when the baseline is first made (every breach of the rules that bind all code); when a module is declared (the import edges from code outside declared modules, tests included, to its files other than the door); when a shim is created (the import edges that point at its path). An entry is removed when its breach is gone, and is never added otherwise; the number an entry records shrinks with the breaches it counts. A direct relocation adds no entry; a relocation under the shim procedure adds only those recorded when its shim is created. An entry for an import edge follows its importing file when that file moves, and follows its target to the new path only when the import is rewritten there; until then it stays at the path the import still targets, and an import rewritten from a shim to that shim's target is the same edge. Any other entry follows its file, apart from an L4 entry, which stays at the old path while a shim lies there (L4). Under a direct relocation an entry follows a file only to the path the plan maps it to, never to another path that happens to appear in the same change, and the L4 entry of a flat-root file that moved away ends. _Static._
+**B1.** The baseline is a list kept in the repository. Each entry names a rule id and a file, and for a rule about imports the import edge: the importing file and the resolved target; for any other rule, the number of breaches the file holds. A breach of a Static rule is tolerated only while its entry exists; a breach without an entry is new and is forbidden. For a rule about imports the breach an entry tolerates is the edge it names; for any other rule it tolerates the breaches of its file up to the number it records, and a breach beyond that number is new. Until the baseline is first made, every breach already in the tree counts as recorded in it, and only a breach that a change adds is new. Entries are recorded at exactly four moments, and only for what already exists in the tree at that moment: when the baseline is first made (every breach of the rules that bind all code); when a module is declared (the import edges from code outside declared modules, tests included, to its files other than the door; for a caller only the imports it had before, D7); when a shim is created (the import edges that point at its path); when a scope of the lists of the callers is first recorded (what the callers take in that scope, D7), which adds lines to those lists and none to the baseline. An entry is removed when its breach is gone, and is never added otherwise; the number an entry records shrinks with the breaches it counts. A direct relocation adds no entry; a relocation under the shim procedure adds only those recorded when its shim is created. An entry for an import edge follows its importing file when that file moves, and follows its target to the new path only when the import is rewritten there; until then it stays at the path the import still targets, and an import rewritten from a shim to that shim's target is the same edge. Any other entry follows its file, apart from an L4 entry, which stays at the old path while a shim lies there (L4). Under a direct relocation an entry follows a file only to the path the plan maps it to, never to another path that happens to appear in the same change, and the L4 entry of a flat-root file that moved away ends. _Static._
 
 Other rules refer to B1 with the words "recorded in the baseline".
 
@@ -112,29 +113,51 @@ A relocation is held to equality, not to admission: with the plan applied to the
 
 A file of a declared kernel module is admitted because it obeys C2 and C3; a file of another allowed module is not, since a host module may start programs. Moves that D1 or M2 force follow D6 too: the growth they cause is an accepted load, never a reason to keep a unit undeclared. D6 binds changes that declare a module or move importers to doors, not feature work. A door that loads too much for its busy importers has three remedies that keep one door: loading it at a demand point; a handle whose methods load groups of operations by literal dynamic imports of inner files; and lowering pure facts into a lower module by a cut. The [graduation template](module-graduation.md) gives the command that compares the sets and the file that lists accepted loads.
 
+**D7.** What a caller takes from `src/core` is declared behind the door of a declared module, or is reached by an edge the baseline records under D1 or R4, or is declared in a file that the list of the caller holds. A caller is an entry unit, `hooks` or `plugins`, so a new directory under `src/` is one, with an empty list; tests and development scripts are none. A name counts for the file that declares it: re-exports, names imported and exported again, declarations that only stand for an imported name, and shims are followed to that file, or to the last file before a declared module. An import of a whole file (a namespace, a side effect, an `import()` that is not taken apart, a `require`) counts for that file and for the undeclared files its other names come from. A type counts like a value. The rule judges every undeclared file under `src/core`: those of the two flat roots, recorded with the line `callers flat-roots` of `boundaries/recorded.txt`, and those of units, recorded with the line `callers units`. _Static._
+
+The lists are `boundaries/callers/<caller>.txt`, one path per line. A new command may use a file its list holds; for any other it uses the door of the owner, or has the name added there. A list is not edited by hand: a line the base lacks is refused unless it follows a line or an entry of the base as said below, and a line whose file the caller no longer takes is stale until `bun run boundaries:update` removes it.
+
+A listed file that moves or is cut keeps its place by the names it declares, not by its path or file name, and no plan is needed. The update writes a line for a file the base lacks when each name the caller takes from it was declared in the base by a file on the list of that caller, and that file is gone or no longer declares the name. An import of the whole file needs this for every name the file declares, and a file that declares none has no origin: before such a file moves, a change of its own exports a name from it. So a caller may follow the names of a cut, and may not take a new name from the new file in the same change. Two moves are refused and need another way: a name that is renamed while it moves is renamed in a change of its own, and a name that moves into an existing file no list holds is taken from the door of its owner. A name can be given another body while it moves, and one gone name can account for the same name in several new files; the diff shows both, and no figure does.
+
+A declaration records for a caller only the imports it had before. An import of an inner file is recorded when the caller file is unchanged, when the import had an entry already, or when the same caller file took the same names in the base from files on its list, each being the same file or one that is gone or no longer declares the name. Every other import goes to the door in the declaring change. A caller file that is new or renamed counts as new, so it moves in a change of its own.
+
+A revert passes this rule when it takes back a declaration, a move or a cut. After a declaration is taken back, a line returns when the base held an entry of the same caller for that file under D1 or R4, or when the same caller files took the same names in the base, read as if the module had not been declared. A file the base held returns only for names taken from that same file; a name follows another file only into one the base lacked. A change that also declares a module, as one that gives a module another path does, takes no declaration back. Other rules still hold: a file does not return to a flat root (L4), and a module another declaration allows is not taken back alone (M1). A revert that brings back an import whose line or entry has ended is refused: keep the caller at the door and revert what lies behind it.
+
+Five more things are held for callers, because each would be a way round a list:
+
+- A caller imports no code file of `scripts`, `tests` or `plugins`; `plugins` imports its own.
+- An edge from `hooks` or `plugins` to an entry unit, and from an entry unit to `hooks`, is recorded once in `boundaries/callers/loads.jsonl`, and a new one is refused. Edges between entry units stay under Y2.
+- A loading form of L1 and an `import()` whose argument is no string literal are counted per file and form in the same file; a higher count, or a form in another file, is refused. A count is bound to its path; the update moves it only when the file is gone and exactly one new file of the same caller holds that form with the same count. A `require` of a computed path, and a use of `require` or `createRequire` other than a plain call, are forms of their own. The literal path of a `require` is judged like an import as well, and one that reaches past the door of a declared module is refused.
+- A code file under `src`, `hooks` or `plugins` ends in `.ts`; one with another ending is refused, since the gate does not read it.
+- An import of a hook or a plugin that does not resolve is an error, as it is under `src/`.
+
+Why an inner edge of a caller stays is written in `boundaries/callers/reasons.jsonl`, one line per edge: the file of the caller, the inner file and one reason. `room`: the route named in the line would load more files; it ends when the route has room or loads the door for another caller. Its `basis` says what the figure is: `measured`, the edge was turned to the door and the route counted, or `computed`, counted from the files of the door the caller does not load on its own way. The count of a route takes all its branches together, so a route that opens the door in another branch can show room for a `computed` edge; try such an edge with the tests that trace a started command. `at-load`: the name is needed while the file is loaded, or the file is imported only for what it does when it loads. `sync`: the name is used in a function that no asynchronous function encloses, so its code cannot wait for a group. `condition`: the door does not offer the name with the reach, trust, lane or privacy the caller passes. `shim`: the caller is a shim and the edge ends with it. The lines are written by hand. The gate refuses a line of another form, a line without its edge, an `at-load` or `sync` whose caller uses the name in no such place, and a `room` whose route is no file of the tree; the update removes the last three, so after a route is renamed write its new path into its lines first; an edge without a line is counted by the report and refused by nothing.
+
+A program a caller starts as a child process, a worker, and text run as code are not seen. The report states for each caller, under the key `callers`, what goes through doors and what goes past them.
+
 ## The declaration
 
 The declaration records only what a path cannot say: the layer, the tier and the other modules this one depends on.
 
 **M1.** A module is declared by the `module.json` in its root. The path, the name and the door are never written in it: they follow from where the file lies. Its fields are the ones below and no others; an unknown field is an error, and so is a `module.json` that breaks any rule that binds a module. Lists are sorted in ASCII order and hold each entry once; `exceptions` is sorted and unique by `imports`. `tier` is always written; tier 1 is the usual choice, not a default value. _Static._
 
-| Field | Required | Value |
-| --- | --- | --- |
-| `layer` | yes | `"kernel"`, `"storage"`, `"domain"`, `"composition"` or `"host"` |
-| `tier` | yes | `0`, `1` or `2` |
-| `allow` | yes | names of other modules; may be empty |
-| `forbidExternal` | no | external targets that must not be reachable from this module (M3) |
-| `exceptions` | no | objects `{ "imports": "<file>", "until": "<condition>" }`: `imports` is the exact path of one source file relative to `src/`, with forward slashes and its extension; `until` is the condition of removal in the form the table below gives |
+| Field            | Required | Value                                                                                                                                                                                                                                       |
+| ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `layer`          | yes      | `"kernel"`, `"storage"`, `"domain"`, `"composition"` or `"host"`                                                                                                                                                                            |
+| `tier`           | yes      | `0`, `1` or `2`                                                                                                                                                                                                                             |
+| `allow`          | yes      | names of other modules; may be empty                                                                                                                                                                                                        |
+| `forbidExternal` | no       | external targets that must not be reachable from this module (M3)                                                                                                                                                                           |
+| `exceptions`     | no       | objects `{ "imports": "<file>", "until": "<condition>" }`: `imports` is the exact path of one source file relative to `src/`, with forward slashes and its extension; `until` is the condition of removal in the form the table below gives |
 
 The `until` of an entry follows its target, with the planned owner of the file. The rows are tested in order, and the first that applies gives the form:
 
-| Target | `until` |
-| --- | --- |
-| A validated shim | the form the rows below give for the shim's target |
-| A file planned into this module | `this file is claimed into this module` |
-| A file planned for a module this one may import by layers and order | `<owner> claims this file and the import uses its door` |
-| A file planned for a module this one may not import by layers or order | `the import is removed` |
-| A file planned for no module | `a module claims this file and the import uses its door` |
+| Target                                                                 | `until`                                                  |
+| ---------------------------------------------------------------------- | -------------------------------------------------------- |
+| A validated shim                                                       | the form the rows below give for the shim's target       |
+| A file planned into this module                                        | `this file is claimed into this module`                  |
+| A file planned for a module this one may import by layers and order    | `<owner> claims this file and the import uses its door`  |
+| A file planned for a module this one may not import by layers or order | `the import is removed`                                  |
+| A file planned for no module                                           | `a module claims this file and the import uses its door` |
 
 A module may import an owner by layers and order when the owner's layer is one that Y1 permits for this module's layer and the owner comes before this module in the catalogue order. A shim takes the form of its target because an import rewritten from a shim to its target is the same edge (B1). "Claims" covers a declaration that holds the file as well as a later claim, so an entry stays true when its owner is declared first. The catalogue is the only source of the owner: a file meant for another owner than the catalogue plans moves into a unit or group the catalogue plans for that owner, or the row changes, before a declaration names the file. A change that declares a module carries no entry that names a shim and none of the form `the import is removed`. Those two rows serve only entries whose target changed after the declaration, by a later relocation or a change of the catalogue; that change rewrites the entry's `until` in the same pull request and, for a removal, states the cut. A change that renames a catalogue row rewrites, in the same pull request, every `allow`, `intended` and `until` that names it.
 
@@ -151,7 +174,10 @@ An example with both optional fields:
   "allow": ["core/fs", "core/store"],
   "forbidExternal": ["node:child_process"],
   "exceptions": [
-    { "imports": "core/brain/paths.ts", "until": "core/paths claims this file and the import uses its door" }
+    {
+      "imports": "core/brain/paths.ts",
+      "until": "core/paths claims this file and the import uses its door"
+    }
   ]
 }
 ```
@@ -219,12 +245,12 @@ These layers divide the source tree; they are not the runtime layers of [`archit
 
 **Y1.** Every module states exactly one layer, and each entry of its `allow` names a module of a layer the table permits. In review: the layer fits what the module does. Kernel: file system, text, time, paths, identity, integrity, and platform helpers that obey C2 and C3. Storage: the store engine (append, partitions, sync layout). Domain: the features (boards, topics, search, the daily pass, rule lifecycle, sessions, secrets and the rest). Host: what exists only on the user's own machine (installers, lifecycle hooks, import of transcripts from local disk, starting the user's agent, local HTML pages), together with the shared helpers that start processes. Composition: the command line, the MCP servers and any other entry point. _Static._
 
-| Layer | May import |
-| --- | --- |
-| kernel | kernel |
-| storage | kernel, storage |
-| domain | kernel, storage, domain |
-| host | kernel, storage, domain, host |
+| Layer       | May import                    |
+| ----------- | ----------------------------- |
+| kernel      | kernel                        |
+| storage     | kernel, storage               |
+| domain      | kernel, storage, domain       |
+| host        | kernel, storage, domain, host |
 | composition | kernel, storage, domain, host |
 
 Two consequences follow. Kernel, storage and domain modules are portable and never import a host or a composition module. A composition module never imports another composition module; code two of them share lives in a lower layer.

@@ -65,24 +65,22 @@ import { existsSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import {
-  installedVerdict,
-  readSeenFile,
-  type InstalledVerdict,
-} from "../core/install/installed-version.ts";
+import { installedVerdict, readSeenFile } from "../core/install/installed-version.ts";
+import type { InstalledVerdict } from "../core/install/index.ts";
 import { classifyOrigin, installOrigin } from "../core/install/origin.ts";
-import { openPulseStore } from "../core/pulse/handler.ts";
 import {
-  ownStartInstant,
-  serverFolderName,
-  serverProjectName,
-} from "../core/pulse/outdated-facts.ts";
+  noteMissingPulseOperation,
+  PULSE_HOST_FACTS,
+} from "../core/maintenance/pulse-operations.ts";
+import { openPulseStore } from "../core/pulse/handler.ts";
+import { serverFolderName, serverProjectName } from "../core/pulse/outdated-facts.ts";
 import {
   OUTDATED_MARK_FORMAT,
   outdatedServerMarkExists,
   writeOutdatedServerMark,
 } from "../core/pulse/outdated-marks.ts";
-import { processStartIdentity } from "../core/runtime/process-identity.ts";
+import { ownAccount, processStartIdentity } from "../core/runtime/index.ts";
+import { ownStartInstant } from "../core/runtime/index.ts";
 import { hasLegacyTree, storeOnlyAnswer } from "../core/store/store-only.ts";
 import { OPEN_SECOND_BRAIN_VERSION } from "../core/version.ts";
 import { MCPError } from "./protocol.ts";
@@ -427,7 +425,7 @@ export class StaleServerGuard {
    */
   #keepMark(refusal: VersionRefusal): void {
     try {
-      const store = openPulseStore(this.#configPath).store;
+      const store = openPulseStore(this.#configPath, PULSE_HOST_FACTS).store;
       if (store === null || outdatedServerMarkExists(store, process.pid)) return;
       writeOutdatedServerMark(store, {
         format: OUTDATED_MARK_FORMAT,
@@ -439,11 +437,15 @@ export class StaleServerGuard {
         // What the pulse page names of this server, so the owner can tell
         // which session to restart (`outdated-facts.ts`): no path, only names.
         client: this.#client,
-        project: serverProjectName(this.#workspaceDir, this.#vault, this.#home),
-        folder: serverFolderName(this.#workspaceDir, this.#home),
+        project: serverProjectName(this.#workspaceDir, this.#vault, this.#home, PULSE_HOST_FACTS),
+        folder: serverFolderName(this.#workspaceDir, {
+          home: this.#home,
+          account: ownAccount(),
+        }),
         server_started: ownStartInstant(),
       });
-    } catch {
+    } catch (err) {
+      noteMissingPulseOperation("o2b mcp", err);
       // the next refused call tries again
     }
   }

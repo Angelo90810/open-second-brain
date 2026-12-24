@@ -50,9 +50,9 @@ import { join, posix, relative } from "node:path";
 
 import { atomicWriteFileSync, isViewPageText } from "../../fs-atomic.ts";
 import { EXCLUDED_DIRS, parseFrontmatterText } from "../../vault.ts";
-import type { FrontmatterMap } from "../../types.ts";
-import { pageVisibility } from "../../graph/visibility.ts";
-import { hasPrivacyDenyMarker } from "../../graph/privacy-markers.ts";
+import type { FrontmatterMap } from "../../text/index.ts";
+import { pageVisibility } from "../../paths/index.ts";
+import { hasPrivacyDenyMarker } from "../../paths/index.ts";
 import {
   omittedPageReferenceMatcher,
   readContentClass,
@@ -67,7 +67,7 @@ import { appendContinuitySourceInvalidation } from "../../audit/continuity/store
 import type { MemoryPage, RulesPagesGroup, StoreMemoryPage } from "../../rules/index.ts";
 import { removeFile } from "../../sources/source-cleanup.ts";
 import { memoryEntities, memoryFoldGap } from "../../store/read/memory-ids.ts";
-import { VaultUnexaminableError } from "../../vault-unexaminable.ts";
+import { VaultUnexaminableError } from "../../fs/index.ts";
 import {
   KNOWLEDGE_PACK_FIELD,
   maskPromptInjection,
@@ -84,13 +84,10 @@ import {
 } from "./export.ts";
 import type { RecoverabilityVerdict } from "../../paths/index.ts";
 import { classifyRecoverability } from "../../paths/index.ts";
-import {
-  BRAIN_PREFERENCES_REL,
-  BRAIN_ROOT_REL,
-  ensureInsideVault,
-  preferencePath,
-  retiredPath,
-} from "../paths.ts";
+import { BRAIN_PREFERENCES_REL, preferencePath, retiredPath } from "../paths.ts";
+import { BRAIN_ROOT_REL } from "../../fs/index.ts";
+import { ensureInsideVault } from "../../path-safety.ts";
+import type { ViewFolderGuardPort } from "./graph.ts";
 import type { DestructiveSnapshotGate } from "../types.ts";
 import { BRAIN_SNAPSHOT_REASON } from "../types.ts";
 import { assertVaultIdentityForWrite } from "../vault-identity.ts";
@@ -109,7 +106,6 @@ import {
   type OkfManifest,
   type OkfPage,
   type ParsedOkfBundle,
-  type ViewGuardPort,
 } from "./okf.ts";
 import {
   formatKnowledgePackStamp,
@@ -143,12 +139,21 @@ const INSTALLED_PACK_MEMBERS: ReadonlyArray<keyof InstalledPackPort> = Object.fr
 ]);
 
 /** The operations an install reads from its caller. */
-export type PackInstallPolicy = PackReadPort & PreferenceRestorePolicy & ViewGuardPort;
+export type PackInstallPolicy = PackReadPort & PreferenceRestorePolicy & ViewFolderGuardPort;
 
 /** Every member of {@link PackInstallPolicy}, checked before the first read or write. */
 const PACK_INSTALL_MEMBERS: ReadonlyArray<keyof PackInstallPolicy> = Object.freeze([
   "memoryPageNamed",
   ...PREFERENCE_RESTORE_MEMBERS,
+  "viewFolderRefusalWith",
+]);
+
+/** The operations an uninstall reads from its caller. */
+export type PackUninstallPolicy = InstalledPackPort & ViewFolderGuardPort;
+
+/** Every member of {@link PackUninstallPolicy}, checked before the first read or write. */
+const PACK_UNINSTALL_MEMBERS: ReadonlyArray<keyof PackUninstallPolicy> = Object.freeze([
+  ...INSTALLED_PACK_MEMBERS,
   "viewFolderRefusalWith",
 ]);
 
@@ -517,7 +522,7 @@ function pageBlockReason(page: OkfPage): KnowledgePackBlockReason | null {
   if (pageVisibility(page.frontmatter).length > 0) return "visibility";
   // An informal privacy marker (`access: private` and its siblings) denies
   // a remote read just as the reserved token does
-  // (graph/privacy-markers.ts), so a marker-only page - which declares no
+  // (paths/privacy-markers.ts), so a marker-only page - which declares no
   // `visibility:` at all - is blocked under the same reason rather than
   // shipped with its body.
   if (hasPrivacyDenyMarker(page.frontmatter)) return "visibility";
@@ -1087,7 +1092,7 @@ export interface KnowledgePackInstallResult {
 }
 
 export interface InstallKnowledgePackOptions {
-  /** The operations the install and its restore read from their caller. */
+  /** The operations the restore and the staging of the pages read from their caller. */
   readonly policy: PackInstallPolicy;
   /** Platform directories of the host, forwarded to preference restore. */
   readonly platformDirsEnv: PlatformDirsEnv;
@@ -1425,8 +1430,8 @@ export interface KnowledgePackUninstallPlan {
 }
 
 export interface UninstallKnowledgePackOptions {
-  /** The folder reader, and the view folder guard asked for each staged page before it is removed. */
-  readonly policy: InstalledPackPort & ViewGuardPort;
+  /** The folder reader and the view folder guard, asked for each staged page before it is removed. */
+  readonly policy: PackUninstallPolicy;
   /** Platform directories of the host, for the guard. */
   readonly platformDirsEnv: PlatformDirsEnv;
   /** The machine config that names the view folder. */
@@ -1463,11 +1468,7 @@ export function uninstallKnowledgePack(
   requirePlatformDirsEnv(opts?.platformDirsEnv, "uninstallKnowledgePack");
   // Before the fail-soft folder read of the scan: a plan of the staged
   // pages alone would leave the pack's rules behind.
-  requirePolicyOperations(
-    opts.policy,
-    [...INSTALLED_PACK_MEMBERS, "viewFolderRefusalWith"],
-    "uninstallKnowledgePack",
-  );
+  requirePolicyOperations(opts.policy, PACK_UNINSTALL_MEMBERS, "uninstallKnowledgePack");
   if (!isKnowledgePackName(name)) {
     throw new KnowledgePackError(`invalid pack name ${JSON.stringify(name)}`);
   }

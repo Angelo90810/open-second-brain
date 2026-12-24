@@ -13,9 +13,9 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-import { BRAIN_ROOT_REL } from "../brain/path-constants.ts";
+import { BRAIN_ROOT_REL } from "../fs/index.ts";
 import { canonicalJson } from "../integrity/index.ts";
-import type { FrontmatterMap } from "../types.ts";
+import type { FrontmatterMap } from "../text/index.ts";
 import {
   laneFoldIncomplete,
   laneStoreFold,
@@ -41,7 +41,8 @@ import { opaqueFields } from "./operation-privacy.ts";
 import { isPrivateFrontmatter } from "./private-page.ts";
 import { rowNamesPrivatePage } from "./reference-privacy.ts";
 import { storeOnlyMode } from "./store-only.ts";
-import type { Authority, StorePartition } from "./constants.ts";
+import type { Authority } from "./constants.ts";
+import type { StorePartition } from "../store-engine/index.ts";
 import { authorityFromOrigin, type DualWriteRecord } from "./dual-write.ts";
 import { strongerAuthority } from "./lane-authority.ts";
 
@@ -123,6 +124,15 @@ export function storeEntry(
 ): LaneEntryValue | null {
   const { lane, entry } = placeOf(vault, path);
   return storeEntries(configPath).get(laneEntryKey(lane, entry)) ?? null;
+}
+
+/**
+ * Whether the caller's fold leaves out an entry `shared` holds at `path`
+ * because it cannot tell whether that entry is still the current one.
+ */
+export function storeEntryWithheld(vault: string, path: string): boolean {
+  const { lane, entry } = placeOf(vault, path);
+  return laneStoreFold().withheldKeys?.has(laneEntryKey(lane, entry)) === true;
 }
 
 /** The live entry at the lane path `path` in the fold of every partition. */

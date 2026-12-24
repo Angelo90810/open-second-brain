@@ -31,12 +31,16 @@ import {
   readSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   type Stats,
   unlinkSync,
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+
+/** Whose a file or a folder is. */
+export type FileOwner = Pick<Stats, "uid" | "gid">;
 
 export interface AtomicWriteOptions {
   /**
@@ -45,6 +49,12 @@ export interface AtomicWriteOptions {
    * gets `newFileMode`.
    */
   readonly mode?: number;
+  /**
+   * Whose the new inode is when the system's administrator writes it for
+   * another user, given while it is open and has no name yet. Anyone else
+   * may not give a file away, and keeps it.
+   */
+  readonly ownerForAdministrator?: FileOwner;
   /** Mode of a file that did not exist; 0644 when omitted. */
   readonly newFileMode?: number;
   /**
@@ -367,6 +377,68 @@ function withWindowsSharingRetry(
   }
 }
 
+/** What {@link removeTreeSync} waits for a folder another process still changes. */
+const REMOVE_TREE_BUDGET_MS = 2_000;
+
+/**
+ * Remove `path` with everything below it, for a caller that reports it as
+ * removed or relies on it; absent is a no-op. The return of `rmSync` does not
+ * say that: Bun 1.4 stops without an error at an entry another process
+ * removed first and leaves the rest, and Bun 1.5 throws `ENOTEMPTY` when one
+ * was added. So the path is looked at after each attempt, the removal is
+ * repeated for up to two seconds, and one that is still there throws with
+ * its name. On Windows a refusal that means another process holds an entry
+ * is repeated within the same time and then thrown as it came. Any other
+ * refusal is thrown at once.
+ *
+ * `after` is the error a caller cleans up after: it stays the one that is
+ * reported, and a removal that fails is a second line of its message and is
+ * not thrown. The other options exist for tests only.
+ */
+export function removeTreeSync(
+  path: string,
+  seams: Pick<RenameRetrySeams, "platform" | "sleep" | "now"> & {
+    readonly remove?: (path: string) => void;
+    readonly after?: unknown;
+  } = {},
+): void {
+  const remove =
+    seams.remove ??
+    ((p: string) => rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const now = seams.now ?? (() => performance.now());
+  const deadline = now() + REMOVE_TREE_BUDGET_MS;
+  const windows = (seams.platform ?? process.platform) === "win32";
+  let delay = 10;
+  try {
+    for (;;) {
+      let cause: unknown;
+      let held = false;
+      try {
+        remove(path);
+        if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return;
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code ?? "";
+        held = windows && WINDOWS_TRANSIENT_RENAME_CODES.has(code);
+        if (code !== "ENOTEMPTY" && !held) throw err;
+        cause = err;
+      }
+      if (now() + delay > deadline) {
+        if (held) throw cause;
+        throw Object.assign(
+          new Error(`${path} was not removed whole: another process keeps changing it`, { cause }),
+          { code: "ENOTEMPTY" },
+        );
+      }
+      (seams.sleep ?? sleepSync)(delay);
+      delay = Math.min(delay * 2, 250);
+    }
+  } catch (err) {
+    if (seams.after === undefined) throw err;
+    if (!(seams.after instanceof Error)) return;
+    seams.after.message += `\n${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
 /** Test seams of {@link renameWithRetry}. */
 export interface RenameRetrySeams {
   readonly platform?: NodeJS.Platform;
@@ -385,13 +457,40 @@ export interface RenameRetrySeams {
 /**
  * The id line of a page the human view writer rendered
  * (`view/pages.ts`, `view/topic-pages.ts`), at the start of any line: an
- * owner may have put a property block or a title above it.
+ * owner may have put a property block or a title above it. The writer never
+ * indents it, so an indented one is a quotation in a code block.
  */
-const VIEW_PAGE_LINE_RE = /^\uFEFF?[ \t]*<!-- open-second-brain-view store=\S+ page=/mu;
+const VIEW_PAGE_LINE_RE = /^\uFEFF?<!-- open-second-brain-view store=\S+ page=\S.*?-->[ \t]*\r?$/mu;
+/** A line that opens or closes a fenced block, with the fence's own characters. */
+const FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
 
-/** Whether `text` is a page of the human view, by the id line the view writer gives it. */
+/**
+ * Whether `text` is a page of the human view, by the id line the view
+ * writer gives it. One quoted in a code block is an example: a note that
+ * explains the view stays an ordinary note. Only a block that is closed
+ * quotes. A fence that is never closed, or that meets another opening line
+ * of its own kind before its end, is one an owner's edit left broken: the
+ * line below it is the page's own.
+ */
 export function isViewPageText(text: string): boolean {
-  return VIEW_PAGE_LINE_RE.test(text);
+  if (!VIEW_PAGE_LINE_RE.test(text)) return false;
+  let fence: string | null = null;
+  let quoted = false; // the open block holds an id line
+  for (const line of text.split(/\r?\n/u)) {
+    const [, mark, rest = ""] = FENCE_LINE_RE.exec(line) ?? [];
+    const opens = mark !== undefined && !(mark.startsWith("`") && rest.includes("`"));
+    if (fence !== null && mark?.startsWith(fence) === true && rest.trim() === "") {
+      fence = null;
+      quoted = false;
+    } else if (opens && (fence === null || mark.startsWith(fence))) {
+      if (quoted) return true;
+      fence = mark;
+    } else if (VIEW_PAGE_LINE_RE.test(line)) {
+      if (fence === null) return true;
+      quoted = true;
+    }
+  }
+  return quoted;
 }
 
 /**
@@ -471,7 +570,11 @@ export function atomicWriteFileSync(
   assertNotViewPage(target, opts.retry);
   withTempFile(
     target,
-    contents,
+    (fd) => {
+      writeAll(fd, typeof contents === "string" ? Buffer.from(contents, "utf8") : contents);
+      const owner = opts.ownerForAdministrator;
+      if (owner !== undefined && fstatSync(fd).uid === 0) tryChown(fd, owner.uid, owner.gid);
+    },
     (tmpPath) => {
       // Re-read right before the rename: the temp write and fsync are the
       // slow part, and an edit that landed during them must not be lost.

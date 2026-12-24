@@ -1,4 +1,4 @@
-import { defaultConfigPath } from "../../../src/core/config.ts";
+import { defaultConfigPath, readDeviceId } from "../../../src/core/config.ts";
 /**
  * A machine that has switched to the store writes no byte under `Brain/`
  * (design D14 item 1, task 2.10): `brain upgrade` refuses there, and the
@@ -9,15 +9,14 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import {
-  applyUpgrade,
   BrainUpgradeError,
   BrainUpgradeStoreOnlyError,
   upgradeBlockedByStore,
 } from "../../../src/core/maintenance/upgrade.ts";
+import { applyUpgrade, runSelfHealUpgrade } from "../../helpers/upgrade.ts";
 import { brainConfigPath, brainManualPath } from "../../../src/core/brain/paths.ts";
 import { writeSignal } from "../../../src/core/rules/signal.ts";
 import { ensureVaultCurrent } from "../../helpers/ensure-current.ts";
-import { runSelfHealUpgrade } from "../../../src/core/maintenance/self-heal-upgrade.ts";
 import { storeOnlyMode } from "../../../src/core/store/store-only.ts";
 import { runCli } from "../../helpers/run-cli.ts";
 import { digestVaultTree } from "../../helpers/vault-digest.ts";
@@ -83,7 +82,7 @@ describe("upgrade on a switched machine", () => {
         date: "2026-11-17",
         slug: "legacy-signal",
       },
-      { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+      { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
     );
     switchDevice(env);
     const look = await runCli(["brain", "upgrade", "--dry-run", "--json", "--vault", env.vault]);

@@ -34,7 +34,7 @@ import { recordFreshInstallSwitch } from "../../../src/core/store/fresh-switch.t
 import { storeOnlyMode } from "../../../src/core/store/store-only.ts";
 import { LEGACY_TREE_REAPPEARED_CODE } from "../../../src/core/brain/doctor/migration-check.ts";
 import { runMigration } from "./fixtures/migrate.ts";
-import { isDeviceSwitched } from "../../../src/core/store-migration/migration-records.ts";
+import { isDeviceSwitched } from "../../../src/core/store/switch-facts.ts";
 import { migrateStore, removeLegacy } from "./fixtures/outcome.ts";
 import { makeFleet, type Fleet, type Machine } from "./fixtures/fleet.ts";
 import { setSilenceDays } from "./fixtures/silence.ts";
@@ -43,6 +43,7 @@ import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runti
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../helpers/diagnostic-host.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
 
 // Tests here run full migrations and the doctor, seconds each on a loaded
@@ -100,6 +101,7 @@ describe("a device retired by silence comes back on an old release", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,

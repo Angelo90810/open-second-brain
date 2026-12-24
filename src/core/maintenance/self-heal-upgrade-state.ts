@@ -35,7 +35,7 @@
  * marker without pulling the upgrade and snapshot machinery in.
  */
 
-import { VaultUnexaminableError } from "../vault-unexaminable.ts";
+import { VaultUnexaminableError } from "../fs/index.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { DERIVED_STORE_DIR } from "../brain/path-constants.ts";
@@ -44,36 +44,22 @@ import { dirname } from "node:path";
 import { atomicWriteFileSync } from "../fs-atomic.ts";
 import { assertNoMigrationInProgress } from "../migration-gate.ts";
 import type { CheckResult } from "../types.ts";
-import { machineStatePath } from "../state/machine-state.ts";
+import { machineStatePath, machineStateRoot } from "../state/machine-state.ts";
+import { processFacts } from "../runtime/index.ts";
 import { tryCreateLockFile } from "../fs-lock.ts";
 import {
-  describeSelfHealUpgradeFailure,
-  describeSelfHealUpgradeLock,
-  lockRecordText,
-  parseLockRecord,
-  readSelfHealUpgradeFailure,
-  readSelfHealUpgradeLock,
-  SELF_HEAL_UPGRADE_BASE_COOLDOWN_MS,
-  SELF_HEAL_UPGRADE_HANDOVER_GRACE_MS,
-  SELF_HEAL_UPGRADE_LOCK_FILE,
-  SELF_HEAL_UPGRADE_LOCK_STALE_MS,
-  SELF_HEAL_UPGRADE_MARKER_FILE,
-  SELF_HEAL_UPGRADE_MAX_COOLDOWN_MS,
-  SELF_HEAL_UPGRADE_NEXT_COMMAND,
-  SELF_HEAL_UPGRADE_OUTCOME,
-  selfHealUpgradeCooldownMs,
-  selfHealUpgradeLockPath,
+  openStoreMigration,
   type SelfHealUpgradeFailure,
   type SelfHealUpgradeLockHolder,
   type SelfHealUpgradeLockRecord,
   type SelfHealUpgradeOutcome,
-} from "../store-migration/upgrade-state.ts";
+} from "../store-migration/index.ts";
 
-export {
-  describeSelfHealUpgradeFailure,
-  describeSelfHealUpgradeLock,
-  readSelfHealUpgradeFailure,
-  readSelfHealUpgradeLock,
+/** The record both keep, loaded with this file: every read and claim of it is synchronous. */
+const upgradeRecord = await openStoreMigration().upgradeRecord();
+const { lockRecordText, parseLockRecord } = upgradeRecord;
+
+export const {
   SELF_HEAL_UPGRADE_BASE_COOLDOWN_MS,
   SELF_HEAL_UPGRADE_HANDOVER_GRACE_MS,
   SELF_HEAL_UPGRADE_LOCK_FILE,
@@ -82,13 +68,24 @@ export {
   SELF_HEAL_UPGRADE_MAX_COOLDOWN_MS,
   SELF_HEAL_UPGRADE_NEXT_COMMAND,
   SELF_HEAL_UPGRADE_OUTCOME,
+  describeSelfHealUpgradeFailure,
+  describeSelfHealUpgradeLock,
+  readSelfHealUpgradeFailure,
+  readSelfHealUpgradeLock,
   selfHealUpgradeCooldownMs,
   selfHealUpgradeLockPath,
-  type SelfHealUpgradeFailure,
-  type SelfHealUpgradeLockHolder,
-  type SelfHealUpgradeLockRecord,
-  type SelfHealUpgradeOutcome,
+} = upgradeRecord;
+export type {
+  SelfHealUpgradeFailure,
+  SelfHealUpgradeLockHolder,
+  SelfHealUpgradeLockRecord,
+  SelfHealUpgradeOutcome,
 };
+
+/** This process and the state folders of this machine, as the readers of the lock and the record take them. */
+export function upgradePlace() {
+  return { ...processFacts(), stateRoot: machineStateRoot };
+}
 
 /** Marker path for `vault`'s automatic upgrade failure. */
 export function selfHealUpgradeMarkerPath(vault: string): string {
@@ -125,7 +122,7 @@ export function recordSelfHealUpgradeFailure(
 ): SelfHealUpgradeFailure {
   // A file in the per-vault state: a migration of the vault refuses it.
   assertNoMigrationInProgress(vault);
-  const previous = readSelfHealUpgradeFailure(vault);
+  const previous = readSelfHealUpgradeFailure(vault, upgradePlace());
   const consecutiveFailures = (previous?.consecutiveFailures ?? 0) + 1;
   const retryAfter = new Date(now.getTime() + selfHealUpgradeCooldownMs(consecutiveFailures));
   const record = {
@@ -170,7 +167,7 @@ export const SELF_HEAL_UPGRADE_CHECK = "self_heal_upgrade";
 export function checkSelfHealUpgrade(vault: string): CheckResult {
   let failure: ReturnType<typeof readSelfHealUpgradeFailure>;
   try {
-    failure = readSelfHealUpgradeFailure(vault);
+    failure = readSelfHealUpgradeFailure(vault, upgradePlace());
   } catch (err) {
     // A vault this process cannot examine: the check fails with the one
     // class's message, and the doctor's other checks still answer.
@@ -263,7 +260,7 @@ export function claimSelfHealUpgradeLock(
   // The lock is a file in the per-vault state a migration of the vault is
   // moving: under its gate nothing is claimed (the refusal is thrown).
   assertNoMigrationInProgress(vault);
-  const path = selfHealUpgradeLockPath(vault);
+  const path = selfHealUpgradeLockPath(vault, upgradePlace());
   mkdirSync(dirname(path), { recursive: true });
   const token = randomBytes(16).toString("hex");
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -273,10 +270,10 @@ export function claimSelfHealUpgradeLock(
     // written is not a claim someone holds, so the file the create made is
     // removed again and the write's error is the answer.
     const outcome = tryCreateLockFile(path, (fd) => {
-      writeFileSync(fd, lockRecordText(token, opts.handed !== true, now));
+      writeFileSync(fd, lockRecordText(upgradePlace(), token, opts.handed !== true, now));
     });
     if ("created" in outcome) return token;
-    const holder = readSelfHealUpgradeLock(vault, now);
+    const holder = readSelfHealUpgradeLock(vault, upgradePlace(), now);
     if (holder.held) return null;
     // Released before it was judged: nothing of anyone's to remove, so the
     // create is raced again. Unlinking here could remove the claim another
@@ -293,7 +290,7 @@ export function claimSelfHealUpgradeLock(
 
 /** Whether `vault`'s lock is held at `now` ({@link readSelfHealUpgradeLock}). */
 export function selfHealUpgradeLockHeld(vault: string, now: Date): boolean {
-  return readSelfHealUpgradeLock(vault, now).held;
+  return readSelfHealUpgradeLock(vault, upgradePlace(), now).held;
 }
 
 /** The token a claim's text carries: the record's, or an older release's bare token. */
@@ -304,7 +301,7 @@ function tokenOf(text: string): string {
 /** Whether `token` is the claim on `vault`'s lock right now. */
 export function ownsSelfHealUpgradeLock(vault: string, token: string): boolean {
   try {
-    return tokenOf(readFileSync(selfHealUpgradeLockPath(vault), "utf8")) === token;
+    return tokenOf(readFileSync(selfHealUpgradeLockPath(vault, upgradePlace()), "utf8")) === token;
   } catch {
     return false;
   }
@@ -323,7 +320,10 @@ export function stampSelfHealUpgradeLock(vault: string, token: string, now: Date
     // A write into the vault's state folder: refused, like the claim, while
     // a migration of the vault holds its gate.
     assertNoMigrationInProgress(vault);
-    atomicWriteFileSync(selfHealUpgradeLockPath(vault), lockRecordText(token, true, now));
+    atomicWriteFileSync(
+      selfHealUpgradeLockPath(vault, upgradePlace()),
+      lockRecordText(upgradePlace(), token, true, now),
+    );
     return true;
   } catch {
     return false;
@@ -337,7 +337,7 @@ export function stampSelfHealUpgradeLock(vault: string, token: string, now: Date
 export function releaseSelfHealUpgradeLock(vault: string, token: string): void {
   if (!ownsSelfHealUpgradeLock(vault, token)) return;
   try {
-    unlinkSync(selfHealUpgradeLockPath(vault));
+    unlinkSync(selfHealUpgradeLockPath(vault, upgradePlace()));
   } catch {
     // already gone
   }

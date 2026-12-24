@@ -26,9 +26,12 @@
  * Exit codes: see {@link MAINTENANCE_EXIT}.
  */
 
-import { permissionWarningSinkFor } from "../../../core/runtime/permission-warnings.ts";
-import { searchConfigOperations } from "../../helpers.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../core/maintenance/pulse-operations.ts";
+import { searchConfigOperations, dreamTransitionImport } from "../../helpers.ts";
+import {
+  VIEW_PASS_HOST,
+  viewRenderBoard,
+  viewRenderPulse,
+} from "../../../core/maintenance/pulse-operations.ts";
 import {
   createSafeguard,
   OPERATION,
@@ -52,7 +55,7 @@ import {
 } from "../../../core/paths/index.ts";
 import type { LaneTask } from "../../../core/paths/index.ts";
 import { o2bCommand } from "../../../core/maintenance/o2b-command.ts";
-import { BOARD_HOST } from "../../../core/install/board-host.ts";
+import { boardStoreSource } from "../../../core/maintenance/board-store.ts";
 import { resolveAgentName, defaultConfigPath } from "../../../core/config.ts";
 import { CronTemplateError, parseRecipeFormat } from "../../cron-recipe.ts";
 import {
@@ -64,20 +67,18 @@ import {
 import type { EmbeddingSpendPreview, SearchGroupsOf } from "../../../core/search/index.ts";
 import { onInterrupt } from "../../interrupt.ts";
 import { attachProgress, reportProgressRefusal } from "../../progress-rail.ts";
+import { MAINTENANCE_USAGE } from "../help-text.ts";
 import {
-  MAINTENANCE_USAGE,
   brainVerbContext,
-  fail,
-  ok,
-  okJson,
   parse,
   customTaskSettings,
   laneTaskOperations,
   openRulePolicy,
   policyGroups,
 } from "../helpers.ts";
-import { restrictToOwner } from "../../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../../core/runtime/platform-dirs.ts";
+import { fail, ok, okJson } from "../../output.ts";
+import { restrictToOwner, loadPermissionWarnings } from "../../../core/runtime/index.ts";
+import { processDirsEnv } from "../../../core/runtime/index.ts";
 
 /**
  * What this verb's exit code says, and why a refusal has its own number.
@@ -168,6 +169,7 @@ export function maintenanceExitCode(
 }
 
 export async function cmdBrainMaintenance(argv: string[]): Promise<number> {
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   const { flags, positional } = parse(argv, {
     vault: { type: "string" },
     force: { type: "boolean" },
@@ -421,7 +423,9 @@ export async function cmdBrainMaintenance(argv: string[]): Promise<number> {
         "dreamSteps",
         "lane",
       );
-      const { collectBetweenSteps } = await import("../../../core/runtime/collect-garbage.ts");
+      await import("../../../core/maintenance/board-dream-work.ts");
+      const { BOARD_HOST } = await import("../../../core/install/board-host.ts");
+      const { collectBetweenSteps } = await import("../../../core/runtime/index.ts");
       const lane = buildLaneTasks(
         {
           ...(await laneTaskOperations(config)),
@@ -429,11 +433,16 @@ export async function cmdBrainMaintenance(argv: string[]): Promise<number> {
           env: process.env,
           o2bCommand,
           boardHost: BOARD_HOST,
+          boardSource: await boardStoreSource(config),
           dreamHost: dreamPassHostAtStart(
             BOARD_HOST,
-            PULSE_VIEW_OPERATIONS,
+            await boardStoreSource(config),
+            await viewRenderPulse(),
+            await viewRenderBoard(),
+            VIEW_PASS_HOST,
             config,
             collectBetweenSteps,
+            dreamTransitionImport,
           ),
           vault,
           configPath: config,

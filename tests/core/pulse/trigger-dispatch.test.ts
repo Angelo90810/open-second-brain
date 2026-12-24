@@ -37,11 +37,8 @@ import { pulseSnapshotPath, refreshPulse } from "../../../src/core/pulse/snapsho
 import { pulseTriggerFiles } from "../../../src/core/pulse/trigger.ts";
 import { LOCK_WAIT_BUDGET_ENV } from "../../../src/core/brain/sync-lockfile.ts";
 import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
-import {
-  acquireDirLock,
-  LockBusyError,
-  STORE_LOCK_STALE_MS,
-} from "../../../src/core/store/local-lock.ts";
+import { acquireDirLock, STORE_LOCK_STALE_MS } from "../../../src/core/store/local-lock.ts";
+import { LockBusyError } from "../../../src/core/store-engine/index.ts";
 import { initStore } from "../../../src/core/store/store-init.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
 import { processAlive } from "../../../src/core/runtime/process-alive.ts";
@@ -52,7 +49,7 @@ import { putRecords } from "./fixtures/machines.ts";
 import { repoProject } from "./fixtures/project.ts";
 import { claimAndItem } from "./fixtures/records.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 setDefaultTimeout(60_000);
 
@@ -305,7 +302,40 @@ function commandStillRunning(): void {
   expect(last?.mark).toBe("start");
 }
 
+/** How long the test waits for the refresh lock of a dispatcher that is about to release it. */
+const LOCK_ROOM_MS = 15_000;
+
+/**
+ * Take the refresh lock once the dispatcher released it. The dispatcher
+ * writes its files under the lock and flushes their folder to the disk
+ * before it releases it, so a record the test can read does not say the
+ * lock is free: on a disk the flush takes longer than one poll.
+ */
+function takeRefreshLock(): () => void {
+  return acquireDirLock(files().lock, {
+    staleMs: STORE_LOCK_STALE_MS,
+    budgetMs: LOCK_ROOM_MS,
+    label: "store lock",
+    remedy: "-",
+  });
+}
+
+/**
+ * Kill the dispatcher during a run, at a moment the test chose: the run is
+ * recorded, its command read the document it was sent, and the dispatcher
+ * is outside the refresh lock. A dispatcher killed inside the lock leaves
+ * it held until it is old enough to be taken over (a minute), and the
+ * next entry point leaves the queue to a later one: another case than the
+ * ones these tests hold.
+ */
 async function kill(pid: number): Promise<void> {
+  await recordedCommand();
+  await waitFor(() => {
+    const marks = commandMarks(out);
+    const count = (mark: string): number => marks.filter((m) => m.mark === mark).length;
+    return count("payload") === count("start");
+  });
+  takeRefreshLock()();
   process.kill(pid, "SIGKILL");
   await waitFor(() => !processAlive(pid), 5000);
 }
@@ -694,6 +724,10 @@ describe("one dispatcher at a time", () => {
       // for the test.
       // oxlint-disable-next-line no-await-in-loop -- each chance needs the change before it
       await answer(calls + 1);
+      // The record may come before the command's own start mark.
+      const begun = calls;
+      // oxlint-disable-next-line no-await-in-loop -- each chance needs the run on
+      await waitFor(() => commandMarks(out).filter((m) => m.mark === "start").length === begun);
       endRun();
       const ended = endMarks();
       const endBy = Date.now() + 15_000;
@@ -749,12 +783,7 @@ describe("one dispatcher at a time", () => {
     // query is slow on Windows: wait for it, or the lock is taken first and
     // the command ends before it was ever recorded.
     await recordedCommand();
-    const unlock = acquireDirLock(files().lock, {
-      staleMs: STORE_LOCK_STALE_MS,
-      budgetMs: 0,
-      label: "store lock",
-      remedy: "-",
-    });
+    const unlock = takeRefreshLock();
     try {
       // The command ends here, under the lock: it waited for the test.
       endRun();

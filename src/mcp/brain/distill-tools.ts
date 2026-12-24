@@ -12,7 +12,7 @@
  * the `quote_unverified` wire code.
  */
 
-import { resolveMarkdownNeutralizeModeForProcess } from "../../core/runtime/markdown-neutralize-mode.ts";
+import { loadMarkdownNeutralizeMode } from "../../core/runtime/index.ts";
 import {
   DISTILL_CLAIMS_MAX,
   distillSource,
@@ -27,7 +27,7 @@ import {
   CAPTURE_EXCERPT_MAX_BYTES,
   CaptureExcerptError,
 } from "../../core/sources/provenance/capture-scope.ts";
-import { ResponseShapeError } from "../../core/brain/response-shape.ts";
+import { ResponseShapeError } from "../../core/answers/response-shape.ts";
 import { resolveAgentName } from "../../core/config.ts";
 import { coerceBoolOptional, coerceStr } from "../coerce.ts";
 import { MCPError } from "../protocol.ts";
@@ -57,6 +57,7 @@ async function toolBrainDistillSource(
     TOOL,
     [DistillValidationError, ResponseShapeError, CaptureExcerptError],
     async () => {
+      const { resolveMarkdownNeutralizeModeForProcess } = await loadMarkdownNeutralizeMode();
       // Shape first: the payload is validated before a single claim is
       // normalized, so a malformed item aborts the whole batch unwritten.
       const claims = parseDistillClaims(args["claims"]);

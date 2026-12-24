@@ -21,6 +21,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { PULSE_CHILD_ROLE, SESSION_ROLE_ENV } from "../../../src/core/pulse/constants.ts";
+import { pulseDispatcherHost } from "../../../src/core/runtime/pulse-command.ts";
 import {
   pulseRead,
   pulseWrite,
@@ -35,8 +36,9 @@ import { runPulseDispatcher } from "../../../src/core/pulse/trigger-run.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
 import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
 import { listShards } from "../../../src/core/store/shard-list.ts";
-import { openStore, type StoreHandle } from "../../../src/core/store/store-open.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { openStore } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
 import { withDeviceId } from "../../helpers/device-id.ts";
 import { runCli } from "../../helpers/run-cli.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
@@ -50,7 +52,8 @@ import {
 import { withChangeText } from "./fixtures/change-text.ts";
 import { repoProject } from "./fixtures/project.ts";
 import { commandCalls, commandLine, writeMachineConfig } from "./fixtures/trigger.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_HOST_FACTS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 const DEVICE = "dev-a";
 const stores: TestStore[] = [];
@@ -438,7 +441,14 @@ function documentBoard(prefix: string) {
     owner: (input: PulseWriteInput) => run(owner, input),
     async send(): Promise<Document[]> {
       hold();
-      expect(await runPulseDispatcher(handle, { configPath: config, now: Date.now })).toBe(0);
+      expect(
+        await runPulseDispatcher(handle, {
+          configPath: config,
+          now: Date.now,
+          host: pulseDispatcherHost(),
+          settings: PULSE_HOST_FACTS,
+        }),
+      ).toBe(0);
       const calls = commandCalls(out) as unknown as Document[];
       const fresh = calls.slice(sent);
       sent = calls.length;

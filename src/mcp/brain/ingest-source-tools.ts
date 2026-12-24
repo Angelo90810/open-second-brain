@@ -16,9 +16,11 @@ import { defaultConfigPath } from "../../core/config.ts";
  * the public INGEST_TOOLS surface.
  */
 
-import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
-import { resolveMarkdownNeutralizeModeForProcess } from "../../core/runtime/markdown-neutralize-mode.ts";
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import {
+  processDirsEnv,
+  loadMarkdownNeutralizeMode,
+  loadPermissionWarnings,
+} from "../../core/runtime/index.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PLAN_ID_LABEL } from "../../core/sources/ingest/checkpoint.ts";
@@ -32,7 +34,8 @@ import type {
 } from "../../core/upkeep/index.ts";
 import { ingestSource } from "../../core/sources/ingest/ingest.ts";
 import type { PartsOutcome, TableOutcome } from "../../core/sources/ingest/extract-source.ts";
-import type { CodeEdgeSeed, PreExtractResult } from "../../core/sources/ingest/pre-extract.ts";
+import type { CodeEdgeSeed } from "../../core/sources/ingest/pre-extract-seeds.ts";
+import type { PreExtractResult } from "../../core/sources/ingest/pre-extract.ts";
 import { IntakeValidationError } from "../../core/sources/intake/extract-intake.ts";
 import {
   discardSourceArchive,
@@ -49,12 +52,10 @@ import {
   type SourceCleanupPlan,
 } from "../../core/sources/source-cleanup.ts";
 import { resolveAgentName } from "../../core/config.ts";
-import { normalizeAgentScope } from "../../core/graph/agent-scope.ts";
-import { TRANSPORT_REACH, type TransportReach } from "../../core/graph/transport-reach.ts";
-import {
-  isPathOwnerVisible,
-  type FrontmatterCache,
-} from "../../core/sources/provenance/reach-read.ts";
+import { normalizeAgentScope } from "../../core/paths/index.ts";
+import { TRANSPORT_REACH, type TransportReach } from "../../core/paths/index.ts";
+import { isPathOwnerVisible } from "../../core/sources/provenance/reach-read.ts";
+import type { FrontmatterCache } from "../../core/brain/artifact-ref-view.ts";
 import { coerceAgentScope, coerceBoolOptional, coerceStr } from "../coerce.ts";
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
@@ -62,7 +63,7 @@ import { codeForError } from "../tool-error-codes.ts";
 import { contextReach, type ServerContext } from "../tool-contract.ts";
 import { parseExtractionIntakeArgs } from "./intake-args.ts";
 import { readableAtContextReach } from "./reach-readable.ts";
-import { nextCommandField } from "../../core/brain/next-step.ts";
+import { nextCommandField } from "../../core/answers/next-step.ts";
 import { enforceCountGuard, readCountGuardArgs, wrapToolErrors } from "./shared.ts";
 import type { IngestSourceResult } from "../../core/sources/ingest/ingest.ts";
 import { refuseAgentClaim, tokenAgent } from "./agent-claim.ts";
@@ -242,6 +243,8 @@ export async function toolBrainIngestSource(
     loadGateStorageConfig,
   } = await (await import("../../core/upkeep/index.ts")).openUpkeep().admission();
   return wrapToolErrors(TOOL, [IntakeValidationError], async () => {
+    const { permissionWarningSinkFor } = await loadPermissionWarnings();
+    const { resolveMarkdownNeutralizeModeForProcess } = await loadMarkdownNeutralizeMode();
     // The admission wall, in the validate phase: past this call the write
     // path opens, and the commit phase ahead of it is never rolled back.
     // The check throws the registered leaf; it is mapped onto its wire
@@ -618,6 +621,7 @@ export async function toolBrainDeleteBySource(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   const sourceFile = coerceStr(args, "source_file", true)!;
   const confirm = coerceBoolOptional(args, "confirm") ?? false;
   const includeOriginals = coerceBoolOptional(args, "include_originals") ?? false;

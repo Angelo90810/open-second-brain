@@ -10,8 +10,9 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
+import { OWN_STORE } from "../../../helpers/own-store.ts";
 import { applyDedupCandidates } from "../../../../src/cli/brain/verbs/page-dedup.ts";
-import { retireDocumentCopies } from "../../../../src/core/brain/document-retire.ts";
+import { retireDocumentCopies } from "../../../../src/core/snapshots/document-retire.ts";
 import { applyRepair } from "../../../../src/core/brain/doctor/repair.ts";
 import { runDoctor } from "../../../../src/core/brain/doctor/run.ts";
 import {
@@ -57,7 +58,7 @@ import { resolveNoteTarget as resolveNoteTitle } from "../../../../src/core/brai
 import { openRules } from "../../../../src/core/rules/index.ts";
 import type { RulesPreferencesGroup, RulesSignalsGroup } from "../../../../src/core/rules/index.ts";
 import { applyHygienePlan } from "../../../../src/core/upkeep/hygiene/apply.ts";
-import { defaultConfigPath } from "../../../../src/core/config.ts";
+import { defaultConfigPath, readDeviceId } from "../../../../src/core/config.ts";
 import { processDirsEnv } from "../../../../src/core/runtime/platform-dirs.ts";
 import { defaultConfigSnapshotGate } from "../../../../src/core/snapshots/snapshot-gate.ts";
 import {
@@ -85,7 +86,7 @@ import { assertIntakePlanAtReach } from "../../../../src/core/sources/intake/int
 import { auditStaleDependencies } from "../../../../src/core/upkeep/stale-dependency.ts";
 import { DECLARED_SKILL_PROPOSALS } from "../../../../src/core/surface/skill-proposals.ts";
 import { testRulePolicy } from "../../../helpers/rule-policy.ts";
-import { hygieneGate } from "../../../helpers/upkeep-ports.ts";
+import { hygieneGate, recompileOperations } from "../../../helpers/upkeep-ports.ts";
 
 const { routeExtractedFacts } = await openClaims().groups("extraction");
 
@@ -406,7 +407,11 @@ const ENTRIES: ReadonlyArray<Entry> = [
     name: "collectDigestData",
     members: [...MERGED_LINKS, "memoryFolderPages"],
     invoke: (policy) =>
-      renderDigest(vault, { policy, storePagesIn: () => [] }, defaultConfigPath()),
+      renderDigest(
+        vault,
+        { boardStore: OWN_STORE, policy, storePagesIn: () => [] },
+        defaultConfigPath(),
+      ),
   },
   {
     name: "buildTodayDashboard",
@@ -552,6 +557,7 @@ const ENTRIES: ReadonlyArray<Entry> = [
         { selected: [] } as never,
         {
           snapshotGate: hygieneGate(defaultConfigPath()),
+          ...recompileOperations,
           policy,
           resolveDeviceId: () => "fixture-device",
         } as never,
@@ -609,6 +615,7 @@ const ENTRIES: ReadonlyArray<Entry> = [
       saveSessionCheckpoint(vault, {
         policy,
         platformDirsEnv: processDirsEnv(),
+        readDeviceId,
         sessionId: "session",
         agent: "claude",
         signals: [{ topic: "", signal: "positive", principle: "" }],
@@ -635,6 +642,7 @@ const ENTRIES: ReadonlyArray<Entry> = [
           sessionRef: "session#turn-1",
           dedup: new Map(),
           platformDirsEnv: processDirsEnv(),
+          readDeviceId,
           configPath: defaultConfigPath(),
           env: {},
           ambientWriteback: true,
@@ -707,6 +715,7 @@ test("the application of a hygiene plan names the missing list of merge operatio
     { selected: [] } as never,
     {
       snapshotGate: hygieneGate(defaultConfigPath()),
+      ...recompileOperations,
       policy: without("MERGE_POLICY_MEMBERS"),
       resolveDeviceId: () => "fixture-device",
     } as never,
@@ -737,8 +746,9 @@ describe("the basename universe of a pass names the missing set of signal states
   ];
   for (const [name, run] of entries) {
     test(`${name} refuses before it reads`, () => {
+      const noun = name === "lintWrittenPages" ? "value" : "fact";
       expect(run).toThrow(
-        new TypeError(`${name} requires the policy value UNSTAGED_STATES from the caller`),
+        new TypeError(`${name} requires the policy ${noun} UNSTAGED_STATES from the caller`),
       );
     });
   }
@@ -758,6 +768,7 @@ describe("a routed fact with nothing to route", () => {
               writeSignal: () => ({ id: "", path: "" }),
             },
             facts: [],
+            readDeviceId,
           } as never,
           defaultConfigPath(),
         ),
@@ -779,6 +790,7 @@ describe("the signal writer asks for what its disposition reads", () => {
         writeSignal(vault, { topic: "t" } as never, {
           policy: without(member),
           platformDirsEnv: processDirsEnv(),
+          readDeviceId,
         }),
       ).toThrow(`writeSignal requires the policy operation ${member} from the caller`);
       expect(tree()).toBe(before);

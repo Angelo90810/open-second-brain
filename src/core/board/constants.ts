@@ -9,9 +9,10 @@
  * equal to a column, a history state or a column label in any other board
  * module: they use the named constants below.
  *
- * A leaf module: it imports nothing, so the store's setting validation
- * can read {@link BOARD_SETTINGS} without an import cycle.
+ * A leaf module: it loads no other file, so a command or tool table and a
+ * hook read these names without the actions, the slices or the renderers.
  */
+import type { TopicMilestoneDoneKind, TopicStream } from "../topics/index.ts";
 
 /** The store stream every board record is written to (design D1). */
 export const BOARD_STREAM = "board";
@@ -318,9 +319,17 @@ export const REFUSAL_FOREIGN_DEVICE = "foreign-device";
 export const REFUSAL_NOT_PRIVATE = "not-private";
 export const REFUSAL_NO_DEVICE = "no-device";
 
+/** The stamp of a page that no `open` has stamped yet: older than every reuse window. */
+export const NEVER_OPENED = "1970-01-01T00:00:00.000Z";
+
+/** The placeholder of `board_open_command` the target replaces. */
+export const BOARD_OPEN_TARGET = "{target}";
+
 /** Refusals of the board writer and reader (design L2, L3, D26 `writeBoardRecords`). */
 export const REFUSAL_NEEDS_PRIVATE = "needs-private";
 export const REFUSAL_LOCAL_ONLY = "local-only";
+/** The refusal of a page folder in the vault, the store or the view folder. */
+export const REFUSAL_HTML_REFUSED = "html-refused";
 export const REFUSAL_AUTHORITY_MISMATCH = "authority-mismatch";
 
 /**
@@ -360,12 +369,6 @@ export const BOARD_ROUTE_MIN_WORD = 4;
 export const BOARD_ROUTE_TOPICS_PER_CARD = 3;
 /** The most `board-route` items open after a pass's production, the oldest cards first (design D8 item 3). */
 export const BOARD_ROUTE_ITEMS_PER_PASS = 20;
-
-// The board's shared settings are facts of the policy module
-// (`brain/policy/board-settings.ts`), re-exported here by name so every
-// importer keeps its path.
-export { BOARD_INBOX_EXPIRY_DAYS_DEFAULT, BOARD_SETTINGS } from "../brain/policy/board-settings.ts";
-export type { BoardSetting } from "../brain/policy/board-settings.ts";
 
 const ENGLISH_COLUMN_LABELS: Readonly<Record<BoardColumn, string>> = Object.freeze({
   inbox: "Inbox",
@@ -414,3 +417,58 @@ export const VIEW_BOARD_PREFIX = "o2b-";
  * setup should ignore names that start with it.
  */
 export const VIEW_TEMP_PREFIX = ".o2b-view-";
+
+/** The actions of the tool and the verb (design D9.1). */
+export const BOARD_ACTIONS = Object.freeze([
+  "show",
+  "open",
+  "why",
+  "export",
+  "check",
+  "capture",
+  "accept",
+  "dismiss",
+  "move",
+  "close",
+  "reopen",
+  "defer",
+  "edit",
+  "merge",
+  "claim",
+  "release",
+  "note",
+  "ack",
+  "undo",
+] as const);
+export type BoardAction = (typeof BOARD_ACTIONS)[number];
+
+/** The slices of `show`, `open` and `export` (design D9.1). */
+export const BOARD_SLICES = Object.freeze([
+  "board",
+  "next",
+  "owed",
+  "waiting-on-me",
+  "stuck",
+  "changed",
+  COLUMN_DONE,
+] as const);
+export type BoardSlice = (typeof BOARD_SLICES)[number];
+
+/** The fence's origin label for the board's card text. */
+export const BOARD_FENCE_ORIGIN = "brain_board";
+
+/** The heading of the session block. */
+export const BOARD_READY_HEADING = "## Ready on the board";
+/** The fence origin of the session block's titles. */
+export const BOARD_READY_ORIGIN = "board-ready";
+/** The session block's own bound, heading and fence included. */
+export const SESSION_BLOCK_MAX_CHARS = 480;
+
+/**
+ * The stream of the topic records and the kind of a completed milestone.
+ * Their types are the ones the topics door declares, so a changed value
+ * there does not compile here; the values are written out because most
+ * readers of the board never open the topics.
+ */
+export const TOPIC_STREAM: TopicStream = "topics";
+export const TOPIC_MILESTONE_DONE_KIND: TopicMilestoneDoneKind = "milestone-done";

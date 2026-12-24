@@ -44,7 +44,7 @@
       "code": [
         "src/core/brain/notes/write-record.ts",
         "src/core/brain/notes/revert.ts",
-        "src/core/brain/log-chain.ts"
+        "src/core/audit/log-chain.ts"
       ],
       "keywords": [
         "audit log",
@@ -388,11 +388,7 @@
         "docs/how-it-works.md#safety-properties",
         "docs/cli-reference.md#lock-and-cache-overrides-since-v1610"
       ],
-      "code": [
-        "src/core/path-safety.ts",
-        "src/core/fs-atomic.ts",
-        "src/core/derived-store-guard.ts"
-      ],
+      "code": ["src/core/path-safety.ts", "src/core/fs-atomic.ts", "src/core/fs/regular-file.ts"],
       "keywords": [
         "path traversal protection",
         "atomic file writes",
@@ -426,8 +422,8 @@
       "surfaces": {},
       "docs": ["docs/observability.md#note-writes", "docs/architecture.md#runtime-adapters"],
       "code": [
-        "src/core/agent-identity.ts",
-        "src/core/identity-reminder.ts",
+        "src/core/paths/agent-identity.ts",
+        "src/openclaw/identity-reminder.ts",
         "src/core/origin-channel.ts"
       ],
       "keywords": [
@@ -468,8 +464,8 @@
         "docs/mcp.md#vault-relative-paths-are-forward-slash-on-every-host"
       ],
       "code": [
-        "src/core/graph/transport-reach.ts",
-        "src/core/graph/visibility.ts",
+        "src/core/paths/transport-reach.ts",
+        "src/core/paths/visibility.ts",
         "src/mcp/reach-refusal.ts"
       ],
       "keywords": [

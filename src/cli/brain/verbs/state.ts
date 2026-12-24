@@ -4,16 +4,11 @@ import {
   listExactState,
   readExactState,
   writeExactState,
-} from "../../../core/brain/exact-state.ts";
-import {
-  brainVerbContext,
-  fail,
-  normalizeFlagString,
-  ok,
-  okJson,
-  parse,
-  usageError,
-} from "../helpers.ts";
+} from "../../../core/commitments/exact-state.ts";
+import { HeldPageUnreadableError } from "../../../core/vault.ts";
+import { brainVerbContext, parse, usageError } from "../helpers.ts";
+import { fail, ok, okJson } from "../../output.ts";
+import { normalizeFlagString } from "../../helpers.ts";
 
 /**
  * `o2b brain state` - the overwrite-only exact-state lane (t_b0c9d0a3).
@@ -103,12 +98,13 @@ export async function cmdBrainState(argv: string[]): Promise<number> {
 }
 
 /**
- * Surface an {@link ExactStateError} as an operational failure - under `--json`
+ * Surface an {@link ExactStateError}, or an aspect page that cannot be
+ * read before an overwrite, as an operational failure - under `--json`
  * the repo-standard `{ ok: false, message }` envelope, otherwise a plain
  * `fail()` line. Any other error is a genuine bug and rethrown.
  */
 function handleStateError(op: string, exc: unknown, json: boolean): number {
-  if (exc instanceof ExactStateError) {
+  if (exc instanceof ExactStateError || exc instanceof HeldPageUnreadableError) {
     const message = `state ${op} failed: ${exc.message}`;
     if (json) {
       okJson({ ok: false, message });

@@ -28,12 +28,12 @@ import {
 } from "../coerce.ts";
 import { emitGatedTelemetry } from "../../core/audit/continuity/emit.ts";
 import { RECALL_CHANNEL } from "../../core/audit/gate-telemetry.ts";
-import { loadGuardrailsConfigSafe } from "../../core/brain/policy/config-exports.ts";
-import { normalizeAgentScope } from "../../core/graph/agent-scope.ts";
+import { openSettingReads } from "../tool-contract.ts";
+import { normalizeAgentScope } from "../../core/paths/index.ts";
 import { isPreferenceVisible, preferenceOwner, NOTE_WRITE_OPS } from "../../core/paths/index.ts";
-import { reachView } from "../../core/brain/reach-view.ts";
+import { reachView } from "../../core/sources/reach-view.ts";
 import { logEntriesAtReach, recordRefs } from "../../core/brain/log-events-at-reach.ts";
-import { pageSlice } from "../../core/brain/offset-cursor.ts";
+import { pageSlice } from "../../core/answers/offset-cursor.ts";
 import { deliveryView } from "./reach-events.ts";
 import { cursorOffsetArg, CURSOR_SCHEMA } from "./pagination.ts";
 import {
@@ -55,9 +55,7 @@ import {
   toolBrainWrites,
 } from "./query-writes-tools.ts";
 import { toolBrainUnlinkedMentions } from "./query-unlinked-tools.ts";
-import { memoryFolderPages } from "../../core/rules/memory-pages.ts";
-import { parseSignalPage } from "../../core/rules/signal.ts";
-import { parsePreferenceMeta, parseRetiredMeta } from "../../core/rules/preference.ts";
+import { openRules } from "../../core/rules/index.ts";
 
 // ----- delivery shaping (delivery-trust, lane A) ----------------------------
 //
@@ -190,6 +188,7 @@ async function toolBrainQuery(
     args,
     false,
   );
+  const { loadGuardrailsConfigSafe } = await openSettingReads();
   const ownerScope = loadGuardrailsConfigSafe(vault, defaultConfigPath()).owner_scoped_facts
     ? normalizeAgentScope(requestedScope)
     : null;
@@ -321,6 +320,9 @@ async function toolBrainAgentQuery(
   ctx: ServerContext,
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { parseSignalPage } = await openRules().recordReads();
+  const { parsePreferenceMeta, parseRetiredMeta } = await openRules().recordReads();
+  const { memoryFolderPages } = await openRules().recordReads();
   const topic = coerceStr(args, "topic", false);
   const query = coerceStr(args, "query", false);
   const kind = coerceAgentContributionKind(args, "kind");

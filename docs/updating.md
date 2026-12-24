@@ -40,7 +40,9 @@ over without ending a session:
    whose lock and start lock no process holds (a forwarder starting a
    process holds the start lock) and no handed-over process still serves;
    it removes them while it holds both locks. `o2b doctor` names a socket
-   that is left (`shared_mcp`).
+   that is left (`shared_mcp`). In a runtime folder whose path is so long
+   that a handed-over process cannot bind a name of its own, nobody can tell
+   whether one still serves: the lock and log stay there, and the run says so.
 
 `o2b uninstall --apply-local` drains every shared process of this install
 (its watch module with it), those that handed over and still serve
@@ -150,6 +152,19 @@ words, when such a record was written before the forget reached the
 writing machine. The finding ends once both run this release
 and their older digests age out (seven days). Quit and start every host
 process so its sessions write the new way.
+
+Four more actions, with the detail under "After the update" in the entry
+of this release in [`CHANGELOG.md`](../CHANGELOG.md):
+
+1. Restart a shared MCP server and the pulse watch service too, unless
+   `o2b update` has done it: source files moved.
+2. Look at the pages you had marked private, and set the mark again where
+   an earlier release dropped it.
+3. Check who may read the settings files of your agent hosts. An earlier
+   install could open them to other accounts, and the update does not
+   close them.
+4. Adjust scripts that read the exit codes of the `state`, `topic`,
+   `payload gc` and freeze commands, or the answer of `brain_pulse`.
 
 ## Upgrading to 2.6.4
 

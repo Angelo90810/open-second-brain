@@ -62,8 +62,7 @@
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { readOwnRegularFile } from "../board/regular-file.ts";
-import { foldViewWriter } from "../topics/writer-state.ts";
+import { readOwnRegularFile } from "../fs/index.ts";
 import { atomicWriteText } from "../fs-atomic.ts";
 import { sha256Hex } from "../integrity/index.ts";
 import { appendAuditRecord } from "../reliability/audit.ts";
@@ -73,13 +72,15 @@ import {
   SETTING_PULSE_TURN_REMINDER,
 } from "../store/constants.ts";
 import { foldSettings, settingValue } from "../store/fold-settings.ts";
-import { prepareRecords } from "../store/fold.ts";
-import type { StoreRecord } from "../store/envelope.ts";
-import { LockBusyError, withLocalLock } from "../store/local-lock.ts";
-import { listShards, type ShardEntry } from "../store/shard-list.ts";
+import { prepareRecords } from "../store-engine/index.ts";
+import type { StoreRecord } from "../store-engine/index.ts";
+import { LockBusyError } from "../store-engine/index.ts";
+import { withLocalLock } from "../store/local-lock.ts";
+import { listShards } from "../store/shard-list.ts";
+import type { ShardEntry } from "../store-engine/index.ts";
 import type { StoreHandle } from "../store/store-open.ts";
 import { readStreamRecords } from "../store/read/stream-read.ts";
-import { partitionDir } from "../store/store-paths.ts";
+import { partitionDir } from "../store-engine/index.ts";
 import { PULSE_FIXED_LANGUAGE, PULSE_STRINGS, pulseGroupLabel } from "./i18n.ts";
 import { DEVICE_HOOK_AUDIT_DIR } from "../paths/index.ts";
 import {
@@ -110,7 +111,8 @@ import {
   type FoldedItem,
 } from "./fold.ts";
 import { isSnapshotReplacesList, snapshotReplaces } from "./replace-fold.ts";
-import { EMPTY_LINES, isoOf } from "./read.ts";
+import { EMPTY_LINES } from "./read.ts";
+import { isoOf } from "./format.ts";
 import { spokenOfChange } from "./text-shape.ts";
 import {
   pulseEntrySentenceKey,
@@ -120,14 +122,15 @@ import {
 } from "./sentences.ts";
 import { knownProjectOrder, orderPulseGroups, pulseProjectOrderOf } from "./group-order.ts";
 import { pulseProjectNamesOf } from "./project-name-read.ts";
-import {
-  buildSpellingIndex,
-  EMPTY_INDEX,
-  snapshotSpellingIndex,
-  type SpellingIndex,
-} from "./resolver.ts";
+import { buildSpellingIndex, EMPTY_INDEX, snapshotSpellingIndex } from "./resolver.ts";
+import type { SpellingIndex } from "./types.ts";
 import { checkPulseQueue, queuePulseChanges } from "./trigger.ts";
-import { requirePulseViewOperations, type PulseViewOperations } from "./view-operations.ts";
+import {
+  requireMembers,
+  requirePulseViewOperations,
+  rethrowMissingOperation,
+  type PulseViewOperations,
+} from "./view-operations.ts";
 import {
   leaveOut,
   projectChanges,
@@ -1366,13 +1369,18 @@ export function readSettingsRecords(store: StoreHandle): ReadonlyArray<StoreReco
  * Whether this machine holds the view writer role and so writes the
  * Markdown page (design D10.1): from the `settings` stream of `shared`
  * read whole, as the refresh reads it; `null` when that stream cannot be
- * read whole or listed. Never throws.
+ * read whole or listed. Throws only for a missing operation, by its name.
  */
-export function pulseViewWriterRole(store: StoreHandle): boolean | null {
+export function pulseViewWriterRole(
+  store: StoreHandle,
+  view: Pick<PulseViewOperations, "viewWriterOf">,
+): boolean | null {
+  requireMembers("pulseViewWriterRole", view, ["viewWriterOf"]);
   try {
     const records = readSettingsRecords(store);
-    return records === null ? null : foldViewWriter(records).writer === store.device;
-  } catch {
+    return records === null ? null : view.viewWriterOf(records) === store.device;
+  } catch (err) {
+    rethrowMissingOperation(err);
     return null;
   }
 }
@@ -1399,7 +1407,7 @@ function readSettings(store: StoreHandle, options: RefreshOptions): BoardSetting
       names: new Map(),
     };
   return {
-    viewWriter: options.viewWriter ?? foldViewWriter(records).writer === store.device,
+    viewWriter: options.viewWriter ?? options.view.viewWriterOf(records) === store.device,
     whole: true,
     order: pulseProjectOrderOf(records),
     names: pulseProjectNamesOf(records),
@@ -1529,6 +1537,7 @@ function queueChanges(
     now,
     earlier,
     launch: options.view.launch,
+    host: options.view.host,
     ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
   });
 }
@@ -1565,7 +1574,8 @@ function renderPage(
   const settled = outcome === "page" || (outcome === "nothing" && roleKnown);
   try {
     if (settled) rmSync(pagePendingPath(store), { force: true });
-    else atomicWriteText(pagePendingPath(store), "");
+    // A page that waits for long is noted once, so an idle watch writes nothing.
+    else if (!existsSync(pagePendingPath(store))) atomicWriteText(pagePendingPath(store), "");
   } catch {
     // best effort: the next render pass looks at the page anyway
   }
@@ -1596,6 +1606,7 @@ function checkQueue(
     now: options.now(),
     locked,
     launch: options.view.launch,
+    host: options.view.host,
     ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
     ...(deadline !== undefined ? { budgetMs: remaining(deadline) } : {}),
   });

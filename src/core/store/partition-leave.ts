@@ -44,9 +44,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
+import { removeTreeSync } from "../fs-atomic.ts";
 import { requireViewTargetHost, type ViewTargetHost } from "../paths/index.ts";
 import { clearSessionPaths } from "./session-paths-clear.ts";
-import { STORE_IDENTITY_FILE, type StorePartition } from "./constants.ts";
+import { STORE_IDENTITY_FILE, type StorePartition } from "../store-engine/index.ts";
 import { forgetHeldPartition, isHeldPartitionMarked } from "./held-ledger.ts";
 import { acquireDirLock, STORE_LOCK_STALE_MS, storeLockWaitMs } from "./local-lock.ts";
 import { heldPartitions, readStoreId } from "./store-open.ts";
@@ -57,9 +58,9 @@ import {
   BOARD_HTML_STAGE_REL,
   BOARD_HTML_STAMP_REL,
   deviceStateDirFor,
-  isPathInsideResolved,
-  partitionDir,
 } from "./store-paths.ts";
+import { isPathInsideResolved } from "../fs/index.ts";
+import { partitionDir } from "../store-engine/index.ts";
 
 /** The target of the page's lock in `stateDir`: the lock directory is `<target>.lock`. */
 export function boardHtmlLockTarget(stateDir: string): string {
@@ -68,15 +69,20 @@ export function boardHtmlLockTarget(stateDir: string): string {
 
 /**
  * Remove the board's HTML page of `stateDir`: its staging folder (every
- * publisher's staging directory in it), then the page, then its stamp.
+ * publisher's staging directory in it), then the page, then its stamp. In
+ * this order no publisher that lost the lock can put a page back. The page
+ * is private, so it goes too when the staging folder cannot be removed.
  * Returns whether the page was there; throws when a removal fails.
  */
 export function removeBoardHtml(stateDir: string): boolean {
-  rmSync(join(stateDir, BOARD_HTML_STAGE_REL), { recursive: true, force: true });
   const page = join(stateDir, BOARD_HTML_REL);
   const existed = existsSync(page);
-  rmSync(page, { force: true });
-  rmSync(join(stateDir, BOARD_HTML_STAMP_REL), { force: true });
+  try {
+    removeTreeSync(join(stateDir, BOARD_HTML_STAGE_REL));
+  } finally {
+    rmSync(page, { force: true });
+    rmSync(join(stateDir, BOARD_HTML_STAMP_REL), { force: true });
+  }
   return existed;
 }
 
@@ -151,6 +157,8 @@ export function takeBoardHtmlLock(
  * inside `vault` (where no page is ever written) no lock is taken there.
  * The same purge removes the board's index of transcript paths a hook was
  * handed (`board/session-paths.json`) whatever comes of the page.
+ * `configPath` is the machine config the view folder is resolved from, the
+ * default one when absent.
  * Returns `true` when it removed the page; never throws once its view
  * target host is given: without one it refuses by name
  * ({@link ViewTargetHostMissingError}) before anything is read.
@@ -159,6 +167,7 @@ export function purgeLostBoardHtml(
   root: string,
   vault: string | null,
   viewTargets: ViewTargetHost,
+  configPath?: string,
 ): boolean {
   const view = requireViewTargetHost(viewTargets, "purgeLostBoardHtml");
   try {
@@ -170,7 +179,16 @@ export function purgeLostBoardHtml(
     // page was ever written (session-paths.ts); a writer that still holds
     // its lock keeps it for this pass, and the next pass tries again; never
     // throws.
-    clearSessionPaths({ storeId: found.storeId, storeRoot: root, vault, view }, { lockWaitMs: 0 });
+    clearSessionPaths(
+      {
+        storeId: found.storeId,
+        storeRoot: root,
+        vault,
+        view,
+        ...(configPath !== undefined ? { configPath } : {}),
+      },
+      { lockWaitMs: 0 },
+    );
     if (!boardHtmlPresent(stateDir)) return false;
     if (vault !== null && isPathInsideResolved(stateDir, vault, process.platform)) {
       return removeBoardHtml(stateDir);
@@ -391,7 +409,7 @@ export function leavePartition(options: {
     if (partition === "private") options.board.clearQuietNoticeDay(storeId);
     const cacheDir = options.digestCacheRoot(storeId);
     const existed = existsSync(cacheDir);
-    rmSync(cacheDir, { recursive: true, force: true });
+    removeTreeSync(cacheDir);
     digestCaches = existed;
     seenShards = forgetSeenPartition(root, storeId, partition);
     // The index of transcript paths leaves with the board (session-paths.ts),

@@ -15,6 +15,7 @@
  * Each test has one store environment, switched, whose home folder holds
  * the host roots (`fixtures/dream.ts`).
  */
+import { TEST_BOARD } from "../../helpers/board-dream.ts";
 import { testPlace } from "../../helpers/dream-place.ts";
 import { testRulePolicy } from "../../helpers/rule-policy.ts";
 import {
@@ -39,7 +40,7 @@ import { buildLaneTasks, prepareClosedQuestions } from "../../helpers/dream-asse
 import { LANE_TASK } from "../../../src/core/upkeep/maintenance/lane.ts";
 import * as dreamModule from "../../../src/core/dream/dream.ts";
 import type { DreamRunSummary } from "../../../src/core/dream/dream-types.ts";
-import { TRANSPORT_REACH, type TransportReach } from "../../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH, type TransportReach } from "../../../src/core/paths/index.ts";
 import { resolveSearchConfig } from "../../../src/core/search/search-config.ts";
 import { MCPServer, PROTOCOL_VERSION } from "../../../src/mcp/index.ts";
 import { JSONRPC_VERSION } from "../../../src/core/serving/index.ts";
@@ -57,7 +58,6 @@ import {
 import { writeSource } from "./fixtures/projection.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
-import { BOARD_HOST } from "../../../src/core/install/board-host.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
@@ -252,7 +252,7 @@ describe("the reads stay out of the front door and never fail the pass (14.0)", 
     restores.push(() => spy.mockRestore());
     jest.useFakeTimers();
     restores.push(() => jest.useRealTimers());
-    const pending = readBoardDreamLogs(d.e.vault, { boardHost: BOARD_HOST });
+    const pending = readBoardDreamLogs(d.e.vault, TEST_BOARD);
     jest.advanceTimersByTime(BOARD_DREAM_READS_BOUND_MS - 1);
     let settled = false;
     void pending.then(() => (settled = true));

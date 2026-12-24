@@ -3,12 +3,14 @@
  * each wrapper supplies the production host operation the caller would.
  */
 import { testTopicOperations, testTopicStep } from "./topic-operations.ts";
+import { testDreamHost } from "./dream-host.ts";
 import { RUNNING_PROCESS } from "../../src/core/runtime/process-alive.ts";
 import { AGENT_PROGRAMS } from "../../src/core/runtime/run-program.ts";
 import { testPlace } from "./dream-place.ts";
+import { VIEW_PASS_HOST } from "../../src/core/maintenance/pulse-operations.ts";
 import { laneTaskPorts } from "./upkeep-ports.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
 import * as check from "../../src/core/dream/trigger/check.ts";
+import { openStoreMigration } from "../../src/core/store-migration/index.ts";
 import { runDueDreamDay, type DreamDayCheckResult } from "../../src/core/dream/trigger/due.ts";
 import type { DreamDayCheckOptions } from "../../src/core/dream/trigger/check.ts";
 import * as lane from "../../src/core/upkeep/maintenance/lane-tasks.ts";
@@ -16,9 +18,11 @@ import * as decide from "../../src/core/topics/decide-auto.ts";
 import * as executor from "../../src/core/dream/queue/agent-executor.ts";
 import * as agentCheck from "../../src/core/dream/queue/agent-check.ts";
 import * as step from "../../src/core/dream/dream-step.ts";
+import { boardStoreWith } from "../../src/core/maintenance/board-store.ts";
+import { testBoard } from "./board-dream.ts";
 import { dreamPassHost } from "../../src/core/upkeep/maintenance/dream-pass-steps.ts";
 import { BOARD_HOST } from "../../src/core/install/board-host.ts";
-import { collectBetweenSteps } from "../../src/core/runtime/collect-garbage.ts";
+import { collectBetweenSteps } from "../../src/core/runtime/process-alive.ts";
 import { hostDetachedLauncher } from "../../src/core/maintenance/detached-launcher.ts";
 import { restrictToOwner } from "../../src/core/runtime/owner-acl.ts";
 import { o2bCommand } from "../../src/core/maintenance/o2b-command.ts";
@@ -31,6 +35,8 @@ import {
   testDreamStatus,
 } from "./dream-operations.ts";
 import { searchMembers } from "./search-members.ts";
+import { TRANSITION_IMPORT } from "./store-migration-operations.ts";
+import { BOARD_FOLD } from "./board-topics.ts";
 
 export const { DREAM_MODEL_BUDGET_MS, decideBudgetWithin } = decide;
 export const { DREAM_AGENT_MIN_MS } = executor;
@@ -59,7 +65,11 @@ export type {
   LaneTaskBuildOptions,
   LaneTaskSet,
 } from "../../src/core/upkeep/maintenance/lane-tasks.ts";
+import { DREAM_GROUPS } from "./view-ports.ts";
+import { VIEW_BOARD, VIEW_PULSE } from "./pulse-operations.ts";
 export type { DreamDayCheckResult } from "../../src/core/dream/trigger/due.ts";
+
+const workerLog = await openStoreMigration().workerLog();
 
 /** The whole check, as a caller of the look runs it: the due step only when the look asks for it. */
 export function dreamDayCheck(
@@ -73,13 +83,17 @@ export function dreamDayCheck(
     ...options,
     launcher: options.launcher ?? hostDetachedLauncher(),
   });
-  return "due" in look ? runDueDreamDay(look.due) : look.result;
+  return "due" in look ? runDueDreamDay(look.due, workerLog) : look.result;
 }
 
 export function buildLaneTasks(
   options: Omit<
     lane.LaneTaskBuildOptions,
-    "o2bCommand" | "boardHost" | "dreamHost" | keyof ReturnType<typeof laneTaskPorts>
+    | "o2bCommand"
+    | "boardHost"
+    | "boardSource"
+    | "dreamHost"
+    | keyof ReturnType<typeof laneTaskPorts>
   > & {
     o2bCommand?: lane.LaneTaskBuildOptions["o2bCommand"];
     boardHost?: lane.LaneTaskBuildOptions["boardHost"];
@@ -92,22 +106,31 @@ export function buildLaneTasks(
       ...options,
       o2bCommand: options.o2bCommand ?? o2bCommand,
       boardHost: options.boardHost ?? BOARD_HOST,
+      boardSource: boardStoreWith(options.configPath, BOARD_FOLD),
       dreamHost: options.dreamHost ?? {
         checked: async () =>
           dreamPassHost(
-            BOARD_HOST,
-            PULSE_VIEW_OPERATIONS,
+            testBoard(options.configPath),
+            VIEW_PULSE,
+            VIEW_BOARD,
+            VIEW_PASS_HOST,
             null,
+            DREAM_GROUPS,
             testTopicStep,
             collectBetweenSteps,
+            TRANSITION_IMPORT,
           ),
         load: async () =>
           dreamPassHost(
-            BOARD_HOST,
-            PULSE_VIEW_OPERATIONS,
+            testBoard(options.configPath),
+            VIEW_PULSE,
+            VIEW_BOARD,
+            VIEW_PASS_HOST,
             loadedBoardPageStep(),
+            DREAM_GROUPS,
             testTopicStep,
             collectBetweenSteps,
+            TRANSITION_IMPORT,
           ),
       },
     },

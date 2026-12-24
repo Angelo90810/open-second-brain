@@ -24,11 +24,13 @@ import {
 } from "../../../src/core/upkeep/health-baseline.ts";
 import { openUpkeep } from "../../../src/core/upkeep/index.ts";
 import { testRulePolicy } from "../../helpers/rule-policy.ts";
+import { recompileOperations } from "../../helpers/upkeep-ports.ts";
 
 const upkeep = await openUpkeep().groups(
   "actions",
   "admission",
   "deadLetters",
+  "dreamSteps",
   "hygieneApply",
   "hygieneScan",
   "hygieneVerdicts",
@@ -115,6 +117,8 @@ const LANE_FACTS = [
 ];
 /** The two host records of the dream task: the one checked early and the one the pass runs with. */
 const DREAM_HOST = ["checked", "load"];
+/** How the dream task finds and starts the program of its agent. */
+const AGENT_HOST = ["findProgram", "programVersion", "runProgram"];
 /** What the dream task hands on to the rule writers. */
 const DREAM_POLICY = [
   "ClaimWindowRefusal",
@@ -168,6 +172,7 @@ const laneOptions = (over: Port): never =>
     policy: testRulePolicy,
     searchConfig: {},
     ...portOf(LANE, LANE_FACTS),
+    agentHost: portOf(AGENT_HOST),
     dreamHost: portOf(DREAM_HOST),
     relinkOperations: portOf(RELINK, RELINK_FACTS),
     customTaskSettings: portOf(SWITCH, SWITCH_FACTS),
@@ -216,7 +221,25 @@ const ENTRIES: ReadonlyArray<Entry> = [
     entry: "assertRecompileEntryAtReach",
     operations: ["storePreferenceEntry"],
     call: (policy) =>
-      upkeep.assertRecompileEntryAtReach(vault, { page: "x" } as never, configPath, policy),
+      upkeep.assertRecompileEntryAtReach(
+        vault,
+        { page: "x" } as never,
+        configPath,
+        policy,
+        recompileOperations.planRecompile,
+      ),
+  },
+  {
+    entry: "assertRecompileEntryAtReach",
+    operations: ["planRecompile"],
+    call: ({ planRecompile }: typeof recompileOperations) =>
+      upkeep.assertRecompileEntryAtReach(
+        vault,
+        { page: "x" } as never,
+        configPath,
+        testRulePolicy,
+        planRecompile,
+      ),
   },
   {
     entry: "runMaintenance",
@@ -248,12 +271,17 @@ const ENTRIES: ReadonlyArray<Entry> = [
   },
   {
     entry: "buildLaneTasks",
+    operations: AGENT_HOST,
+    call: (agentHost) => upkeep.buildLaneTasks(laneOptions({ agentHost }), capability),
+  },
+  {
+    entry: "buildLaneTasks",
     operations: CAPABILITY,
     call: (port) => upkeep.buildLaneTasks(laneOptions({}), port),
   },
   {
     entry: "applyHygienePlan",
-    operations: ["snapshotGate"],
+    operations: ["snapshotGate", "archivePage", "executeRecompile", "planRecompile"],
     call: (port) =>
       upkeep.applyHygienePlan(
         vault,
@@ -504,5 +532,26 @@ describe("an upkeep entry refuses a missing member by name", () => {
         ),
       "buildLaneTasks requires the policy operation customTaskRunner from the caller",
     );
+  });
+
+  test("the host of a dream pass names the migration it lacks, written or not", async () => {
+    for (const writes of [false, true]) {
+      // eslint-disable-next-line no-await-in-loop
+      await expectRefusal(
+        () =>
+          upkeep.dreamPassHostFor(
+            {} as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            configPath,
+            writes,
+            {} as never,
+            () => undefined,
+            undefined as never,
+          ),
+        "the host record of a dream pass requires the policy operation transition from the caller",
+      );
+    }
   });
 });

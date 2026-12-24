@@ -19,12 +19,11 @@ import { STORE_ROOT_ENV } from "../../../src/core/store/constants.ts";
 import { addQuarantine } from "../../../src/core/store/shard-quarantine-write.ts";
 import { lineSha256At } from "../../../src/core/store/shard-quarantine.ts";
 import * as storeEntities from "../../../src/core/store/read/store-entities.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
 import { writeVaultPointer } from "../../../src/core/brain/portability/pointer.ts";
 import type { MCPServer } from "../../../src/mcp/server.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { runTopicAction } from "../../../src/core/topics/actions.ts";
-import { runTopicShowWithPage } from "../../../src/core/view/topic-show.ts";
 import { topicCandidates } from "../../../src/core/topics/candidates.ts";
 import { VIEW_TARGET_ENV } from "../../../src/core/view/constants.ts";
 import { isToolErrorCode } from "../../../src/mcp/tool-error-codes.ts";
@@ -33,6 +32,7 @@ import { lowestTopicBar } from "../../helpers/topic-bar.ts";
 import type { Fleet, Machine } from "../store-migration/fixtures/fleet.ts";
 import { callTool, serverIn, switchedMachine } from "./fixtures/record-project.ts";
 import { capitalised, wordsOutsideLatin } from "../../helpers/unicode-samples.ts";
+import { runTopicShowWithPage } from "../../helpers/view-topics.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 

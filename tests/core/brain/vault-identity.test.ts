@@ -1,5 +1,5 @@
 import { SNAPSHOT_GATE } from "../../helpers/destructive-effects.ts";
-import { defaultConfigPath } from "../../../src/core/config.ts";
+import { defaultConfigPath, readDeviceId } from "../../../src/core/config.ts";
 /**
  * Unit J - guard against writes to an unexpected memory-store location.
  *
@@ -42,7 +42,7 @@ import { appendDecisionChangeReceipt } from "../../../src/core/commitments/decis
 import { distillSource } from "../../../src/core/sources/distill/distill-source.ts";
 import { runDoctor } from "../../../src/core/brain/doctor/run.ts";
 import { upsertEntity } from "../../../src/core/claims/entities/registry.ts";
-import { writeExactState, clearExactState } from "../../../src/core/brain/exact-state.ts";
+import { writeExactState, clearExactState } from "../../../src/core/commitments/exact-state.ts";
 import { collectExportRows } from "../../../src/core/brain/portability/export.ts";
 import {
   autoCloseRecalledGaps,
@@ -50,7 +50,7 @@ import {
 } from "../../../src/core/search/gaps/gap-loop.ts";
 import { writeHandoffNote } from "../../../src/core/delivery/handoff.ts";
 import { appendEditHistory } from "../../../src/core/rules/lifecycle/edit-history.ts";
-import { recordThesis } from "../../../src/core/brain/doctor/health/thesis.ts";
+import { recordThesis } from "../../helpers/theses.ts";
 import { exportSecretBundle, importSecretBundle } from "../../../src/core/brain/secrets/bundle.ts";
 import { applyHygienePlan } from "../../../src/core/upkeep/hygiene/apply.ts";
 import type { HygienePlan } from "../../../src/core/upkeep/hygiene/plan.ts";
@@ -78,7 +78,7 @@ import {
 } from "../../../src/core/delivery/pinned.ts";
 import { writePreference } from "../../../src/core/rules/preference.ts";
 import { appendPrefAudit } from "../../../src/core/rules/pref-audit.ts";
-import type { RecallResultSet, RecallRetriever } from "../../../src/core/delivery/recall-inject.ts";
+import type { RecallResultSet, RecallRetriever } from "../../../src/core/search/index.ts";
 import { archivePage } from "../../../src/core/brain/recompile.ts";
 import { writeResearchReport } from "../../../src/core/sources/research/research.ts";
 import { writeRollupLedger } from "../../../src/core/dream/rollup-ladder.ts";
@@ -121,13 +121,19 @@ import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runti
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../helpers/diagnostic-host.ts";
 import { resolveDeviceId } from "../../../src/core/config.ts";
 import { resolveAgentName } from "../../../src/core/config.ts";
 import { refuseDocumentDeny } from "../../../src/core/rules/write-disposition.ts";
 import { governWritePath, writeSharedSettingEntries } from "../../helpers/policy-capabilities.ts";
 import { testPortabilityPolicy } from "../../helpers/portability-policy.ts";
 import { stampReads, searchOperations } from "../../helpers/search-ports.ts";
-import { hygieneGate, machinePlaces, settingsPort } from "../../helpers/upkeep-ports.ts";
+import {
+  hygieneGate,
+  recompileOperations,
+  machinePlaces,
+  settingsPort,
+} from "../../helpers/upkeep-ports.ts";
 
 // The deny consult and the host reads the schema command supplies (`SchemaMutationHost`).
 const SCHEMA_MUTATION_HOST = {
@@ -485,6 +491,7 @@ describe("the guard fires on Brain write paths", () => {
         void writeSignal(v, SIGNAL_INPUT, {
           policy: testRulePolicy,
           platformDirsEnv: processDirsEnv(),
+          readDeviceId,
         }),
     },
     {
@@ -503,6 +510,7 @@ describe("the guard fires on Brain write paths", () => {
         void writeSignal(v, SIGNAL_INPUT, {
           policy: testRulePolicy,
           platformDirsEnv: processDirsEnv(),
+          readDeviceId,
         }),
       write: (v) => void retireSignal(v, "sig-2026-07-26-guard-topic", { reason: "obsolete" }),
     },
@@ -878,6 +886,7 @@ describe("the guard fires on Brain write paths", () => {
       write: async (v) => {
         await applyHygienePlan(v, archivePlan(guardPagePath(v)), {
           snapshotGate: hygieneGate(defaultConfigPath()),
+          ...recompileOperations,
           policy: testRulePolicy,
           platformDirsEnv: processDirsEnv(),
           resolveDeviceId,
@@ -982,7 +991,8 @@ describe("the guard fires on Brain write paths", () => {
     },
     {
       name: "createWriteSession",
-      write: (v) => void createWriteSession(v, WRITE_SESSION_NOW, (id) => writeSessionRecord(id)),
+      write: (v) =>
+        void createWriteSession(v, WRITE_SESSION_NOW, readDeviceId, (id) => writeSessionRecord(id)),
     },
     {
       name: "appendClaimEvent",
@@ -1172,6 +1182,7 @@ describe("the guard stays off read paths", () => {
             protectToOwner: restrictToOwner,
             platformDirsEnv: processDirsEnv(),
             readIndexStamp: attestationIndexStamp,
+            host: diagnosticHost,
             configPath: defaultConfigPath(),
             env: process.env,
             readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -1333,6 +1344,7 @@ describe("writeSignal review gate", () => {
     const res = writeSignal(vault, GATED_INPUT, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
     });
     expect(res.staged).toBe(false);
     expect(res.path.startsWith(brainDirs(vault).inbox)).toBe(true);
@@ -1344,6 +1356,7 @@ describe("writeSignal review gate", () => {
     const res = writeSignal(vault, GATED_INPUT, {
       policy: testRulePolicy,
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
     });
     expect(res.staged).toBe(true);
     expect(res.path.startsWith(brainDirs(vault).pending)).toBe(true);
@@ -1363,13 +1376,13 @@ describe("writeSignal review gate", () => {
     const direct = writeSignal(
       vault,
       { ...GATED_INPUT, slug: "byte-compare" },
-      { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+      { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
     );
     setGate(true);
     const staged = writeSignal(
       vault,
       { ...GATED_INPUT, slug: "byte-compare" },
-      { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+      { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
     );
     expect(staged.id).toBe(direct.id);
     expect(readFileSync(staged.path, "utf8")).toBe(readFileSync(direct.path, "utf8"));
@@ -1384,7 +1397,7 @@ describe("writeSignal review gate", () => {
         slug: "dedup-under-gate",
         idempotency_key: "gate-dedup-1",
       },
-      { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+      { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
     );
     expect(first.staged).toBe(true);
     const second = writeSignal(
@@ -1394,7 +1407,7 @@ describe("writeSignal review gate", () => {
         slug: "dedup-under-gate",
         idempotency_key: "gate-dedup-1",
       },
-      { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+      { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
     );
     expect(second.deduped).toBe(true);
     expect(second.staged).toBe(false);

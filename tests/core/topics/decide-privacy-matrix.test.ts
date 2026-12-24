@@ -37,9 +37,9 @@ import {
   writeThresholdEntry,
 } from "../../../src/core/decision-model/thresholds.ts";
 import { appendRecord } from "../../../src/core/store/appender.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { readPartition } from "../../../src/core/store/state-digest.ts";
-import type { StoreHandle } from "../../../src/core/store/store-open.ts";
+import type { StoreHandle } from "../../../src/core/store/store-handle.ts";
 import { newUlid } from "../../../src/core/store/ulid.ts";
 import {
   TOPIC_ASSIGN_KIND,
@@ -53,7 +53,7 @@ import {
 import { runDecisionExecutor } from "../../../src/core/dream/queue/decision-executor.ts";
 import { answerWork, dreamQueueOn, takeWork } from "../../../src/core/dream/queue/queue.ts";
 import { bindTestDreamOwner } from "../../helpers/closed-answers.ts";
-import { claimSettled, claimViewWriter, readViewWriter } from "../../../src/core/view/writer.ts";
+import { claimSettled, claimViewWriter, readViewWriter } from "../../helpers/view-writer.ts";
 import { FAKE_DECISION_KEY } from "../../helpers/fake-credentials.ts";
 import { FakeDecisionProvider } from "../../helpers/fake-decision-provider.ts";
 import { makeMachines, type Machines } from "../view/fixtures/machines.ts";

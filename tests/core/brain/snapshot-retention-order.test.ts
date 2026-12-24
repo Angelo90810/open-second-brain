@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { bootstrapBrain } from "../../../src/core/install/init.ts";
-import { manifestSidecarPath } from "../../../src/core/brain/manifest.ts";
+import { manifestSidecarPath } from "../../../src/core/snapshots/snapshot-transient.ts";
 import { brainConfigPath, brainManualPath } from "../../../src/core/brain/paths.ts";
 import { snapshotPath } from "../../../src/core/state/machine-state-paths.ts";
 import {
@@ -40,7 +40,7 @@ import { BRAIN_SNAPSHOT_REASON } from "../../../src/core/brain/types.ts";
 import { importClaudeMemory } from "../../../src/core/brain/import-claude-memory.ts";
 import { promoteHostMemory } from "../../../src/core/audit/continuity/promote-host-memory.ts";
 import { recordHostMemoryWrite } from "../../../src/core/brain/host-memory-write.ts";
-import { applyUpgrade } from "../../../src/core/maintenance/upgrade.ts";
+import { applyUpgrade } from "../../helpers/upgrade.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import {
   loadPromotionsManifest,

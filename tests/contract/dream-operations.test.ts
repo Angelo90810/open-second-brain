@@ -10,8 +10,9 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { readDeviceId } from "../../src/core/config.ts";
 import { openPolicy } from "../../src/core/brain/policy/index.ts";
-import { runDoctor } from "../../src/core/brain/doctor/run.ts";
+import { openDoctor } from "../../src/core/brain/doctor/index.ts";
 import {
   DREAM_SCAN_MEMBERS,
   scanBrain,
@@ -32,7 +33,7 @@ import {
   loadDreamOperations,
   loadDreamScanOperations,
 } from "../../src/core/dream/pass-operations.ts";
-import { bootstrapBrain } from "../../src/core/install/init.ts";
+import { openInstall } from "../../src/core/install/index.ts";
 import { MissingOperationError } from "../../src/core/paths/index.ts";
 import { openRules } from "../../src/core/rules/index.ts";
 import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
@@ -41,8 +42,13 @@ import { dream } from "../helpers/dream.ts";
 import { testDreamHost } from "../helpers/dream-host.ts";
 import { makeTestDreamWindow } from "../helpers/dream-window.ts";
 import { testDreamOperations } from "../helpers/dream-operations.ts";
+import { doctorRulePolicy } from "../helpers/doctor-policy.ts";
 import { testRulePolicy } from "../helpers/rule-policy.ts";
 import { treeSnapshot } from "../helpers/vault-digest.ts";
+
+const { runDoctor } = await openDoctor().pass();
+
+const { bootstrapBrain } = await openInstall().brain();
 
 const NOW = new Date("2026-05-14T20:00:00Z");
 const LATER = new Date("2026-08-14T20:00:00Z");
@@ -96,7 +102,7 @@ function seedSignals(): void {
         date: "2026-05-14",
         slug: `short-answers-${n}`,
       },
-      { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+      { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
     );
   }
 }
@@ -150,7 +156,7 @@ describe("an absent member is refused by name before the first read or write", (
       (o) =>
         runDoctor(
           vault,
-          { policy: { ...testRulePolicy, ...absentOver(o) } } as unknown as Parameters<
+          { policy: { ...doctorRulePolicy, ...absentOver(o) } } as unknown as Parameters<
             typeof runDoctor
           >[1],
           configPath,
@@ -199,6 +205,7 @@ describe("the host record of a live pass", () => {
     "boardHost",
     "openReceiptBatch",
     "collectBetweenSteps",
+    "repairLaneEntryIds",
     "writeWarning",
   ] as const;
 
@@ -293,7 +300,7 @@ describe("a refusal raised inside the pass is never a result of the pass", () =>
         date: "2026-05-14",
         slug: "seen-once",
       },
-      { policy: testRulePolicy, platformDirsEnv: processDirsEnv() },
+      { policy: testRulePolicy, platformDirsEnv: processDirsEnv(), readDeviceId },
     );
     expect(() => dream(vault, options(replaced("routeSignalState"), LATER))).toThrow(
       MissingOperationError,

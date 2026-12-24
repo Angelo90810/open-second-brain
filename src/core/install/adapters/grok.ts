@@ -26,14 +26,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { HOST_FILE_WRITE, atomicWriteFileSync, readHostFile } from "../../fs-atomic.ts";
-import { UnsupportedPlatformError } from "../../config.ts";
-import type { InstallTargetId } from "../../runtime/host-facts.ts";
+import { UnsupportedPlatformError } from "../../paths/index.ts";
+import type { InstallTargetId } from "../../paths/index.ts";
 import { GROK_HOOKS_FILENAME, grokHooksJson, grokMcpServers } from "../grok-asset.ts";
 import { hasMcpServers, removeMcpServers, upsertMcpServers } from "../grok-config.ts";
 import { O2B_KEY_FULL, O2B_KEY_WRITER } from "../json-merge.ts";
 import { assertManifestWritable, readManifest, recordEntry, removeEntry } from "../manifest.ts";
-import { payloadForHost } from "../payload-host.ts";
-import { expectedPayloadFromEnv } from "../payload-equals.ts";
+import { expectedPayloadFromEnv, payloadForHost } from "../payload-host.ts";
 import { defaultRegistry } from "../registry.ts";
 import { installSettingsSource, resolveInstallHookTimeoutSeconds } from "../settings.ts";
 import type {

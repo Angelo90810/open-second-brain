@@ -22,7 +22,7 @@
  * uniformly across every provider.
  */
 
-import { isRequestTimeout, SearchError } from "../types.ts";
+import { isRequestTimeout, SearchError } from "../search-error.ts";
 import type { ResolvedEmbeddingConfig } from "../types.ts";
 import type { EmbedCallOptions, EmbeddingProvider, EmbedKind, PingResult } from "./contract.ts";
 import {
@@ -264,18 +264,19 @@ export class ZeroEntropyProvider implements EmbeddingProvider {
       );
     }
 
-    let json: ZeroEntropyEmbeddingResponse;
+    // An empty body parses as `null` in this runtime, not as an error.
+    let json: ZeroEntropyEmbeddingResponse | null;
     try {
-      json = (await response.json()) as ZeroEntropyEmbeddingResponse;
+      json = (await response.json()) as ZeroEntropyEmbeddingResponse | null;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       throw new SearchError("EMBEDDING_PROVIDER_HTTP", `embedding response not JSON: ${msg}`);
     }
 
-    if (!Array.isArray(json.results) || json.results.length !== texts.length) {
+    if (!Array.isArray(json?.results) || json.results.length !== texts.length) {
       throw new SearchError(
         "EMBEDDING_PROVIDER_HTTP",
-        `embedding response shape: expected ${texts.length} vectors, got ${json.results?.length ?? "none"}`,
+        `embedding response shape: expected ${texts.length} vectors, got ${json?.results?.length ?? "none"}`,
       );
     }
 

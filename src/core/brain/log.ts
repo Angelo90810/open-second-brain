@@ -62,7 +62,7 @@ import {
   validateIsoDate,
 } from "./paths.ts";
 import { WRITE_LANE } from "../store/freeze-gate.ts";
-import { isValidDeviceId } from "../config.ts";
+import { isValidDeviceId } from "../paths/index.ts";
 import { listShardedFiles, resolveAppendShardId } from "./ledger-shards.ts";
 import { isDualWriteEnabled, type DualWriteRecord } from "../store/dual-write.ts";
 import { routeWrite, type StoreWriteError } from "../store/store-write.ts";
@@ -72,9 +72,10 @@ import { logEventRecord } from "../store/dual-write-records.ts";
 import { operationPrivacy, type PrivacyVerdict } from "../store/operation-privacy.ts";
 import { logRefsNamePrivatePage } from "../store/reference-privacy.ts";
 import { ORIGIN_CHANNEL_FIELD, originChannelStamp } from "../origin-channel.ts";
-import { BRAIN_LOG_EVENT_KIND, BRAIN_LOG_EVENT_KIND_SET, type BrainLogEventKind } from "./types.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../paths/index.ts";
+import { BRAIN_LOG_EVENT_KIND_SET, type BrainLogEventKind } from "./types.ts";
 import { PREF_ID_PREFIX } from "./wikilink.ts";
-import { VaultUnexaminableError } from "../vault-unexaminable.ts";
+import { VaultUnexaminableError } from "../fs/index.ts";
 import { configuredStore } from "../store/read/store-entities.ts";
 import { isoSecondAt } from "../paths/index.ts";
 
@@ -591,6 +592,14 @@ function requireLegacyVault(vault: string | null): string {
   return vault;
 }
 
+/** Marks the error of an append whose JSONL row stands: only the day page lacks the event. */
+const ENTRY_LOGGED = "entryLogged";
+
+/** Whether the append that threw `error` had written its entry, all but the Markdown day page. */
+export function isEntryLogged(error: unknown): boolean {
+  return error instanceof Error && ENTRY_LOGGED in error;
+}
+
 /**
  * The legacy append (unswitched machines): one JSONL row with its hash
  * chain link and one Markdown block, under the log directory lock.
@@ -650,7 +659,12 @@ function appendLegacyLogEvent(
     // same bytes the former whole-file rewrite produced; the block always
     // ends in a newline, so the file always does too.
     const block = renderEventBlock(diskEvent, ts.hms);
-    appendSeparated(path, block, "\n\n", renderFileHeader(ts.date) + "\n" + block);
+    try {
+      appendSeparated(path, block, "\n\n", renderFileHeader(ts.date) + "\n" + block);
+    } catch (error) {
+      if (error instanceof Error) Object.assign(error, { [ENTRY_LOGGED]: true });
+      throw error;
+    }
   } finally {
     release();
   }

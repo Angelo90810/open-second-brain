@@ -1,9 +1,13 @@
 import { defaultConfigPath } from "../../../core/config.ts";
-import { captureReportDelta, renderReportDelta } from "../../../core/brain/report-snapshot.ts";
+import {
+  captureReportDelta,
+  renderReportDelta,
+} from "../../../core/brain/temporal/report-snapshot.ts";
 import { buildTimelineIndex } from "../../../core/brain/temporal/build-index.ts";
 import { buildWeeklySynthesis, weeklyBoard } from "../../../core/brain/temporal/weekly-brief.ts";
 import { loadTemporalConfigSafe } from "../../../core/brain/policy/config-exports.ts";
-import { CliError, brainVerbContext, localTimeFields, parse } from "../helpers.ts";
+import { CliError } from "../../argparse.ts";
+import { brainVerbContext, localTimeFields, parse } from "../helpers.ts";
 
 const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -20,6 +24,8 @@ const counts = (by: Readonly<Record<string, number>>): string =>
  * `--week-end` to today UTC.
  */
 export async function cmdBrainWeekly(argv: string[]): Promise<number> {
+  const { openMaintenance } = await import("../../../core/maintenance/index.ts");
+  const { boardStoreSource } = await openMaintenance().boardStore();
   const { flags } = parse(argv, {
     vault: { type: "string" },
     "week-end": { type: "string" },
@@ -45,7 +51,11 @@ export async function cmdBrainWeekly(argv: string[]): Promise<number> {
     config ? { configPath: config } : {},
   );
   // The board field after the snapshot, never in it (task-board WP11, design L4.1); the shell is local.
-  const board = weeklyBoard(vault, { windowStart: synth.windowStart, windowEnd: synth.windowEnd });
+  const board = weeklyBoard(vault, {
+    windowStart: synth.windowStart,
+    windowEnd: synth.windowEnd,
+    source: await boardStoreSource(config),
+  });
   if (flags["json"]) {
     process.stdout.write(
       JSON.stringify(

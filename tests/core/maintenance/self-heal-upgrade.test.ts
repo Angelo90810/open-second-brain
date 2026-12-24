@@ -18,7 +18,7 @@ import { bootstrapBrain } from "../../../src/core/install/init.ts";
 import { listMetrics } from "../../../src/core/audit/metrics.ts";
 import { brainDirs, brainManualPath } from "../../../src/core/brain/paths.ts";
 import * as upgradeModule from "../../../src/core/maintenance/upgrade.ts";
-import { planUpgrade } from "../../../src/core/maintenance/upgrade.ts";
+import { planUpgrade, runSelfHealUpgrade } from "../../helpers/upgrade.ts";
 import { atomicWriteFileSync } from "../../../src/core/fs-atomic.ts";
 import {
   holdMigrationGate,
@@ -29,7 +29,6 @@ import * as gateModule from "../../../src/core/migration-gate.ts";
 import { treeSnapshot } from "../../helpers/vault-digest.ts";
 import { ensureVaultCurrent, SELF_HEAL_UPGRADE_SPAWN } from "../../helpers/ensure-current.ts";
 import {
-  runSelfHealUpgrade,
   SELF_HEAL_UPGRADE_OUTCOME,
   SELF_HEAL_UPGRADE_SURFACE,
 } from "../../../src/core/maintenance/self-heal-upgrade.ts";
@@ -52,12 +51,13 @@ import { pinHome } from "../../helpers/temp-dir.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
-
-// The doctor's `cli_launcher` check reads the bin folder of the home HOME names.
-pinHome("o2b-self-heal-home-");
+import { migrationSite } from "../../helpers/store-migration-site.ts";
 
 // Tests here spawn processes; see tests/helpers/cli-timeout.ts.
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
+
+// The doctor's `cli_launcher` check reads the bin folder of the home HOME names.
+pinHome("o2b-self-heal-home-");
 
 const HOUR = 60 * 60_000;
 const T0 = new Date("2026-09-28T10:00:00.000Z");
@@ -97,7 +97,7 @@ afterEach(async () => {
 async function waitForWorker(budgetMs = 60_000): Promise<void> {
   const deadline = Date.now() + budgetMs;
   const ended = (): boolean =>
-    upgradeRows().length > 0 && !existsSync(selfHealUpgradeLockPath(vault));
+    upgradeRows().length > 0 && !existsSync(selfHealUpgradeLockPath(vault, migrationSite()));
   while (!ended() && Date.now() < deadline) {
     // Nothing in-process holds the detached worker; looking again is the
     // only way to learn it ended.
@@ -105,7 +105,8 @@ async function waitForWorker(budgetMs = 60_000): Promise<void> {
     await Bun.sleep(50);
   }
   if (upgradeRows().length === 0) throw new Error("worker recorded no outcome");
-  if (existsSync(selfHealUpgradeLockPath(vault))) throw new Error("worker never released its lock");
+  if (existsSync(selfHealUpgradeLockPath(vault, migrationSite())))
+    throw new Error("worker never released its lock");
 }
 
 function makeManualStale(): void {
@@ -134,7 +135,7 @@ describe("a failed automatic upgrade", () => {
     const run = runSelfHealUpgrade(vault, { now: T0 });
 
     expect(run.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.failed);
-    const failure = readSelfHealUpgradeFailure(vault);
+    const failure = readSelfHealUpgradeFailure(vault, migrationSite());
     expect(failure).not.toBeNull();
     expect(failure!.failedAt).toBe(T0.toISOString());
     expect(failure!.error).toContain(".snapshots");
@@ -155,7 +156,7 @@ describe("a failed automatic upgrade", () => {
     const again = runSelfHealUpgrade(vault, { now: new Date(T0.getTime() + HOUR / 2) });
 
     expect(again.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.backoff);
-    expect(readSelfHealUpgradeFailure(vault)!.consecutiveFailures).toBe(1);
+    expect(readSelfHealUpgradeFailure(vault, migrationSite())!.consecutiveFailures).toBe(1);
     expect(upgradeRows()).toHaveLength(1);
   });
 
@@ -168,7 +169,7 @@ describe("a failed automatic upgrade", () => {
     const again = runSelfHealUpgrade(vault, { now: later });
 
     expect(again.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.failed);
-    const failure = readSelfHealUpgradeFailure(vault)!;
+    const failure = readSelfHealUpgradeFailure(vault, migrationSite())!;
     expect(failure.consecutiveFailures).toBe(2);
     expect(failure.retryAfter).toBe(new Date(later.getTime() + 2 * HOUR).toISOString());
   });
@@ -183,7 +184,7 @@ describe("a failed automatic upgrade", () => {
 
     expect(again.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.applied);
     expect(again.filesUpdated).toEqual(["Brain/_BRAIN.md"]);
-    expect(readSelfHealUpgradeFailure(vault)).toBeNull();
+    expect(readSelfHealUpgradeFailure(vault, migrationSite())).toBeNull();
     expect(planUpgrade(vault).pending).toBe(0);
   });
 });
@@ -204,7 +205,7 @@ describe("a migration holding the gate", () => {
       const run = runSelfHealUpgrade(vault, { now: T0 });
       expect(run.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.running);
       expect(treeSnapshot(vault, { mtime: true })).toEqual(before);
-      expect(readSelfHealUpgradeFailure(vault)).toBeNull();
+      expect(readSelfHealUpgradeFailure(vault, migrationSite())).toBeNull();
       expect(upgradeRows()).toEqual([]);
     } finally {
       releaseMigrationGate(vault, "migrate-run");
@@ -222,7 +223,7 @@ describe("a gate closed between the upgrade's own check and its lock claim", () 
     try {
       const run = runSelfHealUpgrade(vault, { now: T0 });
       expect(run.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.running);
-      expect(readSelfHealUpgradeFailure(vault)).toBeNull();
+      expect(readSelfHealUpgradeFailure(vault, migrationSite())).toBeNull();
     } finally {
       check.mockRestore();
       releaseMigrationGate(vault, "migrate-run");
@@ -282,7 +283,7 @@ describe("a migration whose holder is gone", () => {
       expect(run.error).toContain("stopped without finishing");
       expect(run.error).toContain("--resume");
       expect(treeSnapshot(vault, { mtime: true })).toEqual(before);
-      expect(readSelfHealUpgradeFailure(vault)).toBeNull();
+      expect(readSelfHealUpgradeFailure(vault, migrationSite())).toBeNull();
     } finally {
       rmSync(migrationGatePath(), { force: true });
     }
@@ -338,7 +339,7 @@ describe("the worker lock", () => {
     } finally {
       releaseSelfHealUpgradeLock(vault, token!);
     }
-    expect(existsSync(selfHealUpgradeLockPath(vault))).toBe(false);
+    expect(existsSync(selfHealUpgradeLockPath(vault, migrationSite()))).toBe(false);
   });
 
   test("a claim older than the staleness ceiling is taken over", () => {
@@ -388,7 +389,7 @@ describe("ensureVaultCurrent in the background", () => {
     });
 
     expect(r.brainUpgradeSpawn).toBe(SELF_HEAL_UPGRADE_SPAWN.skippedBackoff);
-    expect(existsSync(selfHealUpgradeLockPath(vault))).toBe(false);
+    expect(existsSync(selfHealUpgradeLockPath(vault, migrationSite()))).toBe(false);
   });
 });
 
@@ -465,7 +466,7 @@ describe("operator surfaces after a failure", () => {
     );
 
     expect(r.returncode).toBe(0);
-    expect(readSelfHealUpgradeFailure(vault)).toBeNull();
+    expect(readSelfHealUpgradeFailure(vault, migrationSite())).toBeNull();
     expect(planUpgrade(vault).pending).toBe(0);
   });
 });
@@ -478,8 +479,8 @@ describe("a vault removed while the worker runs", () => {
 
   test("between the plan and the rewrite: nothing is written, no directory recreated", () => {
     makeManualStale();
-    const spy = spyOn(upgradeModule, "planUpgrade").mockImplementationOnce((v) => {
-      const plan = realPlan(v);
+    const spy = spyOn(upgradeModule, "planUpgrade").mockImplementationOnce((...args) => {
+      const plan = realPlan(...args);
       rmSync(vault, { recursive: true, force: true });
       return plan;
     });
@@ -545,7 +546,9 @@ describe("a vault removed while the worker runs", () => {
       const run = runSelfHealUpgrade(vault, { now: T0 });
 
       expect(run.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.failed);
-      expect(readSelfHealUpgradeFailure(vault)!.error).toBe("plan failed for another reason");
+      expect(readSelfHealUpgradeFailure(vault, migrationSite())!.error).toBe(
+        "plan failed for another reason",
+      );
       expect(upgradeRows().map((r) => r["outcome"])).toEqual([SELF_HEAL_UPGRADE_OUTCOME.failed]);
     } finally {
       spy.mockRestore();
@@ -558,8 +561,8 @@ describe("the worker applies the plan it computed", () => {
     makeManualStale();
     const realPlan = upgradeModule.planUpgrade;
     const plans: upgradeModule.UpgradePlan[] = [];
-    const planSpy = spyOn(upgradeModule, "planUpgrade").mockImplementation((v) => {
-      const plan = realPlan(v);
+    const planSpy = spyOn(upgradeModule, "planUpgrade").mockImplementation((...args) => {
+      const plan = realPlan(...args);
       plans.push(plan);
       return plan;
     });
@@ -580,8 +583,8 @@ describe("the worker applies the plan it computed", () => {
   test("a drift between its plan and its apply is recorded as a failure, the edit kept", () => {
     makeManualStale();
     const realPlan = upgradeModule.planUpgrade;
-    const spy = spyOn(upgradeModule, "planUpgrade").mockImplementationOnce((v) => {
-      const plan = realPlan(v);
+    const spy = spyOn(upgradeModule, "planUpgrade").mockImplementationOnce((...args) => {
+      const plan = realPlan(...args);
       writeFileSync(brainManualPath(vault), "hand edit after the plan\n");
       return plan;
     });
@@ -591,7 +594,9 @@ describe("the worker applies the plan it computed", () => {
       expect(run.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.failed);
       expect(run.error).toContain("Brain/_BRAIN.md");
       expect(readFileSync(brainManualPath(vault), "utf8")).toBe("hand edit after the plan\n");
-      expect(readSelfHealUpgradeFailure(vault)!.pending).toEqual(["Brain/_BRAIN.md"]);
+      expect(readSelfHealUpgradeFailure(vault, migrationSite())!.pending).toEqual([
+        "Brain/_BRAIN.md",
+      ]);
     } finally {
       spy.mockRestore();
     }
@@ -611,7 +616,7 @@ async function deadPid(): Promise<number> {
 
 /** A claim file as a release writes it, or as sync brought it from another machine. */
 function plantClaim(text: string): void {
-  const path = selfHealUpgradeLockPath(vault);
+  const path = selfHealUpgradeLockPath(vault, migrationSite());
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 }
@@ -631,19 +636,22 @@ describe("the worker lock in a vault the file sync shares", () => {
     // Its pid is alive here only by chance: this test process.
     plantClaim(claimRecord({ pid: process.pid, host: "another-machine", worker: true }));
 
-    expect(readSelfHealUpgradeLock(vault, new Date())).toMatchObject({
+    expect(readSelfHealUpgradeLock(vault, migrationSite(), new Date())).toMatchObject({
       kind: "other-device",
       held: false,
     });
     makeManualStale();
     expect(runSelfHealUpgrade(vault).outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.applied);
-    expect(existsSync(selfHealUpgradeLockPath(vault))).toBe(false);
+    expect(existsSync(selfHealUpgradeLockPath(vault, migrationSite()))).toBe(false);
   });
 
   test("a claim of this machine whose process is gone holds nothing", async () => {
     plantClaim(claimRecord({ pid: await deadPid(), worker: true }));
 
-    expect(readSelfHealUpgradeLock(vault, new Date())).toMatchObject({ kind: "gone", held: false });
+    expect(readSelfHealUpgradeLock(vault, migrationSite(), new Date())).toMatchObject({
+      kind: "gone",
+      held: false,
+    });
     const token = claimSelfHealUpgradeLock(vault, new Date());
     expect(token).not.toBeNull();
     releaseSelfHealUpgradeLock(vault, token!);
@@ -653,31 +661,38 @@ describe("the worker lock in a vault the file sync shares", () => {
     // The start that claimed has exited; the worker has not stamped yet.
     plantClaim(claimRecord({ pid: await deadPid(), worker: false }));
 
-    expect(readSelfHealUpgradeLock(vault, new Date()).held).toBe(true);
+    expect(readSelfHealUpgradeLock(vault, migrationSite(), new Date()).held).toBe(true);
     const late = new Date(Date.now() + SELF_HEAL_UPGRADE_HANDOVER_GRACE_MS + 5_000);
-    expect(readSelfHealUpgradeLock(vault, late)).toMatchObject({ kind: "gone", held: false });
-    rmSync(selfHealUpgradeLockPath(vault));
+    expect(readSelfHealUpgradeLock(vault, migrationSite(), late)).toMatchObject({
+      kind: "gone",
+      held: false,
+    });
+    rmSync(selfHealUpgradeLockPath(vault, migrationSite()));
   });
 
   test("the worker a claim was handed to stamps itself as its holder", () => {
     makeManualStale();
     const token = claimSelfHealUpgradeLock(vault, new Date(), { handed: true });
     expect(token).not.toBeNull();
-    expect(JSON.parse(readFileSync(selfHealUpgradeLockPath(vault), "utf8")).worker).toBe(false);
+    expect(
+      JSON.parse(readFileSync(selfHealUpgradeLockPath(vault, migrationSite()), "utf8")).worker,
+    ).toBe(false);
 
     expect(runSelfHealUpgrade(vault, { lockToken: token! }).outcome).toBe(
       SELF_HEAL_UPGRADE_OUTCOME.applied,
     );
-    const stamped = JSON.parse(readFileSync(selfHealUpgradeLockPath(vault), "utf8"));
+    const stamped = JSON.parse(
+      readFileSync(selfHealUpgradeLockPath(vault, migrationSite()), "utf8"),
+    );
     expect([stamped.token, stamped.pid, stamped.worker]).toEqual([token, process.pid, true]);
     releaseSelfHealUpgradeLock(vault, token!);
   });
 
   test("a claim that is there but cannot be read is held, never taken over as absent", () => {
     // A directory where the claim file belongs: the stat succeeds, the read fails.
-    mkdirSync(selfHealUpgradeLockPath(vault), { recursive: true });
+    mkdirSync(selfHealUpgradeLockPath(vault, migrationSite()), { recursive: true });
 
-    expect(readSelfHealUpgradeLock(vault, new Date())).toMatchObject({
+    expect(readSelfHealUpgradeLock(vault, migrationSite(), new Date())).toMatchObject({
       kind: "unknown",
       held: true,
     });
@@ -685,8 +700,11 @@ describe("the worker lock in a vault the file sync shares", () => {
     // Past the staleness ceiling it is stale, as a bare token is: an hour-old
     // claim nobody can attribute never blocks the upgrade for good.
     const later = new Date(Date.now() + 2 * HOUR);
-    expect(readSelfHealUpgradeLock(vault, later)).toMatchObject({ kind: "unknown", held: false });
-    rmSync(selfHealUpgradeLockPath(vault), { recursive: true });
+    expect(readSelfHealUpgradeLock(vault, migrationSite(), later)).toMatchObject({
+      kind: "unknown",
+      held: false,
+    });
+    rmSync(selfHealUpgradeLockPath(vault, migrationSite()), { recursive: true });
   });
 
   test("a worker that cannot stamp its handed claim upgrades nothing and leaves it retryable", () => {
@@ -701,7 +719,7 @@ describe("the worker lock in a vault the file sync shares", () => {
 
       expect(run.outcome).toBe(SELF_HEAL_UPGRADE_OUTCOME.running);
       expect(planUpgrade(vault).pending).toBe(1);
-      expect(readSelfHealUpgradeFailure(vault)).toBeNull();
+      expect(readSelfHealUpgradeFailure(vault, migrationSite())).toBeNull();
     } finally {
       refused.mockRestore();
       releaseSelfHealUpgradeLock(vault, token!);
@@ -711,7 +729,7 @@ describe("the worker lock in a vault the file sync shares", () => {
   test("a live process's claim past the ceiling is said to run, and to be taken over", () => {
     // This test process is alive; its claim is two hours old.
     plantClaim(claimRecord({ pid: process.pid, worker: true }));
-    const holder = readSelfHealUpgradeLock(vault, new Date(Date.now() + 2 * HOUR));
+    const holder = readSelfHealUpgradeLock(vault, migrationSite(), new Date(Date.now() + 2 * HOUR));
     expect(holder).toMatchObject({ kind: "stale", held: false });
 
     const advice = selfHealUpgradeLockAdvice(holder);
@@ -721,14 +739,14 @@ describe("the worker lock in a vault the file sync shares", () => {
     );
     expect(advice).toContain("do not remove the file while it runs");
     expect(advice).not.toContain("holds nothing");
-    rmSync(selfHealUpgradeLockPath(vault));
+    rmSync(selfHealUpgradeLockPath(vault, migrationSite()));
   });
 
   test("a lock whose age cannot be read promises no expiry, and says to check access", () => {
     const base = {
       kind: "unknown" as const,
       held: true,
-      path: selfHealUpgradeLockPath(vault),
+      path: selfHealUpgradeLockPath(vault, migrationSite()),
       pid: null,
       host: null,
       since: null,
@@ -746,11 +764,13 @@ describe("the worker lock in a vault the file sync shares", () => {
   test("an older release's bare token keeps the age rule it always had", () => {
     plantClaim("c".repeat(32));
 
-    expect(readSelfHealUpgradeLock(vault, new Date())).toMatchObject({
+    expect(readSelfHealUpgradeLock(vault, migrationSite(), new Date())).toMatchObject({
       kind: "unknown",
       held: true,
     });
-    expect(readSelfHealUpgradeLock(vault, new Date(Date.now() + 2 * HOUR)).held).toBe(false);
-    rmSync(selfHealUpgradeLockPath(vault));
+    expect(
+      readSelfHealUpgradeLock(vault, migrationSite(), new Date(Date.now() + 2 * HOUR)).held,
+    ).toBe(false);
+    rmSync(selfHealUpgradeLockPath(vault, migrationSite()));
   });
 });

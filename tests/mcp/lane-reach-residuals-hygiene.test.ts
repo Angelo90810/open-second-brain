@@ -36,7 +36,8 @@ import * as recompile from "../../src/core/brain/recompile.ts";
 import { storePreferenceEntry } from "../../src/core/rules/preference-store.ts";
 import { BRAIN_CONFIDENCE, BRAIN_PREFERENCE_STATUS } from "../../src/core/brain/types.ts";
 import { withPrivateWithheld } from "../../src/core/store/caller-reach.ts";
-import { laneEntryInPrivate, writeLaneText } from "../../src/core/store/lane-pages.ts";
+import { laneEntryInPrivate } from "../../src/core/store/lane-entry-store.ts";
+import { writeLaneText } from "../../src/core/store/lane-pages.ts";
 import { readPartition } from "../../src/core/store/state-digest.ts";
 import { makeLaneEnv, type LaneEnv } from "../core/lanes/fixtures/lane-env.ts";
 import {
@@ -51,7 +52,7 @@ import {
   server,
 } from "./lane-private-partition-reach-writes-fixture.ts";
 import { resolveDeviceId } from "../../src/core/config.ts";
-import { hygieneGate } from "../helpers/upkeep-ports.ts";
+import { hygieneGate, recompileOperations } from "../helpers/upkeep-ports.ts";
 
 const WITHHELD = "this entry cannot be written at this reach";
 const NOW = new Date("2026-11-20T10:00:00Z");
@@ -141,6 +142,7 @@ function applyAt(
       { selected: findings, excluded_review: [], unknown_ids: [] },
       {
         snapshotGate: hygieneGate(defaultConfigPath()),
+        ...recompileOperations,
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         resolveDeviceId,
@@ -389,14 +391,16 @@ describe("hygiene through the tool below local reach", () => {
     const e = env("refresh");
     const held = derivedPage(e, "Brain/research/zqhyg-held.md", "Notes/zqhyg-gone.md");
     derivedPage(e, "Brain/research/zqhyg-free.md", "Notes/zqhyg-gone.md");
-    // The raise arrives after the caller's plan was read and narrowed (the
-    // plan still lists the page), while the first entry's members are
-    // listed: from then on the page's winning record is held in `private`.
+    // The tool reads the plan twice, whole and as the caller may read it.
+    // The raise arrives after both, and after the narrowing (the plan still
+    // lists the page), while the first entry's members are listed: from then
+    // on the page's winning record is held in `private`. Only the whole
+    // reads are counted, and the second one is the listing.
     const plan = recompile.planRecompile;
     let reads = 0;
     const spy = spyOn(recompile, "planRecompile").mockImplementation((vault, options) => {
       const read = plan(vault, options);
-      reads += 1;
+      if (options.readable === undefined) reads += 1;
       if (reads === 2) {
         spy.mockRestore();
         raise(e, "research", "zqhyg-held", held);

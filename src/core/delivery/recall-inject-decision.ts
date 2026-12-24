@@ -32,23 +32,22 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { decisionModelModeFor } from "../decision-model/config.ts";
-import type { ResolvedDecisionModelConfig } from "../decision-model/config.ts";
-import type { DecisionProvider, DecisionResponse } from "../decision-model/contract.ts";
+import type { ResolvedDecisionModelConfig } from "../decision-model/index.ts";
+import type { DecisionProvider, DecisionResponse } from "../decision-model/index.ts";
 import { RECALL_INJECT_QUESTIONS } from "../decision-model/questions.ts";
 import { runDecision } from "../decision-model/run.ts";
 import { buildCandidateState, mayLeaveMachine } from "../decision-model/state.ts";
-import { remoteDenyVisibilityTokens } from "../graph/privacy-markers.ts";
 import { privateRegionTexts, stripPrivateRegions } from "../redactor.ts";
-import { readCachedFrontmatterEntry } from "../sources/provenance/reach-read.ts";
-import type { FrontmatterCache } from "../sources/provenance/reach-read.ts";
+import { sendableVisibility } from "../sources/provenance/reach-read.ts";
+import type { FrontmatterCache } from "../brain/artifact-ref-view.ts";
 import { LOCAL_ORIGIN } from "../paths/index.ts";
-import {
-  recallInjectFilterOutcome,
-  type RecallCandidate,
-  type RecallInjectFilter,
-  type RecallInjectFilterMode,
-  type RecallInjectFilterVerdict,
-} from "./recall-inject.ts";
+import { recallInjectFilterOutcome } from "./recall-inject.ts";
+import type {
+  RecallCandidate,
+  RecallInjectFilter,
+  RecallInjectFilterMode,
+  RecallInjectFilterVerdict,
+} from "../search/index.ts";
 import type { OwnerProtection } from "../brain/secrets/index.ts";
 import type { ResolveDecisionSecret } from "../decision-model/index.ts";
 
@@ -99,12 +98,7 @@ function defaultResolvePage(
   const cache: FrontmatterCache = new Map();
   return (note) => {
     if (!isActiveVaultNote(note)) return { visibility: null, privateRegions: null };
-    const entry = readCachedFrontmatterEntry(cache, vault, note.path);
-    // The tokens fold in an informal privacy marker's reservation
-    // (graph/privacy-markers.ts): a marker-only note resolves to no
-    // caller-scope token at all, and without the fold `mayLeaveMachine`
-    // would read it as public and send it.
-    const visibility = entry.unreadable ? null : remoteDenyVisibilityTokens(entry.meta);
+    const visibility = sendableVisibility(vault, note.path, cache);
     if (!mayLeaveMachine(visibility)) return { visibility, privateRegions: null };
     let privateRegions: ReadonlyArray<string> | null;
     try {

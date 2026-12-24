@@ -68,6 +68,7 @@ import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runti
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../helpers/diagnostic-host.ts";
 import { searchOperations } from "../../helpers/search-ports.ts";
 
 // A test here reads the whole source tree; see tests/helpers/source-scan-timeout.ts.
@@ -229,6 +230,7 @@ describe("blank-session-identity skips the sessionless-by-design kinds", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -271,6 +273,7 @@ describe("blank-session-identity runs in the pass", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -291,6 +294,7 @@ describe("blank-session-identity runs in the pass", () => {
         protectToOwner: restrictToOwner,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         configPath: defaultConfigPath(),
         env: process.env,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
@@ -382,10 +386,10 @@ const KIND_WRITERS: ReadonlyArray<{
   {
     kind: "generation_report",
     sessionScoped: false,
-    writers: ["core/brain/generation-reports.ts"],
+    writers: ["core/audit/generation-reports.ts"],
   },
   { kind: "ingest_dedup", sessionScoped: false, writers: ["core/audit/dedup-telemetry.ts"] },
-  { kind: "mcp_route_latency", sessionScoped: false, writers: ["core/brain/mcp-route-metrics.ts"] },
+  { kind: "mcp_route_latency", sessionScoped: false, writers: ["core/audit/mcp-route-metrics.ts"] },
   { kind: "token_impact", sessionScoped: false, writers: ["core/audit/token-impact.ts"] },
   {
     kind: "token_impact_outcome",
@@ -410,7 +414,7 @@ const KIND_WRITERS: ReadonlyArray<{
     sessionScoped: false,
     writers: [
       "core/audit/continuity/store.ts",
-      "core/brain/document-retire.ts",
+      "core/snapshots/document-retire.ts",
       "core/sources/source-cleanup.ts",
       "core/brain/portability/knowledge-pack.ts",
     ],

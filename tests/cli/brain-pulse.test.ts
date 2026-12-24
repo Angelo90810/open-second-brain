@@ -25,7 +25,7 @@ import { STORE_ROOT_ENV } from "../../src/core/store/constants.ts";
 import { readStreamRecords } from "../../src/core/store/read/stream-read.ts";
 import { listShards } from "../../src/core/store/shard-list.ts";
 import { openStore } from "../../src/core/store/store-open.ts";
-import { partitionDir } from "../../src/core/store/store-paths.ts";
+import { partitionDir } from "../../src/core/store-engine/index.ts";
 import { CLI_SPAWN_BUDGET_MS } from "../helpers/cli-timeout.ts";
 import { CHMOD_CANNOT_DENY } from "../helpers/platform.ts";
 import { runCli } from "../helpers/run-cli.ts";
@@ -38,7 +38,7 @@ import {
 } from "../core/pulse/fixtures/foreign-item.ts";
 import { commandLine, writeMachineConfig } from "../core/pulse/fixtures/trigger.ts";
 import { repoProject } from "../core/pulse/fixtures/project.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../helpers/pulse-operations.ts";
 
 setDefaultTimeout(CLI_SPAWN_BUDGET_MS);
 

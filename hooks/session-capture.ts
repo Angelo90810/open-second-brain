@@ -39,7 +39,6 @@
  * inline too (the pre-1.58.1 behaviour).
  */
 
-import { permissionWarningSinkFor } from "../src/core/runtime/permission-warnings.ts";
 import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -53,7 +52,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { defaultConfigPath, resolveAgentName } from "../src/core/config.ts";
+import { defaultConfigPath, readDeviceId, resolveAgentName } from "../src/core/config.ts";
 import { selfCommand, spawnSelfDetached } from "../src/core/maintenance/o2b-command.ts";
 import {
   type CaptureMarkersPort,
@@ -90,8 +89,8 @@ import {
   searchConfigOperations,
 } from "./lib/hook-vault.ts";
 import { armHookLockWait, hookLockClassOf } from "./lib/lock-wait.ts";
-import { restrictToOwner } from "../src/core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../src/core/runtime/platform-dirs.ts";
+import { restrictToOwner, loadPermissionWarnings } from "../src/core/runtime/index.ts";
+import { processDirsEnv } from "../src/core/runtime/index.ts";
 
 const DEFERRED_FLAG = "--deferred";
 const ANTICIPATE_FLAG = "--anticipate";
@@ -268,6 +267,7 @@ async function capture(
   safeguard: Safeguard,
   deferRefresh?: AnticipatoryRefreshHandoff,
 ): Promise<void> {
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   // Normalize grok's camelCase payload to the internal snake_case shape so the
   // lifecycle capture reads the same fields it does for Claude Code and Codex.
   const { openPolicy } = await import("../src/core/brain/policy/index.ts");
@@ -278,6 +278,7 @@ async function capture(
       policy,
       stampReads: await packStampOperations(),
       platformDirsEnv: processDirsEnv(),
+      readDeviceId,
       warn: permissionWarningSinkFor(vault),
       protectToOwner: restrictToOwner,
       agent: resolveAgentName(),

@@ -23,18 +23,20 @@
  */
 
 import { originFields, type RecordOrigin } from "../../brain/record-origin.ts";
-import { normalizeAgentArgument } from "../../agent-identity.ts";
+import { normalizeAgentArgument } from "../../paths/index.ts";
 import { resolveAgentName } from "../../config.ts";
 import { sanitiseTextField } from "../../redactor.ts";
 import {
+  keepHeldFieldsInText,
   claimedTitleSlot,
   locateTitledPage,
-  titleSlug,
   type TitledPageLocation,
   type TitledPageLookup,
 } from "../../vault.ts";
+import { titleSlug } from "../../text/index.ts";
 import { appendLogEvent } from "../../brain/log.ts";
-import { addObligation, ObligationError, obligationSlotPlan } from "../obligations.ts";
+import { addObligation, obligationSlotPlan } from "../obligations.ts";
+import { ObligationError } from "../obligation-occurrence.ts";
 import {
   decisionPath,
   decisionsDir,
@@ -44,8 +46,9 @@ import {
 } from "../../brain/paths.ts";
 import { BRAIN_DECISIONS_REL } from "../../brain/path-constants.ts";
 import { DECISION_SIMILARITY_THRESHOLD, jaccard, tokenise } from "../../text/index.ts";
-import { isoSecond } from "../../brain/time.ts";
-import { BRAIN_LOG_EVENT_KIND, type BrainCommitmentTier } from "../../brain/types.ts";
+import { isoSecond } from "../../paths/index.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../paths/index.ts";
+import type { BrainCommitmentTier } from "../../brain/types.ts";
 import { readCommitmentTier, validateCommitmentTier } from "../../rules/commitment.ts";
 import {
   appendDecisionChangeReceipt,
@@ -59,6 +62,7 @@ import {
   laneStems,
   listLaneFiles,
   parseLanePage,
+  rewriteLaneText,
   writeLaneText,
 } from "../../store/lane-pages.ts";
 import { assertCreateMatchAtReach, assertLaneWriteAtReach } from "../../store/lane-reach-guard.ts";
@@ -80,8 +84,6 @@ const TITLE_MAX_LEN = 200;
  * obligation does not re-fire for a year.
  */
 export const DECISION_REVIEW_CADENCE = "yearly";
-/** Default jaccard floor for {@link findSimilarDecisions} (declared with `jaccard` in `../similarity.ts`). */
-export { DECISION_SIMILARITY_THRESHOLD } from "../../text/index.ts";
 /** Prefix applied to the review-obligation title. */
 const REVIEW_OBLIGATION_TITLE_PREFIX = "Review decision:";
 /** Inclusive lower bound of a decision rating (B2). */
@@ -184,6 +186,11 @@ export interface RecordDecisionInput {
    * it.
    */
   readonly readable?: (rel: string) => boolean;
+  /**
+   * The reservation of the record the decision comes from: written on the
+   * page and on its review obligation, whose title repeats the decision's.
+   */
+  readonly visibility?: ReadonlyArray<string>;
 }
 
 export interface RecordDecisionResult {
@@ -482,6 +489,7 @@ export function ensureReviewObligation(
     agent: string;
     now?: Date;
     readable?: DecisionReadOptions["readable"];
+    visibility?: ReadonlyArray<string>;
   },
 ): { slug: string; created: boolean } {
   // Vault-identity write guard (context-integrity-gates, Unit J).
@@ -497,6 +505,7 @@ export function ensureReviewObligation(
     slot: plan.slug,
     ...(input.now !== undefined ? { now: input.now } : {}),
     ...(input.readable !== undefined ? { readable: input.readable } : {}),
+    ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
   });
   return { slug: page.slug, created: true };
 }
@@ -603,8 +612,13 @@ export function recordDecision(vault: string, input: RecordDecisionInput): Recor
     reviewPlan === null || reviewPlan.existing ? [] : [obligationPath(vault, reviewPlan.slug)];
   assertLaneWriteAtReach(vault, [path, ...reviewPath]);
   // The review obligation carries the title: the decision's partition (design D12).
-  const placedPrivate = laneTextLandsPrivate(vault, path, render(record));
-  writeLaneText(vault, path, render(record));
+  const visibility = input.visibility ?? [];
+  const text =
+    visibility.length > 0
+      ? keepHeldFieldsInText({ visibility: [...visibility] }, render(record))
+      : render(record);
+  const placedPrivate = laneTextLandsPrivate(vault, path, text);
+  writeLaneText(vault, path, text);
 
   const review =
     reviewDate === null
@@ -616,6 +630,7 @@ export function recordDecision(vault: string, input: RecordDecisionInput): Recor
             agent,
             now,
             ...(input.readable !== undefined ? { readable: input.readable } : {}),
+            ...(visibility.length > 0 ? { visibility } : {}),
           }),
         );
 
@@ -681,7 +696,7 @@ export function backfillOutcome(vault: string, input: BackfillOutcomeInput): Dec
 
   const { path: _path, ...rest } = prior;
   const next: Omit<DecisionRecord, "path"> = { ...rest, outcome };
-  writeLaneText(vault, prior.path, render(next));
+  rewriteLaneText(vault, prior.path, render(next));
 
   appendLogEvent(vault, {
     timestamp: isoSecond(now),
@@ -732,7 +747,7 @@ export function updateRating(vault: string, input: UpdateRatingInput): DecisionR
 
   const { path: _path, ...rest } = prior;
   const next: Omit<DecisionRecord, "path"> = { ...rest, rating, rationale };
-  writeLaneText(vault, prior.path, render(next));
+  rewriteLaneText(vault, prior.path, render(next));
 
   appendLogEvent(vault, {
     timestamp: isoSecond(now),

@@ -18,20 +18,22 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { BRAIN_SIGNAL_SIGN } from "../../../../src/core/brain/types.ts";
+import { BRAIN_SIGNAL_SIGN } from "../../../../src/core/paths/index.ts";
 import {
-  closeThesis,
   detectStaleTheses,
   detectThesisGraveyard,
-  listTheses,
   monitorNotesAgainstTheses,
+  type ThesisForMonitor,
+} from "../../../../src/core/brain/doctor/health/thesis.ts";
+import {
+  closeThesis,
+  listTheses,
   recordThesis,
   recordThesisSupport,
   showThesis,
   ThesisError,
   updateThesis,
-  type ThesisForMonitor,
-} from "../../../../src/core/brain/doctor/health/thesis.ts";
+} from "../../../helpers/theses.ts";
 
 const NOW = new Date("2026-07-08T12:00:00Z");
 

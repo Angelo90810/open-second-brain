@@ -51,11 +51,13 @@ import {
   DENY_CONSULTED_LANES_CODE,
 } from "../../../src/core/brain/doctor/store-integrity.ts";
 import type { DoctorCheckContext, DoctorFindings } from "../../../src/core/brain/doctor/check.ts";
-import { WriteRefusedError, type WriteSubject } from "../../../src/core/rules/write-disposition.ts";
+import { WriteRefusedError } from "../../../src/core/paths/index.ts";
+import type { WriteSubject } from "../../../src/core/rules/index.ts";
 import { resolveMarkdownNeutralizeModeForProcess } from "../../../src/core/runtime/markdown-neutralize-mode.ts";
 import { restrictToOwner } from "../../../src/core/runtime/owner-acl.ts";
 import { processDirsEnv } from "../../../src/core/runtime/platform-dirs.ts";
 import { attestationIndexStamp } from "../../helpers/host-inputs.ts";
+import { diagnosticHost } from "../../helpers/diagnostic-host.ts";
 import { refuseDocumentDeny } from "../../../src/core/rules/write-disposition.ts";
 import { resolveAgentName } from "../../../src/core/config.ts";
 import { SOURCE_CLEANUP_EFFECTS } from "../../helpers/destructive-effects.ts";
@@ -353,6 +355,7 @@ describe("the schema-mutation lane owes the same consult", () => {
         policy: testRulePolicy,
         platformDirsEnv: processDirsEnv(),
         readIndexStamp: attestationIndexStamp,
+        host: diagnosticHost,
         protectToOwner: restrictToOwner,
         readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
         vault,
@@ -382,6 +385,7 @@ describe("the doctor reports the covered lanes", () => {
       policy: testRulePolicy,
       protectToOwner: restrictToOwner,
       readIndexStamp: attestationIndexStamp,
+      host: diagnosticHost,
       platformDirsEnv: processDirsEnv(),
       readMarkdownNeutralizeMode: resolveMarkdownNeutralizeModeForProcess,
       vault,

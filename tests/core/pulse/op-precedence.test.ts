@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { readPulseSnapshot, refreshPulse } from "../../../src/core/pulse/snapshot.ts";
 import { pulseSentence } from "../../../src/core/pulse/sentences.ts";
 import type { PulseChanges, PulseItemChange } from "../../../src/core/pulse/types.ts";
-import type { StoreRecord } from "../../../src/core/store/envelope.ts";
+import type { StoreRecord } from "../../../src/core/store-engine/index.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
 import {
@@ -38,7 +38,7 @@ import {
 } from "./fixtures/burst-board.ts";
 import { putRecords, type Machine } from "./fixtures/machines.ts";
 import { raiseRec, ref, renumberRec, transitionRec } from "./fixtures/records.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 const DEVICE = "dev-a";
 const stores: TestStore[] = [];

@@ -19,11 +19,13 @@ import {
   recallInjectAuditDetails,
   recallInjectFilterOutcome,
   recallInjectTelemetryMetadata,
-  type RecallCandidate,
-  type RecallInjectDecision,
-  type RecallInjectFilter,
-  type RecallRetriever,
 } from "../../../src/core/delivery/recall-inject.ts";
+import type {
+  RecallCandidate,
+  RecallInjectDecision,
+  RecallInjectFilter,
+  RecallRetriever,
+} from "../../../src/core/search/index.ts";
 import { createRecallInjectDecisionFilter } from "../../../src/core/delivery/recall-inject-decision.ts";
 import type { ResolvedDecisionModelConfig } from "../../../src/core/decision-model/config.ts";
 import { resolveDecisionModelConfig } from "../../../src/core/decision-model/config.ts";
@@ -37,7 +39,8 @@ import {
   buildRecallInjectUseReport,
   renderRecallInjectUseReport,
 } from "../../../src/core/decision-model/reports/recall-inject.ts";
-import { emitRecallTelemetry, RECALL_CHANNEL } from "../../../src/core/search/recall-telemetry.ts";
+import { emitRecallTelemetry } from "../../../src/core/search/recall-telemetry.ts";
+import { RECALL_CHANNEL } from "../../../src/core/audit/gate-telemetry.ts";
 import { FAKE_DECISION_KEY } from "../../helpers/fake-credentials.ts";
 import {
   activeDecisionConfig,
@@ -432,6 +435,32 @@ describe("recall_inject enforce", () => {
     const record = listDecisionModelCalls(vault)[0]!.payload;
     expect(record["note_paths"]).toEqual(["notes/a.md", "(withheld)", "notes/b.md"]);
     expect(record["withheld_count"]).toBe(1);
+  });
+
+  test("a tension page is withheld once one of its notes is reserved", async () => {
+    const vault = tempVault();
+    const one = join(vault, "notes", "one.md");
+    writeFileSync(one, "Text.\n");
+    writeFileSync(join(vault, "notes", "two.md"), "Text.\n");
+    writeFileSync(
+      join(vault, "notes", "a.md"),
+      "---\ntype: tension\nsubject_a: notes/one.md\nsubject_b: notes/two.md\n---\nText.\n",
+    );
+    const sent = async (): Promise<boolean> => {
+      const provider = new FakeDecisionProvider({ answer: answerBy({}) });
+      const filter = filterFor({
+        config: config(vault, "enforce"),
+        vault,
+        provider,
+        env: process.env,
+        resolveSecret: resolveNamedSecret,
+      });
+      await decide([note("a", 0.9), note("b", 0.8)], filter);
+      return allText(provider.requests).includes(NOTE_TEXT.a);
+    };
+    expect(await sent()).toBe(true);
+    writeFileSync(one, "---\nvisibility: [private]\n---\nText.\n");
+    expect(await sent()).toBe(false);
   });
 
   test("notes from another origin and every note private: nothing sent, today's brief", async () => {

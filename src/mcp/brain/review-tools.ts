@@ -10,27 +10,30 @@ import { defaultConfigPath } from "../../core/config.ts";
  * BRAIN_TOOLS surface.
  */
 
-import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
 import { resolveNearDuplicateRetireSiblingsEnabled } from "../../core/config.ts";
 import type { ResolvedSearchConfig } from "../../core/search/index.ts";
 import { buildTimelineIndex } from "../../core/brain/temporal/build-index.ts";
 import { findStaleEntries } from "../../core/brain/temporal/stale-watch.ts";
-import { loadTemporalConfigSafe } from "../../core/brain/policy/config-exports.ts";
+import { openSettingReads } from "../tool-contract.ts";
 import { buildIntentReview } from "../../core/brain/intent-review.ts";
-import { buildReviewCandidates } from "../../core/brain/review-candidates.ts";
-import { gatedOwnerScopeView } from "../../core/brain/owner-scope-view.ts";
+import { buildReviewCandidates } from "../../core/brain/temporal/review-candidates.ts";
+import { gatedOwnerScopeView } from "../../core/sources/owner-scope-view.ts";
 import { everyArtifactRefView, type ArtifactRefView } from "../../core/brain/artifact-ref-view.ts";
-import { reachView } from "../../core/brain/reach-view.ts";
+import { reachView } from "../../core/sources/reach-view.ts";
+import { logEntriesFor } from "./reach-events.ts";
 import { brainArtifactSlug } from "../../core/brain/wikilink.ts";
 import { OPERATION } from "../../core/brain/policy/index.ts";
-import type { ProgressSink } from "../../core/brain/progress.ts";
+import type { ProgressSink } from "../../core/answers/progress.ts";
 import { contextReach, type ServerContext, type ToolDefinition } from "../tool-contract.ts";
-import { vaultPathField } from "../../core/runtime/vault-path-field.ts";
 import { readableAtContextReachOrUndefined } from "./reach-readable.ts";
 import { coerceIsoDate } from "../coerce.ts";
 import { toolSafeguard } from "./shared.ts";
-import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import {
+  restrictToOwner,
+  loadPermissionWarnings,
+  loadVaultPathField,
+} from "../../core/runtime/index.ts";
+import { processDirsEnv } from "../../core/runtime/index.ts";
 import { searchConfigOperations } from "../rule-claims-operations.ts";
 
 /**
@@ -110,6 +113,7 @@ async function toolBrainReviewCandidates(
   args: Record<string, unknown>,
   onProgress?: ProgressSink,
 ): Promise<Record<string, unknown>> {
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   const nowDate = coerceIsoDate(args, "now");
   // Surprisal annotation (t_fddfe64a) is best-effort: a resolvable
   // search config adds novelty ranking, anything else degrades to the
@@ -258,16 +262,20 @@ async function toolBrainStaleScan(
   ctx: ServerContext,
   _args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+  const { vaultPathField } = await loadVaultPathField();
   void _args;
+  const { loadTemporalConfigSafe } = await openSettingReads();
   const cfg = loadTemporalConfigSafe(ctx.vault, defaultConfigPath());
   // Every stale row names its artifact by id, topic and vault-relative
   // path (a-label-is-not-a-boundary, U3). Log shards are named by date
   // and shared by construction, so they carry no ownership to read.
-  // Below local reach a private log event anchors no preference's age.
+  // Below local reach an event that is private, or names a private
+  // record, anchors no preference's age; at local reach every event does.
   const view = reviewView(ctx);
-  const index = buildTimelineIndex(ctx.vault, {
-    withholdsPrivate: view.withholdsPrivate === true,
-  });
+  const index = buildTimelineIndex(
+    ctx.vault,
+    view.withholdsPrivate === true ? logEntriesFor(view) : {},
+  );
   const report = findStaleEntries(index, ctx.vault, cfg);
   return {
     vault_path: vaultPathField(ctx),

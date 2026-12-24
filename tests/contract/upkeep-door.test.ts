@@ -9,7 +9,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-api";
 
 import { openUpkeep } from "../../src/core/upkeep/index.ts";
 import { UPKEEP_GROUPS, UPKEEP_TYPES } from "../helpers/upkeep-groups.ts";
@@ -19,7 +19,7 @@ setDefaultTimeout(60_000);
 const REPO = resolve(import.meta.dir, "..", "..");
 const ROOT = "src/core/upkeep/";
 const DOOR = `${ROOT}index.ts`;
-const MEMBER_COUNT = 65;
+const MEMBER_COUNT = 72;
 const sorted = (names: Iterable<string>): string[] => [...names].toSorted();
 const members = Object.values(UPKEEP_GROUPS).flatMap((files) => Object.values(files).flat());
 const openerTypes = [
@@ -32,30 +32,18 @@ const openerTypes = [
 
 const NO_ROOM = "the route has no room for the door and the opener";
 const DELIVERY = "a synchronous reader; ends when `core/delivery` is declared";
-const DOCTOR = "ends when the doctor receives the group from its caller";
 
 /** Every edge of a shipped file past the door, with its disposition. */
 const RECORDED: Readonly<Record<string, string>> = {
   "hooks/hygiene-digest.ts -> hygiene/scan.ts": NO_ROOM,
   "src/cli/brain/verbs/forget-source.ts -> governance/store-unreachable.ts": NO_ROOM,
-  "src/cli/brain/verbs/health-baseline.ts -> health-baseline.ts": NO_ROOM,
-  "src/cli/brain/verbs/recall-telemetry.ts -> dead-weight.ts": NO_ROOM,
   "src/cli/brain/verbs/storage.ts -> storage/forecast.ts": NO_ROOM,
-  "src/cli/brain/verbs/storage.ts -> storage/report.ts": NO_ROOM,
-  "src/cli/brain/verbs/watchdog.ts -> watchdog.ts": NO_ROOM,
-  "src/core/brain/doctor/payload-checks.ts -> payload-inventory.ts": DOCTOR,
-  "src/core/brain/doctor/run.ts -> stale-dependency.ts": DOCTOR,
-  "src/core/brain/doctor/stale-dependency-check.ts -> hygiene/stale-dependency-join.ts": DOCTOR,
-  "src/core/brain/doctor/storage-capacity.ts -> storage/forecast.ts": DOCTOR,
-  "src/core/brain/doctor/storage-capacity.ts -> storage/usage.ts": DOCTOR,
-  "src/core/brain/review-candidates.ts -> page-lint.ts": NO_ROOM,
+  "src/core/brain/temporal/review-candidates.ts -> page-lint.ts": NO_ROOM,
   "src/core/brain/session-recall.ts -> hygiene/session-recall-search.ts": NO_ROOM,
   "src/core/delivery/anticipatory-cache.ts -> hygiene/session-recall-search.ts": NO_ROOM,
   "src/core/delivery/digest-collect.ts -> lint-consolidate.ts": DELIVERY,
   "src/core/delivery/digest-collect.ts -> maintenance/collect.ts": DELIVERY,
   "src/core/delivery/digest.ts -> maintenance/collect.ts": DELIVERY,
-  "src/mcp/brain/recall-bench-tools.ts -> dead-weight.ts": NO_ROOM,
-  "src/mcp/resources-digest-readers.ts -> maintenance/collect.ts": DELIVERY,
 };
 
 function sourceOf(path: string): ts.SourceFile {
@@ -160,4 +148,20 @@ describe("the door of core/upkeep", () => {
       );
     expect(sorted(found)).toEqual(sorted(Object.keys(RECORDED)));
   });
+});
+
+test("a group chosen at run time gives the members of one group, in the type too", async () => {
+  const report: boolean = Bun.argv.length < 0;
+  const group = await openUpkeep().groups(report ? "storage" : "storageSizes", "watchdog");
+  // The group that was not chosen is not loaded, and the type does not promise it.
+  // @ts-expect-error a member of only one of the two groups
+  expect(group.buildStorageReport).toBeUndefined();
+  if (!("measureStorageUsage" in group)) throw new Error("the chosen group is not loaded");
+  expect(typeof group.measureStorageUsage).toBe("function");
+  // Two literal names give the members of both.
+  const both = await openUpkeep().groups("storage", "storageSizes");
+  expect([typeof both.buildStorageReport, typeof both.measureStorageUsage]).toEqual([
+    "function",
+    "function",
+  ]);
 });

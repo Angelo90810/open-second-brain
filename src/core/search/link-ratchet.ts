@@ -64,8 +64,10 @@ import { join } from "node:path";
 
 import { resolveSearchConfig, SEARCH_CONFIG_MEMBERS, searchConfigNeeds } from "./search-config.ts";
 import { indexVault } from "./indexer.ts";
-import { LAST_FULL_INDEX_AT_STATE_KEY, LAST_INDEXED_AT_STATE_KEY, Store } from "./store.ts";
-import { type SearchConfigOperations, SearchError, type ResolvedSearchConfig } from "./types.ts";
+import { LAST_FULL_INDEX_AT_STATE_KEY, LAST_INDEXED_AT_STATE_KEY } from "./store/state.ts";
+import { Store } from "./store.ts";
+import type { SearchConfigOperations, ResolvedSearchConfig } from "./types.ts";
+import { SearchError } from "./search-error.ts";
 import { walkVault, WALK_SCOPE_MEMBERS, type WalkScope } from "./walker.ts";
 import {
   MissingOperationError,
@@ -280,9 +282,10 @@ function countWalkedFiles(config: ResolvedSearchConfig, scope: WalkScope): numbe
  * Measure one vault root from scratch: copy it, index the copy from an
  * empty database with `force`, and count.
  *
- * The copy is not paranoia - `indexVault` appends a run record under
- * `<vault>/Brain/metrics/`, so measuring a subject in place would
- * mutate the tree being measured. The copy also removes any prior index
+ * The copy is not paranoia - an index run may write beside the pages it
+ * reads, so measuring a subject in place could mutate the tree being
+ * measured. The run keeps no metric: on a machine whose brain is a store
+ * it would land in that store, not under the copy. The copy also removes any prior index
  * state from the comparison, which is what makes two runs over an
  * unchanged subject agree.
  */
@@ -324,7 +327,7 @@ export async function measureVault(
       searchOperations,
       configPath,
     );
-    const stats = await indexVault(config, { force: true });
+    const stats = await indexVault(config, { force: true, recordMetric: false });
     if (stats.unchanged !== 0 || stats.deleted !== 0) {
       return unmeasurable(
         "index-incomplete",

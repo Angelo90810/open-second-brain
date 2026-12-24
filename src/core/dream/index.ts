@@ -15,6 +15,8 @@ export type {
   DreamStepGroup,
   DreamStagedGroup,
   DreamOwnerGroup,
+  DreamOwnerStepGroup,
+  DreamRegistryGroup,
   DreamCreationGroup,
   DreamRunGroup,
   DreamDayLookGroup,
@@ -25,6 +27,7 @@ export type {
   DreamQueueStatusGroup,
   DreamReplayStatusGroup,
   DreamAgentGroup,
+  DreamDiagnosticsGroup,
   DreamExecutorGroup,
   DreamExecutorsGroup,
 } from "./open.ts";

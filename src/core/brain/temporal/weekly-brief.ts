@@ -16,9 +16,8 @@
  * Task 7 in `plan.md`.
  */
 
-import { STORE_VAULT_DIR } from "../../store/constants.ts";
+import { STORE_VAULT_DIR } from "../../fs/index.ts";
 import { privateWithheld } from "../../store/caller-reach.ts";
-import type { StoreHandle } from "../../store/store-open.ts";
 import {
   BOARD_DONE_KIND,
   CARD_CLOSE_KIND,
@@ -27,19 +26,22 @@ import {
   HISTORY_ALIAS,
 } from "../../board/constants.ts";
 import { foldBoard } from "../../board/fold.ts";
+import type { BoardStoreChoice } from "../../board/index.ts";
 import {
   boardHeld,
   boardShardsUnread,
-  configuredBoardStore,
+  boardStoreOf,
+  boardTopicFoldOf,
   readBoardRecords,
+  requireBoardStoreChoice,
 } from "../../board/read.ts";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { extractWikilinkRichBodies, parseWikilinkRich } from "../wikilink.ts";
-import { isoSecond, MS_PER_DAY, msToWholeDays } from "./../time.ts";
+import { isoSecond, MS_PER_DAY, msToWholeDays } from "../../paths/index.ts";
 import type { BrainLogEventKind, ResolvedBrainTemporalConfig } from "./../types.ts";
-import { BRAIN_LOG_EVENT_KIND } from "./../types.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../paths/index.ts";
 import { selectEvents } from "./select-events.ts";
 import {
   collectSourcePointers,
@@ -95,15 +97,16 @@ export function weeklyBoard(
   options: {
     readonly windowStart: string;
     readonly windowEnd: string;
-    readonly store?: StoreHandle;
-  },
+  } & BoardStoreChoice,
 ): WeeklyBoardField | null {
+  requireBoardStoreChoice(options, "weeklyBoard");
   if (privateWithheld()) return null;
-  const store = options.store ?? configuredBoardStore();
+  const store = boardStoreOf(options);
   if (store === null || !boardHeld(store)) return null;
   void vault;
   const read = readBoardRecords(store);
   const fold = foldBoard(read.placed, {
+    foldTopics: boardTopicFoldOf(options),
     inboxExpiryDays: read.inboxExpiryDays,
     device: store.device,
   });

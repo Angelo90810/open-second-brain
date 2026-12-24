@@ -18,7 +18,7 @@ import { bootstrapBrain } from "../../src/core/install/init.ts";
 import { listLogDates, readLogDay } from "../../src/core/brain/log-jsonl.ts";
 import { resetVaultIdentityPins } from "../../src/core/brain/vault-identity.ts";
 import { atomicWriteFileSync } from "../../src/core/fs-atomic.ts";
-import { TRANSPORT_REACH } from "../../src/core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../src/core/paths/index.ts";
 import { HEALTH_TOOLS } from "../../src/mcp/brain/health-tools.ts";
 import { MCPServer } from "../../src/mcp/index.ts";
 import { JSONRPC_VERSION } from "../../src/core/serving/index.ts";
@@ -75,6 +75,18 @@ function repairEventBodies(vault: string): Array<Record<string, string>> {
 }
 
 describe("brain_doctor repair consent provenance", () => {
+  test("strict, which only reads, is refused together with apply and repairs nothing", async () => {
+    const { server, vault } = fixtureWithWalGap();
+    const res = (await server.handleRequest({
+      jsonrpc: JSONRPC_VERSION,
+      id: 6,
+      method: "tools/call",
+      params: { name: "brain_doctor", arguments: { strict: true, repair: true, apply: true } },
+    })) as RpcResponse;
+    expect(JSON.stringify(res)).toContain("cannot combine strict");
+    expect(repairEventBodies(vault)).toEqual([]);
+  });
+
   test("apply: true records caller-apply in the doctor-repair event body", async () => {
     const { server, vault } = fixtureWithWalGap();
     const res = (await server.handleRequest({

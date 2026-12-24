@@ -81,7 +81,7 @@ afterEach(() => {
 
 /** A finished traced run: its exit code, its output and the modules it resolved. */
 interface TracedRun {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
   /** Repo-relative POSIX paths of the modules the process resolved. */
@@ -178,6 +178,22 @@ describe("the entry answers without the CLI body", () => {
       expect(loaded(modules, "src/mcp/server.ts")).toEqual([]);
     });
   }
+
+  for (const args of [["--version"], ["version"]]) {
+    test(`o2b ${args.join(" ")} loads neither the command table nor the migration gate`, () => {
+      const modules = resolvedModules(args);
+      expect(loaded(modules, "src/cli/registrations/owners.ts")).toEqual([]);
+      expect(loaded(modules, "src/core/migration-gate.ts")).toEqual([]);
+    });
+  }
+
+  test("o2b --help loads the command table and not the migration gate", () => {
+    const help = resolvedModules(["--help"]);
+    expect(loaded(help, "src/cli/registrations/owners.ts")).toEqual([
+      "src/cli/registrations/owners.ts",
+    ]);
+    expect(loaded(help, "src/core/migration-gate.ts")).toEqual([]);
+  });
 
   test("o2b search --help does not load the search module either", () => {
     const modules = resolvedModules(["search", "--help"]);

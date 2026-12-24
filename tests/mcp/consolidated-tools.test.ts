@@ -11,12 +11,12 @@ import { defaultConfigPath } from "../../src/core/config.ts";
 import { testRulePolicy } from "../helpers/rule-policy.ts";
 import { processDirsEnv } from "../../src/core/runtime/platform-dirs.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { appendLogEvent } from "../../src/core/brain/log.ts";
-import { BRAIN_LOG_EVENT_KIND } from "../../src/core/brain/types.ts";
+import { BRAIN_LOG_EVENT_KIND } from "../../src/core/paths/index.ts";
 import { MCPServer, PROTOCOL_VERSION } from "../../src/mcp/index.ts";
 import { JSONRPC_VERSION } from "../../src/core/serving/index.ts";
 
@@ -178,6 +178,8 @@ describe("brain_analytics", () => {
   });
 
   test("view=dedup summarises the persisted exact-hash ingest dedup records", async () => {
+    mkdirSync(join(vault, "Daily"), { recursive: true });
+    writeFileSync(join(vault, "Daily/2026-07-01.md"), "Ingested.\n");
     emitIngestDedupReport(vault, {
       surface: "scan_inline",
       sources: [{ ref: "Daily/2026-07-01.md", exactDeduped: 3 }],

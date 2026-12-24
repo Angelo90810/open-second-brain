@@ -8,18 +8,16 @@ import { defaultConfigPath } from "../../core/config.ts";
  * BRAIN_TOOLS surface.
  */
 
-import { permissionWarningSinkFor } from "../../core/runtime/permission-warnings.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../core/maintenance/pulse-operations.ts";
-import { TRANSPORT_REACH } from "../../core/graph/transport-reach.ts";
+import { TRANSPORT_REACH } from "../../core/paths/index.ts";
 import { resolveAgentName } from "../../core/config.ts";
-import type { ProgressSink } from "../../core/brain/progress.ts";
+import type { ProgressSink } from "../../core/answers/progress.ts";
 import { toolSafeguard } from "./shared.ts";
-import { pageSlice } from "../../core/brain/offset-cursor.ts";
+import { pageSlice } from "../../core/answers/offset-cursor.ts";
 import { cursorOffsetArg, CURSOR_SCHEMA } from "./pagination.ts";
 import type { DailyWindow, LaneTaskId } from "../../core/upkeep/index.ts";
-import { BOARD_HOST } from "../../core/install/board-host.ts";
-import { collectBetweenSteps } from "../../core/runtime/collect-garbage.ts";
-import { o2bCommand } from "../../core/maintenance/o2b-command.ts";
+import { openMaintenance } from "../../core/maintenance/index.ts";
+import { openInstall } from "../../core/install/index.ts";
+import { collectBetweenSteps, loadPermissionWarnings } from "../../core/runtime/index.ts";
 import {
   LANE_TASKS,
   MAINTENANCE_BUSY_MINUTES,
@@ -30,7 +28,7 @@ import {
   CUSTOM_TASK_MAX,
 } from "../../core/paths/index.ts";
 import type { LaneTask } from "../../core/paths/index.ts";
-import { normalizeAgentArgument } from "../../core/agent-identity.ts";
+import { normalizeAgentArgument } from "../../core/paths/index.ts";
 import { coerceInt, coerceStrList, unknownOperationError } from "../coerce.ts";
 import { MCPError } from "../protocol.ts";
 import { INVALID_PARAMS } from "../../core/serving/index.ts";
@@ -38,12 +36,13 @@ import type { ServerContext, ToolDefinition } from "../tool-contract.ts";
 import { contextReach } from "../tool-contract.ts";
 import { MCP_PREVIEW_BUDGET } from "../preview-budget.ts";
 import { toolBrainLabels, toolBrainSecrets, toolBrainTiers } from "./admin-policy-tools.ts";
-import { callerEnv } from "../../core/runtime/connection-context.ts";
-import { restrictToOwner } from "../../core/runtime/owner-acl.ts";
-import { processDirsEnv } from "../../core/runtime/platform-dirs.ts";
+import { callerEnv } from "../../core/runtime/index.ts";
+import { restrictToOwner } from "../../core/runtime/index.ts";
+import { processDirsEnv } from "../../core/runtime/index.ts";
 import {
   customTaskSettings,
   laneTaskOperations,
+  loadTransitionImport,
   policyGroups,
   searchConfigOperations,
 } from "../rule-claims-operations.ts";
@@ -95,6 +94,11 @@ async function toolBrainMaintenance(
   args: Record<string, unknown>,
   onProgress?: ProgressSink,
 ): Promise<Record<string, unknown>> {
+  const { viewRenderPulse, viewRenderBoard, VIEW_PASS_HOST } = await openMaintenance().pulse();
+  const { o2bCommand } = await openMaintenance().programs();
+  const { boardStoreSource } = await openMaintenance().boardStore();
+  const { BOARD_HOST } = await openInstall().boardHost();
+  const { permissionWarningSinkFor } = await loadPermissionWarnings();
   const op = args["operation"];
   if (op !== "run" && op !== "status") {
     throw unknownOperationError("brain_maintenance: operation must be run|status");
@@ -149,6 +153,7 @@ async function toolBrainMaintenance(
   if (contextReach(ctx) !== TRANSPORT_REACH.local) {
     throw new MCPError(INVALID_PARAMS, MAINTENANCE_RUN_LOCAL_ONLY);
   }
+  await import("../../core/maintenance/board-dream-work.ts");
   const { buildLaneTasks, dreamPassHostAtStart, runMaintenance } = await upkeep.groups(
     "dreamSteps",
     "lane",
@@ -236,11 +241,16 @@ async function toolBrainMaintenance(
       env: callerEnv(),
       o2bCommand,
       boardHost: BOARD_HOST,
+      boardSource: await boardStoreSource(ctx.configPath ?? defaultConfigPath()),
       dreamHost: dreamPassHostAtStart(
         BOARD_HOST,
-        PULSE_VIEW_OPERATIONS,
+        await boardStoreSource(ctx.configPath ?? defaultConfigPath()),
+        await viewRenderPulse(),
+        await viewRenderBoard(),
+        VIEW_PASS_HOST,
         ctx.configPath ?? defaultConfigPath(),
         collectBetweenSteps,
+        loadTransitionImport,
       ),
       vault: ctx.vault,
       configPath: ctx.configPath ?? defaultConfigPath(),

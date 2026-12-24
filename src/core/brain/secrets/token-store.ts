@@ -34,7 +34,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { renameWithRetry } from "../../fs-atomic.ts";
 import { stampKey } from "../../fs/index.ts";
-import { normalizeAgentArgument } from "../../agent-identity.ts";
+import { normalizeAgentArgument } from "../../paths/index.ts";
 import { appendAuditRecord } from "../../reliability/audit.ts";
 import { SECRET_CUSTODY_AUDIT_DIR } from "../audit-dirs.ts";
 import { brainDirsForWrite } from "../paths.ts";
@@ -69,7 +69,7 @@ function writePath(vault: string, configPath: string, protectToOwner: OwnerProte
  * the device-config copy once switched (the per-vault map until a writer
  * first writes the copy), the per-vault map before; with no vault, the
  * device-config copy when it exists. The one rule the writers here and
- * the MCP transport (`mcp/token-source.ts`) share, so they always name
+ * the MCP transport (`core/serving/token-source.ts`) share, so they always name
  * the same file for one machine config.
  */
 export function tokenMapReadPath(

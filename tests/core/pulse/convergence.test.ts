@@ -20,12 +20,12 @@ import { pulseRead, pulseWrite } from "../../../src/core/pulse/handler.ts";
 import { refreshPulse } from "../../../src/core/pulse/snapshot.ts";
 import { listShards } from "../../../src/core/store/shard-list.ts";
 import { openStore } from "../../../src/core/store/store-open.ts";
-import { partitionDir } from "../../../src/core/store/store-paths.ts";
+import { partitionDir } from "../../../src/core/store-engine/index.ts";
 import { makeTestStore, type TestStore } from "../../helpers/test-store.ts";
 import { repoProject } from "./fixtures/project.ts";
 import { on, streamDir } from "./fixtures/store-on.ts";
 import { withChangeText } from "./fixtures/change-text.ts";
-import { PULSE_VIEW_OPERATIONS } from "../../../src/core/maintenance/pulse-operations.ts";
+import { PULSE_VIEW_OPERATIONS } from "../../helpers/pulse-operations.ts";
 
 const stores: TestStore[] = [];
 afterEach(() => {
