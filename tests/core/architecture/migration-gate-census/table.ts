@@ -54,6 +54,7 @@ export const HEAVY_CLI_ROWS: ReadonlySet<string> = new Set([
   "brain attest sign",
   "brain secret",
   "mcp token mint",
+  "mcp token limit",
   "mcp token rotate",
   "mcp token revoke",
 ]);
@@ -642,6 +643,14 @@ export const CLI_CENSUS: Readonly<Record<string, CliRow>> = Object.freeze({
   // drives every tool of the full table; the dream executor's three tools
   // (`o2b mcp --tool-profile dream-executor`) are not driven by the census.
   mcp: o("server"),
+  // The network server in the background: its record, definition and log
+  // live in the user's state folder, and its tools pass the same guards as `mcp`.
+  "mcp http logs": o("server"),
+  "mcp http restart": o("server"),
+  "mcp http serve": o("server"),
+  "mcp http start": o("server"),
+  "mcp http status": o("server"),
+  "mcp http stop": o("server"),
   // The shared MCP process and its three control requests (behind the
   // OPEN_SECOND_BRAIN_SHARED_SERVER switch): its socket, lock and log live in
   // the user's runtime folder, and its tools pass the same guards as `mcp`.
@@ -649,6 +658,23 @@ export const CLI_CENSUS: Readonly<Record<string, CliRow>> = Object.freeze({
   "mcp shared handover": o("server"),
   "mcp shared serve": o("server"),
   "mcp shared status": o("server"),
+  // Taking every limit away is the one change that needs no `mcp_tokens_required`;
+  // it writes the map like any other.
+  "mcp token limit": w(
+    V,
+    [
+      "mcp",
+      "token",
+      "limit",
+      "--name",
+      "mcp_token_census",
+      "--access",
+      "write",
+      "--expires",
+      "never",
+    ],
+    [["mcp", "token", "mint", "--agent", "census-agent", "--name", "mcp_token_census"]],
+  ),
   "mcp token list": r,
   "mcp token mint": w(V, [
     "mcp",
@@ -677,6 +703,7 @@ export const CLI_CENSUS: Readonly<Record<string, CliRow>> = Object.freeze({
   // the query path is not driven here.
   search: r,
   "search check": r,
+  "search comments": r,
   "search event-anchor-backfill": u("index"),
   "search expand": r,
   "search feedback": w(G, [
@@ -692,6 +719,7 @@ export const CLI_CENSUS: Readonly<Record<string, CliRow>> = Object.freeze({
   "search focus": o("index"),
   "search index": { kind: "recorder", records: /^Brain\/metrics\// },
   "search plan": r,
+  "search properties": r,
   "search provider": w(G, [
     "search",
     "provider",
@@ -892,6 +920,7 @@ export const MCP_CENSUS: Readonly<Record<string, McpRow>> = Object.freeze({
   brain_note: { kind: "writer", guard: V },
   brain_note_history: { kind: "reader" },
   brain_note_lifecycle: { kind: "writer", guard: V, undriven: true },
+  brain_note_links: { kind: "reader" },
   brain_obligation: { kind: "writer", guard: V },
   brain_observed_use: { kind: "writer", guard: V, undriven: true },
   brain_pinned_context: { kind: "writer", guard: V },
@@ -915,6 +944,7 @@ export const MCP_CENSUS: Readonly<Record<string, McpRow>> = Object.freeze({
   brain_search: { kind: "writer", guard: V, undriven: true },
   brain_search_by_source: { kind: "reader" },
   brain_search_expand: { kind: "reader" },
+  brain_search_fields: { kind: "reader" },
   brain_secrets: { kind: "writer", guard: V, undriven: true },
   brain_session_checkpoint: { kind: "writer", guard: V, undriven: true },
   brain_session_describe: { kind: "reader" },
@@ -987,6 +1017,9 @@ export const HOOK_CENSUS: Readonly<Record<string, HookRow>> = Object.freeze({
   "SessionStart:gap-agenda": { kind: "reader" },
   "SessionStart:log-catchup": { kind: "reader" },
   "SessionStart:session-capture": { kind: "writer", guard: V },
+  // Moves and deletes the interest files of settled writes in this device's state folder, never a
+  // file of the vault.
+  "SessionStart:session-resume": { kind: "reader" },
   "SessionStart:view-render": { kind: "reader" },
   "Stop:answer-quote-check": { kind: "reader" },
   "Stop:hygiene-digest": { kind: "reader" },
@@ -1047,10 +1080,16 @@ export const WORKER_CENSUS: Readonly<Record<string, WorkerRow>> = Object.freeze(
     kind: "same-as",
     entry: "cli:brain repair run",
   },
+  // The hourly view pass runs beside the session start that owes it: the
+  // same script with `--pass`.
+  "view pass (view-render --pass)": { kind: "same-as", entry: "hook:SessionStart:view-render" },
   "search writer-lock heartbeat thread": { kind: "outside", reason: "server" },
   "automatic store migration worker log": { kind: "outside", reason: "deviceState" },
   "lost automatic migration worker record": { kind: "outside", reason: "deviceState" },
   "dependency bootstrap of a self-spawn": { kind: "outside", reason: "checkout" },
+  // A hook of a checkout without its packages starts the install in a
+  // process of its own, so a host that ends the hook does not end it.
+  "install of the packages a hook waits for": { kind: "outside", reason: "checkout" },
   // The dream agent's session (change dream-launched-agent): it writes only
   // through the dream-executor server, which writes the store's queue.
   "dream agent session": { kind: "outside", reason: "store" },
@@ -1069,6 +1108,9 @@ export const WORKER_CENSUS: Readonly<Record<string, WorkerRow>> = Object.freeze(
   // The operator's change command the dispatcher runs, in a process group of
   // its own so its time limit stops what it started (design D7).
   "pulse change command (the operator's own)": { kind: "outside", reason: "pulseCommand" },
+  // The check of a connection starts the command a host's file holds, with
+  // the mark on which this server answers and does nothing else.
+  "registered server of a host, for the time of its check": { kind: "same-as", entry: "cli:mcp" },
   // The pulse board's watch service `brain pulse open` and a session start
   // start when none runs (design D10.2): the same code as the watch verb in
   // the foreground.
@@ -1096,6 +1138,7 @@ export const WORKER_SPAWN_SITES: Readonly<Record<string, SpawnSite>> = Object.fr
     calls: 2,
     starts: ["deferred session capture", "anticipatory refresh worker"],
   },
+  "hooks/view-render.ts": { calls: 1, starts: ["view pass (view-render --pass)"] },
   "src/core/maintenance/ensure-current.ts": {
     // The self-heal upgrade, the self-heal reindex, the migration worker.
     calls: 3,
@@ -1120,6 +1163,12 @@ export const WORKER_SPAWN_SITES: Readonly<Record<string, SpawnSite>> = Object.fr
       "dependency bootstrap of a self-spawn",
       "freshen-on-read search index",
     ],
+  },
+  // The hook launchers reach it when the checkout's packages are missing:
+  // the detached option of the one child it starts.
+  "src/core/maintenance/dependency-tree.ts": {
+    calls: 1,
+    starts: ["install of the packages a hook waits for"],
   },
   // The day check starts the dream worker (change dream-session-trigger)
   // through the host detached-launch port.
@@ -1160,6 +1209,11 @@ export const WORKER_SPAWN_SITES: Readonly<Record<string, SpawnSite>> = Object.fr
   "src/core/pulse/trigger.ts": {
     calls: 1,
     starts: ["pulse change command dispatcher (brain pulse trigger run)"],
+  },
+  // The check of a registered connection starts it, and ends it with all it started.
+  "src/core/install/wire-probe.ts": {
+    calls: 1,
+    starts: ["registered server of a host, for the time of its check"],
   },
   // Runs the operator's change command in a process group of its own,
   // awaited and stopped with what it started at its time limit (design D7).

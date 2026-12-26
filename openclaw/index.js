@@ -73,6 +73,10 @@ var __require = /* @__PURE__ */ createRequire(import.meta.url);
 
 // src/core/runtime/connection-context.ts
 import { AsyncLocalStorage } from "node:async_hooks";
+function callerEnv() {
+  const connection = storage.getStore();
+  return connection === undefined ? process.env : connection.env;
+}
 function callerCwd() {
   const connection = storage.getStore();
   return connection === undefined ? realCwd() : connection.cwd;
@@ -317,9 +321,19 @@ function atomicWriteFileSync(path, contents, opts = {}) {
     if (owner !== undefined && fstatSync(fd).uid === 0)
       tryChown(fd, owner.uid, owner.gid);
   }, (tmpPath) => {
-    if (expected !== undefined)
+    if (expected === null) {
+      opts.beforeRename?.();
       assertExpectedBefore(target, expected);
-    renameWithRetry(tmpPath, target, opts.retry, opts.beforeRename);
+      try {
+        if (linkedInto(tmpPath, target))
+          return;
+      } catch (err) {
+        if (!isFileDrift(err))
+          throw err;
+        assertExpectedBefore(target, expected);
+      }
+    }
+    renameOverExpected(tmpPath, target, expected, opts.retry, opts.beforeRename);
   }, opts.mode ?? accessOf(target) ?? opts.newFileMode ?? 420, undefined, opts.exactMode);
   return true;
 }
@@ -347,12 +361,18 @@ function atomicCopyFileSync(source, target, opts = {}) {
   withTempFile(target, copy, (tmpPath) => {
     if (expected === null && linkedInto(tmpPath, target))
       return;
-    renameWithRetry(tmpPath, target, {}, () => {
-      if (expected !== undefined)
-        assertExpectedBefore(target, expected);
-    });
+    renameOverExpected(tmpPath, target, expected);
   }, opts.mode ?? accessOf(target) ?? 420, undefined, opts.exactMode);
   return written.digest("hex");
+}
+function renameOverExpected(tmpPath, target, expected, seams = {}, beforeAttempt) {
+  const rename = seams.rename ?? renameSync;
+  const lookAndRename = (from, to) => {
+    if (expected !== undefined)
+      assertExpectedBefore(to, expected);
+    rename(from, to);
+  };
+  renameWithRetry(tmpPath, target, { ...seams, rename: lookAndRename }, beforeAttempt);
 }
 function linkedInto(tmpPath, target) {
   try {
@@ -401,6 +421,17 @@ function fileMatchesExpected(target, expected) {
 function assertExpectedBefore(target, expected) {
   if (!fileMatchesExpected(target, expected))
     throw new FileDriftError(target);
+}
+function isFileDrift(err) {
+  let current = err;
+  for (let depth = 0;depth < CAUSE_WALK_LIMIT; depth += 1) {
+    if (typeof current !== "object" || current === null)
+      return false;
+    if (current.code === FILE_DRIFT_CODE)
+      return true;
+    current = current.cause;
+  }
+  return false;
 }
 function atomicWriteText(path, candidate, opts = {}) {
   opts.validate?.(candidate);
@@ -472,7 +503,7 @@ function withTempFile(target, contents, commit, access, flushDir, exactMode = fa
     throw err;
   }
 }
-var HOST_FILE_WRITE, PRIVATE_MODE = 384, LINK_CHAIN_LIMIT = 40, LINK_SEPARATOR, WINDOWS_TRANSIENT_RENAME_CODES, WINDOWS_RENAME_RETRY_BUDGET_MS = 2000, REMOVE_TREE_BUDGET_MS = 2000, VIEW_PAGE_LINE_RE, FENCE_LINE_RE, ViewPageWriteError, NO_PAGE_CODES, COPY_CHUNK_BYTES, FILE_DRIFT_CODE = "FILE_DRIFT", FileDriftError, FILE_EXISTS_CODE = "EEXIST", NAME_MAX_BYTES = 255;
+var HOST_FILE_WRITE, PRIVATE_MODE = 384, LINK_CHAIN_LIMIT = 40, LINK_SEPARATOR, WINDOWS_TRANSIENT_RENAME_CODES, WINDOWS_RENAME_RETRY_BUDGET_MS = 2000, REMOVE_TREE_BUDGET_MS = 2000, VIEW_PAGE_LINE_RE, FENCE_LINE_RE, ViewPageWriteError, NO_PAGE_CODES, COPY_CHUNK_BYTES, FILE_DRIFT_CODE = "FILE_DRIFT", FileDriftError, FILE_EXISTS_CODE = "EEXIST", CAUSE_WALK_LIMIT = 8, NAME_MAX_BYTES = 255;
 var init_fs_atomic = __esm(() => {
   HOST_FILE_WRITE = Object.freeze({
     followLink: true,
@@ -771,7 +802,11 @@ var init_frontmatter_block = __esm(() => {
 });
 
 // src/core/paths/transport-reach.ts
-var TRANSPORT_REACH, TRANSPORT_REACHES, MAINTENANCE_LANE_REACH;
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
+function readerRequestRuns() {
+  return readerRequest.getStore() === true;
+}
+var TRANSPORT_REACH, TRANSPORT_REACHES, MAINTENANCE_LANE_REACH, PROXY_VARIABLES, NO_PROXY_VARIABLES, readerRequest;
 var init_transport_reach = __esm(() => {
   TRANSPORT_REACH = Object.freeze({
     local: "local",
@@ -782,6 +817,13 @@ var init_transport_reach = __esm(() => {
     TRANSPORT_REACH.remote
   ]);
   MAINTENANCE_LANE_REACH = TRANSPORT_REACH.local;
+  PROXY_VARIABLES = Object.freeze([
+    "http_proxy",
+    "https_proxy",
+    "all_proxy"
+  ]);
+  NO_PROXY_VARIABLES = Object.freeze(["NO_PROXY", "no_proxy"]);
+  readerRequest = new AsyncLocalStorage2;
 });
 
 // src/core/paths/visibility.ts
@@ -851,7 +893,7 @@ function hasPrivacyDenyMarker(meta) {
   return false;
 }
 function markerDenyTokens(meta) {
-  return hasPrivacyDenyMarker(meta) ? Object.freeze([REMOTE_DENY_VISIBILITY_TOKEN]) : Object.freeze([]);
+  return hasPrivacyDenyMarker(meta) || visibilityIsUnclear(meta) ? Object.freeze([REMOTE_DENY_VISIBILITY_TOKEN]) : Object.freeze([]);
 }
 function remoteDenyVisibilityTokens(meta) {
   const declared = pageVisibility(meta);
@@ -862,8 +904,146 @@ function remoteDenyVisibilityTokens(meta) {
   }
   return Object.freeze(out);
 }
-var PRIVACY_MARKER_KEYS, PRIVACY_DENY_MARKER_VALUES, PRIVACY_MARKER_KEY_TOKENS;
+function judgedFrontmatter(meta, raw, block) {
+  if (declaresVisibilityUnclearly(raw, block) && !remoteDenyVisibilityTokens(meta).includes(REMOTE_DENY_VISIBILITY_TOKEN)) {
+    meta[UNCLEAR_VISIBILITY] = true;
+  }
+  return meta;
+}
+function visibilityIsUnclear(meta) {
+  return meta[UNCLEAR_VISIBILITY] === true;
+}
+function declaresVisibilityUnclearly(raw, block = matchFrontmatterBlock(raw)) {
+  if (block !== null && secondHead(raw, block.length).length > 0)
+    return true;
+  const head = block === null ? unreadHead(raw) : block.block;
+  if (head === "" || !RESERVING_WORD_RE.test(head.replace(UNSEEN_RE, "")))
+    return false;
+  const written = head.split(LINE_END_RE);
+  const lines = written.map((line) => line.replace(UNSEEN_RE, ""));
+  const listsPlainValues = plainListsOf(lines);
+  for (const [at, line] of lines.entries()) {
+    const text = line.trim();
+    if (MAPPED_KEY_RE.test(text) || INDIRECT_KEY_RE.test(text))
+      return true;
+    const declared = DECLARED_KEY_RE.exec(text);
+    if (declared === null)
+      continue;
+    const [, item, properties, quote, spelled, sign, rest] = declared;
+    if (sign === undefined && !item?.startsWith("?"))
+      continue;
+    const key = spelled.toLowerCase();
+    const value = valueOf(key, rest);
+    if (key !== "visibility" && value !== "" && !unclearValue(key, value))
+      continue;
+    if (block === null || item !== undefined || sign !== ":")
+      return true;
+    if (properties !== "" || quote !== "")
+      return true;
+    if (!DECLARED_KEY_RE.test(written[at].trim()))
+      return true;
+    if (unclearValue(key, value))
+      return true;
+    if (value === "" && !listsPlainValues(key, at + 1))
+      return true;
+  }
+  return false;
+}
+function unreadHead(raw) {
+  const text = raw.replace(LEADING_UNSEEN_RE, "");
+  if (CONFLICT_OPENS_RE.test(text))
+    return conflictHeads(text).join(`
+`);
+  if (!HEAD_OPENS_RE.test(text))
+    return headAfterPreamble(text).join(`
+`);
+  const head = text.replace(OPENING_FENCES_RE, "");
+  const end = HEAD_END_LINE_RE.exec(head);
+  return end === null ? head : head.slice(0, end.index);
+}
+function headAfterPreamble(text) {
+  const preamble = PREAMBLE_RE.exec(text);
+  if (preamble === null || !HEAD_OPENS_RE.test(text.slice(preamble[0].length)))
+    return [];
+  return closedHead(text.slice(preamble[0].length).split(LINE_END_RE).slice(1));
+}
+function secondHead(raw, from) {
+  SECOND_HEAD_RE.lastIndex = from;
+  if (!SECOND_HEAD_RE.test(raw))
+    return [];
+  return closedHead(raw.slice(from).trimStart().split(LINE_END_RE).slice(1));
+}
+function conflictHeads(text) {
+  const lines = text.split(LINE_END_RE);
+  return lines.flatMap((line, at) => {
+    if (!CONFLICT_MARKER_RE.test(line))
+      return [];
+    const opens = lines[at + 1] ?? "";
+    return HEAD_OPENS_RE.test(opens) ? closedHead(lines, at + 2) : [];
+  });
+}
+function closedHead(lines, from = 0) {
+  let end = from;
+  while (end < lines.length && !HEAD_ENDS_RE.test(lines[end]))
+    end++;
+  if (end >= lines.length)
+    return [];
+  const head = lines.slice(from, end);
+  if (!head.every((line) => HEAD_LINE_RE.test(line)))
+    return [];
+  const listsPlainValues = plainListsOf(head);
+  return head.filter((line, at) => {
+    const declared = DECLARED_KEY_RE.exec(line.replace(UNSEEN_RE, "").trim());
+    if (declared === null || declared[5] === undefined)
+      return false;
+    const key = declared[4].toLowerCase();
+    const value = valueOf(key, declared[6]);
+    return value === "" ? !listsPlainValues(key, at + 1) : unclearValue(key, value);
+  });
+}
+function valueOf(key, rest) {
+  const value = rest?.trim() ?? "";
+  if (!value.startsWith("#"))
+    return value;
+  return unclearValue(key, value.replace(/[#\\]/g, " ")) ? value : "";
+}
+function unclearValue(key, value) {
+  if (STRUCTURED_VALUE_RE.test(value))
+    return true;
+  const words = value.split(BETWEEN_WORDS_RE).filter((word) => word !== "").map(normToken);
+  if (key === "visibility")
+    return words.includes(REMOTE_DENY_VISIBILITY_TOKEN);
+  const denies = (word) => PRIVACY_DENY_MARKER_VALUES.includes(word);
+  return value.startsWith("[") ? words.some(denies) : words.length > 0 && words.every(denies);
+}
+function plainListsOf(lines) {
+  const settled = new Map;
+  const settle = (key, from) => {
+    for (let at = from;at < lines.length; at++) {
+      const line = lines[at];
+      const text = line.trim();
+      if (text === "" || text.startsWith("#"))
+        continue;
+      if (!text.startsWith("-"))
+        return { at, plain: !/^\s/.test(line) };
+      const item = text.slice(1).trim();
+      if (unclearValue(key, item) || /:\s/.test(item))
+        return { at, plain: false };
+    }
+    return { at: lines.length, plain: true };
+  };
+  return (key, from) => {
+    let known = settled.get(key);
+    if (known === undefined || known.at < from) {
+      known = settle(key, from);
+      settled.set(key, known);
+    }
+    return known.plain;
+  };
+}
+var PRIVACY_MARKER_KEYS, PRIVACY_DENY_MARKER_VALUES, PRIVACY_MARKER_KEY_TOKENS, UNCLEAR_VISIBILITY, RESERVING_KEYS, RESERVING_WORDS, DECLARED_KEY_RE, MAPPED_KEY_RE, INDIRECT_KEY_RE, RESERVING_WORD_RE, STRUCTURED_VALUE_RE, BETWEEN_WORDS_RE, HEAD_OPENS_RE, HEAD_ENDS_RE, OPENING_FENCES_RE, HEAD_END_LINE_RE, PREAMBLE_RE, HEAD_LINE_RE, LINE_END_RE, SECOND_HEAD_RE, CONFLICT_OPENS_RE, CONFLICT_MARKER_RE, UNSEEN_RE, LEADING_UNSEEN_RE;
 var init_privacy_markers = __esm(() => {
+  init_frontmatter_block();
   init_visibility();
   PRIVACY_MARKER_KEYS = Object.freeze([
     "access",
@@ -876,6 +1056,27 @@ var init_privacy_markers = __esm(() => {
     "confidential"
   ]);
   PRIVACY_MARKER_KEY_TOKENS = Object.freeze(new Set(PRIVACY_MARKER_KEYS.map((key) => normToken(key))));
+  UNCLEAR_VISIBILITY = /* @__PURE__ */ Symbol("unclear visibility");
+  RESERVING_KEYS = Object.freeze(["visibility", ...PRIVACY_MARKER_KEYS]);
+  RESERVING_WORDS = RESERVING_KEYS.join("|");
+  DECLARED_KEY_RE = new RegExp(`^([-?]\\s+)?((?:[!&]\\S*\\s+)*)(["']?)(${RESERVING_WORDS})\\3(?:\\s*([:=])\\s*([^]*))?$`, "i");
+  MAPPED_KEY_RE = new RegExp(`^\\{.*["']?\\b(?:${RESERVING_WORDS})\\b["']?\\s*:`, "i");
+  INDIRECT_KEY_RE = /^(?:[-?]\s+)?(?:\*\S+\s*:|(["']?)<<\1\s*:|"(?=[^"]*\\[xuU])[^"]*"\s*:)/;
+  RESERVING_WORD_RE = new RegExp(`\\b(?:${RESERVING_WORDS})\\b|\\\\[xuU]`, "i");
+  STRUCTURED_VALUE_RE = /^[{|>&*!]|^\[[^\]]*$|\s#|\\/;
+  BETWEEN_WORDS_RE = /[^\p{L}\p{N}]+/u;
+  HEAD_OPENS_RE = /^(?:---|\+\+\+)/;
+  HEAD_ENDS_RE = /^(?:---|\+\+\+|\.\.\.)/;
+  OPENING_FENCES_RE = /^(?:(?:(?:---|\+\+\+)[^\r\n]*|[^\S\r\n]*)(?:\r\n?|\n|$))+/;
+  HEAD_END_LINE_RE = /(?:^|[\r\n])(?:---|\+\+\+|\.\.\.)/;
+  PREAMBLE_RE = /^(?:\s+|[%#][^\r\n]*|<!--[^]*?-->)+/;
+  HEAD_LINE_RE = /^(?:\s*$|\s|#|-\s|[^\s:=]+\s*[:=](?:\s|$))/;
+  LINE_END_RE = /\r\n?|\n/;
+  SECOND_HEAD_RE = /\s*(?:---|\+\+\+)/y;
+  CONFLICT_OPENS_RE = /^<{7}(?:\s|$)/;
+  CONFLICT_MARKER_RE = /^(?:<{7}|\|{7}|={7})(?:\s|$)/;
+  UNSEEN_RE = /\p{Default_Ignorable_Code_Point}/gu;
+  LEADING_UNSEEN_RE = /^[\s\p{Default_Ignorable_Code_Point}]+/u;
 });
 
 // src/core/paths/scoped-rule-axis.ts
@@ -1012,7 +1213,26 @@ var init_unexaminable = __esm(() => {
 });
 
 // src/core/fs/vault-layout.ts
-var BRAIN_ROOT_REL = "Brain", STORE_VAULT_DIR = ".open-second-brain-store";
+var BRAIN_ROOT_REL = "Brain", STORE_VAULT_DIR = ".open-second-brain-store", KEY_FOLDERS, CORE_FOLDERS;
+var init_vault_layout = __esm(() => {
+  KEY_FOLDERS = Object.freeze([
+    ".ssh",
+    ".aws",
+    ".azure",
+    ".gnupg",
+    ".kube",
+    ".docker",
+    ".password-store"
+  ]);
+  CORE_FOLDERS = Object.freeze([
+    STORE_VAULT_DIR,
+    ".git",
+    ".hg",
+    ".svn",
+    ".jj",
+    ...KEY_FOLDERS
+  ]);
+});
 
 // src/core/fs/path-inside.ts
 import { readlinkSync as readlinkSync2, realpathSync as realpathSync2, statSync as statSync3 } from "node:fs";
@@ -1049,18 +1269,96 @@ function resolveLinks(path, platform) {
     }
   }
 }
+function foldSegment(segment) {
+  return segment.replace(/(?<![. ])[. ]+$/u, "").toUpperCase().toLowerCase();
+}
+function inCoreFolder(rel) {
+  return rel.split(/[\\/]/).some((segment) => CORE_FOLDERS.includes(foldSegment(segment)));
+}
 function isPathInside(child, parent, platform) {
+  return relativeInside(child, parent, platform) !== null;
+}
+function relativeInside(child, parent, platform) {
   const paths = pathsFor(platform);
   const fold = (p) => CASE_INSENSITIVE_PLATFORMS.has(platform) ? p.toLowerCase() : p;
   const rel = paths.relative(fold(paths.resolve(parent)), fold(paths.resolve(child)));
   const escapes = rel === ".." || rel.startsWith(`..${paths.sep}`);
-  return rel === "" || !escapes && !paths.isAbsolute(rel);
+  return escapes || paths.isAbsolute(rel) ? null : rel;
 }
 function isPathInsideResolved(child, parent, platform) {
   return isPathInside(child, parent, platform) || isPathInside(resolveLinks(child, platform), resolveLinks(parent, platform), platform);
 }
-var CASE_INSENSITIVE_PLATFORMS;
+function landingPath(path) {
+  let head = resolve2(path);
+  const tail = [];
+  let hops = 0;
+  for (;; ) {
+    try {
+      return join2(realpathSync2(head), ...tail.toReversed());
+    } catch {
+      const parent = dirname2(head);
+      const target = hops < MAX_DANGLING_HOPS ? linkTargetOf(head) : null;
+      if (target !== null) {
+        hops += 1;
+        head = target;
+        continue;
+      }
+      if (parent === head)
+        return resolve2(path);
+      tail.push(basename2(head));
+      head = parent;
+    }
+  }
+}
+function linkTargetOf(path) {
+  try {
+    const target = readlinkSync2(path);
+    const { root } = parse(target);
+    let at = resolve2(realpathSync2(dirname2(path)), root);
+    for (const part of target.slice(root.length).split(sep === "/" ? "/" : /[\\/]/)) {
+      at = part === ".." ? dirname2(realPathOf(at)) : join2(at, part);
+    }
+    return at;
+  } catch {
+    return null;
+  }
+}
+function posixOf(path) {
+  return sep === "/" ? path : path.split(sep).join("/");
+}
+function sameDirectory(a, b) {
+  try {
+    const left = statSync3(a, { bigint: true });
+    const right = statSync3(b, { bigint: true });
+    return left.ino !== 0n && left.ino === right.ino && left.dev === right.dev;
+  } catch {
+    return false;
+  }
+}
+function inVault(vault, dir) {
+  if (dir === null)
+    return null;
+  const root = landingPath(vault);
+  const real = landingPath(dir);
+  const rel = relative(root, real);
+  if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute2(rel))
+    return posixOf(rel);
+  for (let at = real;dirname2(at) !== at; at = dirname2(at)) {
+    if (sameDirectory(at, root))
+      return posixOf(relative(at, real));
+  }
+  return null;
+}
+function realPathOf(path) {
+  try {
+    return realpathSync2(path);
+  } catch {
+    return path;
+  }
+}
+var CASE_INSENSITIVE_PLATFORMS, MAX_DANGLING_HOPS = 40;
 var init_path_inside = __esm(() => {
+  init_vault_layout();
   CASE_INSENSITIVE_PLATFORMS = new Set(["win32", "darwin"]);
 });
 
@@ -1256,6 +1554,7 @@ var init_fs = __esm(() => {
   init_git_discovery();
   init_ignore();
   init_unexaminable();
+  init_vault_layout();
   init_path_inside();
   init_regular_file();
   init_repository_root();
@@ -1359,7 +1658,7 @@ var init_platform_dirs = __esm(() => {
 });
 
 // src/core/paths/config-file.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 import { readFileSync as readFileSync3, statSync as statSync5 } from "node:fs";
 import { join as join4 } from "node:path";
 function operationConfigPath() {
@@ -1459,8 +1758,8 @@ var init_config_file = __esm(() => {
       this.path = path;
     }
   };
-  operationConfig = new AsyncLocalStorage2;
-  commandLine = new AsyncLocalStorage2;
+  operationConfig = new AsyncLocalStorage3;
+  commandLine = new AsyncLocalStorage3;
   BRAIN_VERBS_WITH_CONFIG = new Set(["claims", "init"]);
 });
 
@@ -1504,8 +1803,8 @@ var init_config_values = __esm(() => {
 });
 
 // src/core/paths/vault-pointer.ts
-import { existsSync as existsSync2, statSync as statSync6 } from "node:fs";
-import { dirname as dirname3, join as join5, resolve as resolve3 } from "node:path";
+import { existsSync as existsSync2, realpathSync as realpathSync3, statSync as statSync6 } from "node:fs";
+import { dirname as dirname3, isAbsolute as isAbsolute3, join as join5, posix as posix4, resolve as resolve3, win32 as win323 } from "node:path";
 function probeAt(dir) {
   const path = join5(dir, VAULT_POINTER_FILE);
   if (!isOwnRegularFile(path))
@@ -1543,18 +1842,6 @@ function probeAt(dir) {
     });
   }
 }
-function findVaultPointer(startDir) {
-  let dir = resolve3(startDir);
-  for (;; ) {
-    const probe = probeAt(dir);
-    if (probe !== null)
-      return probe;
-    const parent = dirname3(dir);
-    if (parent === dir)
-      return null;
-    dir = parent;
-  }
-}
 function isDirectory(path) {
   try {
     return statSync6(path).isDirectory();
@@ -1562,20 +1849,80 @@ function isDirectory(path) {
     return false;
   }
 }
-function resolvePointerVault(startDir) {
-  const probe = findVaultPointer(startDir);
-  if (probe === null || probe.pointer === null)
+function vaultOf(dir, pointer) {
+  return isAbsolute3(pointer.vault) ? pointer.vault : resolve3(dir, pointer.vault);
+}
+function realFolder(path) {
+  try {
+    return realpathSync3.native(path);
+  } catch {
     return null;
-  if (!isDirectory(probe.pointer.vault))
-    return null;
-  return probe.pointer.vault;
+  }
+}
+function linksOf(configPaths) {
+  return configPaths.flatMap((path) => Object.entries(readProjectsRegistry(path, { tolerateParseError: true }).projects).map(([project, entry]) => [project, entry.vault]));
+}
+function isLinked(links, dir, vault) {
+  const real = realFolder(dir);
+  return links.some(([project, linkedVault]) => (vault === null || resolve3(linkedVault) === resolve3(vault)) && (resolve3(project) === dir || real !== null && realFolder(project) === real));
+}
+function linkConfigPaths(source) {
+  try {
+    const env = { ...source.env, OPEN_SECOND_BRAIN_CONFIG: undefined };
+    return [...new Set([configPathFromEnv(source), configPathFromEnv({ ...source, env })])];
+  } catch {
+    const own = source.env["OPEN_SECOND_BRAIN_CONFIG"];
+    return own ? [own] : [];
+  }
+}
+function resolvePointerVault(startDir, configPaths) {
+  let unlinked = null;
+  let links = null;
+  for (let dir = resolve3(startDir);; dir = dirname3(dir)) {
+    const probe = probeAt(dir);
+    if (probe !== null) {
+      const vault = probe.pointer === null ? null : vaultOf(dir, probe.pointer);
+      const usable = vault !== null && isDirectory(vault);
+      if (isLinked(links ??= linksOf(configPaths), dir, vault))
+        return { vault: usable ? vault : null, unlinked };
+      if (usable)
+        unlinked ??= { dir, vault };
+    }
+    if (dirname3(dir) === dir)
+      return { vault: null, unlinked };
+  }
+}
+function projectsRegistryPath(configPath) {
+  return join5(dirname3(configPath), "projects.json");
+}
+function readProjectsRegistry(configPath, opts = {}) {
+  const path = projectsRegistryPath(configPath);
+  if (!existsSync2(path))
+    return { projects: {} };
+  try {
+    const raw = JSON.parse(readRegistryText(path));
+    const projects = {};
+    if (raw.projects && typeof raw.projects === "object") {
+      for (const [project, entry] of Object.entries(raw.projects)) {
+        if (entry && typeof entry === "object" && typeof entry.vault === "string") {
+          projects[project] = { vault: entry.vault };
+        }
+      }
+    }
+    return { projects };
+  } catch (exc) {
+    if (!opts.tolerateParseError) {
+      throw new Error(`projects registry is malformed: ${path}`, { cause: exc });
+    }
+    return { projects: {} };
+  }
 }
 function readRegistryText(path) {
-  const read = readRegularHeadBytes(path, PROFILES_MAX_BYTES, Number.MAX_SAFE_INTEGER);
+  const read = readRegularHeadBytes(path, REGISTRY_MAX_BYTES, Number.MAX_SAFE_INTEGER);
   if (read === null)
     throw new Error("not a regular file that can be read");
   if (!read.atEndOfFile)
-    throw new Error(`larger than ${PROFILES_MAX_BYTES} bytes`);
+    throw new Error(`larger than ${REGISTRY_MAX_BYTES} bytes`);
   return read.bytes.toString("utf8");
 }
 function profilesPath(configPath) {
@@ -1609,16 +1956,55 @@ function resolveActiveProfileVault(configPath) {
     return null;
   return data.profiles[data.active]?.vault ?? null;
 }
-var VAULT_POINTER_FILE = ".o2b-vault.json", VAULT_POINTER_MAX_BYTES, PROFILES_MAX_BYTES;
+var VAULT_POINTER_FILE = ".o2b-vault.json", VAULT_POINTER_MAX_BYTES, REGISTRY_MAX_BYTES, SYSTEM_FOLDERS, MACOS_SYSTEM_FOLDERS, BROAD_ROOT_NAMES, CANNOT_BE;
 var init_vault_pointer = __esm(() => {
+  init_config_file();
+  init_platform_dirs();
   init_fs();
   VAULT_POINTER_MAX_BYTES = 64 * 1024;
-  PROFILES_MAX_BYTES = 1024 * 1024;
+  REGISTRY_MAX_BYTES = 1024 * 1024;
+  SYSTEM_FOLDERS = new Set([
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/home",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/sys",
+    "/usr",
+    "/var"
+  ]);
+  MACOS_SYSTEM_FOLDERS = new Set([
+    "/applications",
+    "/library",
+    "/private",
+    "/private/etc",
+    "/private/var",
+    "/system",
+    "/users",
+    "/volumes"
+  ]);
+  BROAD_ROOT_NAMES = Object.freeze({
+    "filesystem-root": "the root of a file system",
+    "system-folder": "a system folder",
+    "home-folder": "your home folder",
+    "key-folder": "a folder that holds keys, or a folder inside one,"
+  });
+  CANNOT_BE = Object.freeze({
+    vault: "cannot be a vault",
+    source: "cannot be a source",
+    project: "cannot be linked as a project"
+  });
 });
 // src/core/paths/view-target.ts
-import { dirname as dirname4, isAbsolute as isAbsolute3, join as join6, posix as posix4, relative as relative2, resolve as resolve4, sep as sep2, win32 as win323 } from "node:path";
+import { dirname as dirname4, isAbsolute as isAbsolute4, join as join6, posix as posix5, relative as relative2, resolve as resolve4, sep as sep2, win32 as win324 } from "node:path";
 function pathsFor2(platform) {
-  return platform === "win32" ? win323 : posix4;
+  return platform === "win32" ? win324 : posix5;
 }
 function expandHome(value, source) {
   if (value === "~")
@@ -1667,6 +2053,11 @@ function configuredViewTarget(source) {
     origin: "config"
   };
 }
+function inCoreOf(vault, dir, platform) {
+  if (inCoreFolder(relativeInside(dir, vault, platform) ?? ""))
+    return true;
+  return platform === process.platform && inCoreFolder(inVault(vault, dir) ?? "");
+}
 function resolveViewTargetFrom(source, storeRoot, vault = null) {
   const target = configuredViewTarget(source);
   if (target === null)
@@ -1677,11 +2068,13 @@ function resolveViewTargetFrom(source, storeRoot, vault = null) {
   if (isPathInsideResolved(target.dir, storeRoot, source.platform)) {
     throw new ViewTargetError(`the human view folder ${target.dir} (from ${settingName(target.origin)}) is inside the ` + `brain store ${storeRoot}; the store holds records only. Point the view at a folder ` + "outside the store, for example one inside the vault", { path: target.dir, origin: target.origin });
   }
+  if (vault !== null && inCoreOf(vault, target.dir, source.platform)) {
+    throw new ViewTargetError(`the human view folder ${target.dir} (from ${settingName(target.origin)}) lies in a version ` + "control or key folder of the vault, where no page is written. Point the view at another " + "folder", { path: target.dir, origin: target.origin });
+  }
   return target;
 }
 var VIEW_TARGET_CONFIG_KEY = "view_target", VIEW_DEFAULT_DIR = "o2b-memory", VIEW_TARGET_OFF_VALUES, ViewTargetError;
 var init_view_target = __esm(() => {
-  init_fs();
   init_fs();
   init_config_values();
   init_config_file();
@@ -1916,7 +2309,7 @@ var init_text = __esm(() => {
 });
 
 // src/core/paths/host-memory-facts.ts
-var DEFAULT_BEGIN_MARKER = "# >>> open-second-brain managed >>>", DEFAULT_END_MARKER = "# <<< open-second-brain managed <<<", RULES_BLOCK_ID, RULES_BLOCK_MARKERS, AGENT_INSTRUCTION_FILES, HOST_INSTRUCTION_PRECEDENCE, CANONICAL_WRITEBACK_BLOCK_BODY;
+var DEFAULT_BEGIN_MARKER = "# >>> open-second-brain managed >>>", DEFAULT_END_MARKER = "# <<< open-second-brain managed <<<", RULES_BLOCK_ID, RULES_BLOCK_MARKERS, AGENT_INSTRUCTION_FILES, HOST_INSTRUCTION_PRECEDENCE, CLAUDE_CODE_MEMORY_FILES, CLAUDE_CODE_MEMORY_MAX_BYTES, CLAUDE_CODE_INSTRUCTION_PLUGINS, CLAUDE_CODE_INSTRUCTION_FILES, CANONICAL_WRITEBACK_BLOCK_BODY;
 var init_host_memory_facts = __esm(() => {
   init_text();
   init_frontmatter_block();
@@ -1943,6 +2336,22 @@ var init_host_memory_facts = __esm(() => {
     opencode: Object.freeze(["AGENTS.md"]),
     aider: Object.freeze(["AGENTS.md"]),
     "gemini-cli": Object.freeze(["GEMINI.md"])
+  });
+  CLAUDE_CODE_MEMORY_FILES = Object.freeze([
+    "CLAUDE.md",
+    ".claude/CLAUDE.md",
+    "CLAUDE.local.md"
+  ]);
+  CLAUDE_CODE_MEMORY_MAX_BYTES = 4 * 1024 * 1024;
+  CLAUDE_CODE_INSTRUCTION_PLUGINS = Object.freeze([
+    "cc-plugin-agents-md@builtin",
+    "agents-md@builtin"
+  ]);
+  CLAUDE_CODE_INSTRUCTION_FILES = Object.freeze({
+    either: "claude-md-or-agents-md",
+    both: "claude-md-and-agents-md",
+    claudeOnly: "claude-md",
+    managedOnly: "managed-only"
   });
   CANONICAL_WRITEBACK_BLOCK_BODY = [
     "## Open Second Brain",
@@ -2073,7 +2482,8 @@ var init_log_event_kinds = __esm(() => {
     lessonsApproved: "lessons-approved",
     lessonsDenied: "lessons-denied",
     lessonsPromoted: "lessons-promoted",
-    storeMigrationDone: "store-migration-done"
+    storeMigrationDone: "store-migration-done",
+    storeMigrationImport: "store-migration-import"
   };
 });
 
@@ -2458,59 +2868,92 @@ var init_platform_dirs2 = __esm(() => {
   init_paths();
 });
 // src/core/brain/path-constants.ts
-import { posix as posix5 } from "node:path";
-var BRAIN_INBOX_REL, BRAIN_PROCESSED_REL, BRAIN_ARCHIVED_SIGNALS_REL, BRAIN_PENDING_REL, BRAIN_PREFERENCES_REL, BRAIN_RETIRED_REL, BRAIN_SKILL_PROPOSALS_REL, BRAIN_SKILL_PROPOSALS_PENDING_REL, BRAIN_SKILL_PROPOSALS_ACCEPTED_REL, BRAIN_SKILL_PROPOSALS_REJECTED_REL, BRAIN_SKILL_ACCEPT_JOURNAL_REL, BRAIN_PROCEDURES_REL, BRAIN_PROCEDURAL_MEMORY_REL, BRAIN_ATTENTION_REL, BRAIN_OBLIGATIONS_REL, BRAIN_PLEDGES_REL, BRAIN_THESES_REL, BRAIN_DECISIONS_REL, BRAIN_TRUTH_REL, BRAIN_GAP_TASKS_REL, BRAIN_TENSIONS_REL, BRAIN_LOG_DIR = "log", BRAIN_LOG_REL, BRAIN_CAPTURES_REL, BRAIN_CAPTURES_PROCESSED_REL, BRAIN_ENTITIES_REL, BRAIN_STATE_REL, BRAIN_INTERNAL_STATE_DIR = ".state", BRAIN_INTERNAL_STATE_REL, BRAIN_ANTICIPATORY_DIR = "anticipatory", BRAIN_ANTICIPATORY_REL, BRAIN_BASES_REL, BRAIN_SOURCES_REL, BRAIN_REPORTS_REL, BRAIN_DISTILLATIONS_REL, BRAIN_SNAPSHOTS_DIR = ".snapshots", BRAIN_SNAPSHOTS_REL, BRAIN_ARTIFACTS_DIR = ".artifacts", BRAIN_ARTIFACTS_REL, BRAIN_ARCHIVES_DIR = ".archives", BRAIN_ARCHIVES_REL, BRAIN_PAYLOADS_DIR = ".payloads", BRAIN_PAYLOADS_REL, BRAIN_WRITE_IMAGES_DIR = "write-images", BRAIN_WRITE_IMAGES_REL, BRAIN_SNAPSHOT_EXCLUDED_ENTRIES, DERIVED_STORE_DIR = ".open-second-brain", SECRET_FOLDERS, BENCH_RUNS_REL, JSONL_LEDGER_EXT = "jsonl", BRAIN_ACTIVE_FILE = "active.md", BRAIN_LESSONS_FILE = "lessons.md", BRAIN_COMPILED_DIGEST_RELS, BRAIN_INDEX_FILE = "_INDEX.md", BRAIN_INDEX_REL, BRAIN_PAGE_LANES_REL;
+import { posix as posix6 } from "node:path";
+function brainRootSegments(relPath) {
+  const normalized = posix6.normalize(`/${relPath.replaceAll("\\", "/")}`);
+  const segments = normalized.split("/").filter((s) => s.length > 0);
+  const head = segments[0];
+  if (head === undefined || foldSegment(head) !== foldSegment(BRAIN_ROOT_REL))
+    return null;
+  return segments.slice(1);
+}
+function isGeneratedListRel(relPath) {
+  return isInBrainLane(relPath, BRAIN_GENERATED_LISTS_REL);
+}
+function isInBrainLane(relPath, lanes) {
+  const tail = brainRootSegments(relPath);
+  if (tail === null)
+    return false;
+  return lanes.some((lane) => {
+    const laneTail = lane.split("/").slice(1);
+    if (tail.length <= laneTail.length)
+      return false;
+    return laneTail.every((segment, i) => foldSegment(segment) === foldSegment(tail[i]));
+  });
+}
+var BRAIN_INBOX_REL, BRAIN_PROCESSED_REL, BRAIN_ARCHIVED_SIGNALS_REL, BRAIN_PENDING_REL, BRAIN_PREFERENCES_REL, BRAIN_RETIRED_REL, BRAIN_SKILL_PROPOSALS_REL, BRAIN_SKILL_PROPOSALS_PENDING_REL, BRAIN_SKILL_PROPOSALS_ACCEPTED_REL, BRAIN_SKILL_PROPOSALS_REJECTED_REL, BRAIN_SKILL_ACCEPT_JOURNAL_REL, BRAIN_PROCEDURES_REL, BRAIN_PROCEDURAL_MEMORY_REL, BRAIN_ATTENTION_REL, BRAIN_OBLIGATIONS_REL, BRAIN_PLEDGES_REL, BRAIN_THESES_REL, BRAIN_DECISIONS_REL, BRAIN_TRUTH_REL, SWITCHED_SKILLS_DIR = "skills", BRAIN_SKILLS_REL, SKILL_FILE_NAME = "SKILL.md", BRAIN_GAP_TASKS_REL, BRAIN_TENSIONS_REL, BRAIN_LOG_DIR = "log", BRAIN_LOG_REL, BRAIN_CAPTURES_REL, BRAIN_CAPTURES_PROCESSED_REL, BRAIN_ENTITIES_REL, BRAIN_STATE_REL, BRAIN_INTERNAL_STATE_DIR = ".state", BRAIN_INTERNAL_STATE_REL, BRAIN_ANTICIPATORY_DIR = "anticipatory", BRAIN_ANTICIPATORY_REL, BRAIN_BASES_REL, BRAIN_SOURCES_REL, BRAIN_REPORTS_REL, BRAIN_DISTILLATIONS_REL, BRAIN_SNAPSHOTS_DIR = ".snapshots", BRAIN_SNAPSHOTS_REL, BRAIN_ARTIFACTS_DIR = ".artifacts", BRAIN_ARTIFACTS_REL, BRAIN_ARCHIVES_DIR = ".archives", BRAIN_ARCHIVES_REL, BRAIN_PAYLOADS_DIR = ".payloads", BRAIN_PAYLOADS_REL, BRAIN_WRITE_IMAGES_DIR = "write-images", BRAIN_WRITE_IMAGES_REL, BRAIN_SNAPSHOT_EXCLUDED_ENTRIES, DERIVED_STORE_DIR = ".open-second-brain", INSTALL_MANIFEST_FILE = "install.lock.json", INSTALL_MANIFEST_REL, SECRET_FOLDERS, BENCH_RUNS_REL, JSONL_LEDGER_EXT = "jsonl", BRAIN_ACTIVE_FILE = "active.md", BRAIN_LESSONS_FILE = "lessons.md", BRAIN_PROFILE_FILE = "profile.md", BRAIN_INDEX_FILE = "_INDEX.md", BRAIN_COMPILED_DIGEST_RELS, BRAIN_GENERATED_LISTS_REL, BRAIN_INDEX_REL, BRAIN_PAGE_LANES_REL;
 var init_path_constants = __esm(() => {
   init_fs();
   init_fs();
-  BRAIN_INBOX_REL = posix5.join(BRAIN_ROOT_REL, "inbox");
-  BRAIN_PROCESSED_REL = posix5.join(BRAIN_INBOX_REL, "processed");
-  BRAIN_ARCHIVED_SIGNALS_REL = posix5.join(BRAIN_INBOX_REL, "archived");
-  BRAIN_PENDING_REL = posix5.join(BRAIN_ROOT_REL, "pending");
-  BRAIN_PREFERENCES_REL = posix5.join(BRAIN_ROOT_REL, "preferences");
-  BRAIN_RETIRED_REL = posix5.join(BRAIN_ROOT_REL, "retired");
-  BRAIN_SKILL_PROPOSALS_REL = posix5.join(BRAIN_ROOT_REL, "skill-proposals");
-  BRAIN_SKILL_PROPOSALS_PENDING_REL = posix5.join(BRAIN_SKILL_PROPOSALS_REL, "pending");
-  BRAIN_SKILL_PROPOSALS_ACCEPTED_REL = posix5.join(BRAIN_SKILL_PROPOSALS_REL, "accepted");
-  BRAIN_SKILL_PROPOSALS_REJECTED_REL = posix5.join(BRAIN_SKILL_PROPOSALS_REL, "rejected");
-  BRAIN_SKILL_ACCEPT_JOURNAL_REL = posix5.join(BRAIN_SKILL_PROPOSALS_REL, "accept-journal");
-  BRAIN_PROCEDURES_REL = posix5.join(BRAIN_ROOT_REL, "procedures");
-  BRAIN_PROCEDURAL_MEMORY_REL = posix5.join(BRAIN_ROOT_REL, "procedural-memory");
-  BRAIN_ATTENTION_REL = posix5.join(BRAIN_ROOT_REL, "attention");
-  BRAIN_OBLIGATIONS_REL = posix5.join(BRAIN_ROOT_REL, "obligations");
-  BRAIN_PLEDGES_REL = posix5.join(BRAIN_ROOT_REL, "pledges");
-  BRAIN_THESES_REL = posix5.join(BRAIN_ROOT_REL, "theses");
-  BRAIN_DECISIONS_REL = posix5.join(BRAIN_ROOT_REL, "decisions");
-  BRAIN_TRUTH_REL = posix5.join(BRAIN_ROOT_REL, "truth");
-  BRAIN_GAP_TASKS_REL = posix5.join(BRAIN_ROOT_REL, "gap-tasks");
-  BRAIN_TENSIONS_REL = posix5.join(BRAIN_ROOT_REL, "tensions");
-  BRAIN_LOG_REL = posix5.join(BRAIN_ROOT_REL, BRAIN_LOG_DIR);
-  BRAIN_CAPTURES_REL = posix5.join(BRAIN_ROOT_REL, "captures");
-  BRAIN_CAPTURES_PROCESSED_REL = posix5.join(BRAIN_CAPTURES_REL, "processed");
-  BRAIN_ENTITIES_REL = posix5.join(BRAIN_ROOT_REL, "entities");
-  BRAIN_STATE_REL = posix5.join(BRAIN_ROOT_REL, "state");
-  BRAIN_INTERNAL_STATE_REL = posix5.join(BRAIN_ROOT_REL, BRAIN_INTERNAL_STATE_DIR);
-  BRAIN_ANTICIPATORY_REL = posix5.join(BRAIN_INTERNAL_STATE_REL, BRAIN_ANTICIPATORY_DIR);
-  BRAIN_BASES_REL = posix5.join(BRAIN_ROOT_REL, "bases");
-  BRAIN_SOURCES_REL = posix5.join(BRAIN_ROOT_REL, "sources");
-  BRAIN_REPORTS_REL = posix5.join(BRAIN_ROOT_REL, "reports");
-  BRAIN_DISTILLATIONS_REL = posix5.join(BRAIN_ROOT_REL, "distillations");
-  BRAIN_SNAPSHOTS_REL = posix5.join(BRAIN_ROOT_REL, BRAIN_SNAPSHOTS_DIR);
-  BRAIN_ARTIFACTS_REL = posix5.join(BRAIN_ROOT_REL, BRAIN_ARTIFACTS_DIR);
-  BRAIN_ARCHIVES_REL = posix5.join(BRAIN_ROOT_REL, BRAIN_ARCHIVES_DIR);
-  BRAIN_PAYLOADS_REL = posix5.join(BRAIN_ROOT_REL, BRAIN_PAYLOADS_DIR);
-  BRAIN_WRITE_IMAGES_REL = posix5.join(BRAIN_INTERNAL_STATE_REL, BRAIN_WRITE_IMAGES_DIR);
+  BRAIN_INBOX_REL = posix6.join(BRAIN_ROOT_REL, "inbox");
+  BRAIN_PROCESSED_REL = posix6.join(BRAIN_INBOX_REL, "processed");
+  BRAIN_ARCHIVED_SIGNALS_REL = posix6.join(BRAIN_INBOX_REL, "archived");
+  BRAIN_PENDING_REL = posix6.join(BRAIN_ROOT_REL, "pending");
+  BRAIN_PREFERENCES_REL = posix6.join(BRAIN_ROOT_REL, "preferences");
+  BRAIN_RETIRED_REL = posix6.join(BRAIN_ROOT_REL, "retired");
+  BRAIN_SKILL_PROPOSALS_REL = posix6.join(BRAIN_ROOT_REL, "skill-proposals");
+  BRAIN_SKILL_PROPOSALS_PENDING_REL = posix6.join(BRAIN_SKILL_PROPOSALS_REL, "pending");
+  BRAIN_SKILL_PROPOSALS_ACCEPTED_REL = posix6.join(BRAIN_SKILL_PROPOSALS_REL, "accepted");
+  BRAIN_SKILL_PROPOSALS_REJECTED_REL = posix6.join(BRAIN_SKILL_PROPOSALS_REL, "rejected");
+  BRAIN_SKILL_ACCEPT_JOURNAL_REL = posix6.join(BRAIN_SKILL_PROPOSALS_REL, "accept-journal");
+  BRAIN_PROCEDURES_REL = posix6.join(BRAIN_ROOT_REL, "procedures");
+  BRAIN_PROCEDURAL_MEMORY_REL = posix6.join(BRAIN_ROOT_REL, "procedural-memory");
+  BRAIN_ATTENTION_REL = posix6.join(BRAIN_ROOT_REL, "attention");
+  BRAIN_OBLIGATIONS_REL = posix6.join(BRAIN_ROOT_REL, "obligations");
+  BRAIN_PLEDGES_REL = posix6.join(BRAIN_ROOT_REL, "pledges");
+  BRAIN_THESES_REL = posix6.join(BRAIN_ROOT_REL, "theses");
+  BRAIN_DECISIONS_REL = posix6.join(BRAIN_ROOT_REL, "decisions");
+  BRAIN_TRUTH_REL = posix6.join(BRAIN_ROOT_REL, "truth");
+  BRAIN_SKILLS_REL = posix6.join(BRAIN_ROOT_REL, "skills");
+  BRAIN_GAP_TASKS_REL = posix6.join(BRAIN_ROOT_REL, "gap-tasks");
+  BRAIN_TENSIONS_REL = posix6.join(BRAIN_ROOT_REL, "tensions");
+  BRAIN_LOG_REL = posix6.join(BRAIN_ROOT_REL, BRAIN_LOG_DIR);
+  BRAIN_CAPTURES_REL = posix6.join(BRAIN_ROOT_REL, "captures");
+  BRAIN_CAPTURES_PROCESSED_REL = posix6.join(BRAIN_CAPTURES_REL, "processed");
+  BRAIN_ENTITIES_REL = posix6.join(BRAIN_ROOT_REL, "entities");
+  BRAIN_STATE_REL = posix6.join(BRAIN_ROOT_REL, "state");
+  BRAIN_INTERNAL_STATE_REL = posix6.join(BRAIN_ROOT_REL, BRAIN_INTERNAL_STATE_DIR);
+  BRAIN_ANTICIPATORY_REL = posix6.join(BRAIN_INTERNAL_STATE_REL, BRAIN_ANTICIPATORY_DIR);
+  BRAIN_BASES_REL = posix6.join(BRAIN_ROOT_REL, "bases");
+  BRAIN_SOURCES_REL = posix6.join(BRAIN_ROOT_REL, "sources");
+  BRAIN_REPORTS_REL = posix6.join(BRAIN_ROOT_REL, "reports");
+  BRAIN_DISTILLATIONS_REL = posix6.join(BRAIN_ROOT_REL, "distillations");
+  BRAIN_SNAPSHOTS_REL = posix6.join(BRAIN_ROOT_REL, BRAIN_SNAPSHOTS_DIR);
+  BRAIN_ARTIFACTS_REL = posix6.join(BRAIN_ROOT_REL, BRAIN_ARTIFACTS_DIR);
+  BRAIN_ARCHIVES_REL = posix6.join(BRAIN_ROOT_REL, BRAIN_ARCHIVES_DIR);
+  BRAIN_PAYLOADS_REL = posix6.join(BRAIN_ROOT_REL, BRAIN_PAYLOADS_DIR);
+  BRAIN_WRITE_IMAGES_REL = posix6.join(BRAIN_INTERNAL_STATE_REL, BRAIN_WRITE_IMAGES_DIR);
   BRAIN_SNAPSHOT_EXCLUDED_ENTRIES = Object.freeze([
     BRAIN_SNAPSHOTS_DIR,
     BRAIN_ARTIFACTS_DIR
   ]);
+  INSTALL_MANIFEST_REL = posix6.join(DERIVED_STORE_DIR, INSTALL_MANIFEST_FILE);
   SECRET_FOLDERS = [`${DERIVED_STORE_DIR}/secrets`, `${DERIVED_STORE_DIR}/keys`];
-  BENCH_RUNS_REL = posix5.join(DERIVED_STORE_DIR, "bench-runs");
+  BENCH_RUNS_REL = posix6.join(DERIVED_STORE_DIR, "bench-runs");
   BRAIN_COMPILED_DIGEST_RELS = Object.freeze([
-    posix5.join(BRAIN_ROOT_REL, BRAIN_ACTIVE_FILE),
-    posix5.join(BRAIN_ROOT_REL, BRAIN_LESSONS_FILE)
+    posix6.join(BRAIN_ROOT_REL, BRAIN_ACTIVE_FILE),
+    posix6.join(BRAIN_ROOT_REL, BRAIN_LESSONS_FILE),
+    posix6.join(BRAIN_ROOT_REL, BRAIN_PROFILE_FILE),
+    posix6.join(BRAIN_ROOT_REL, BRAIN_INDEX_FILE)
   ]);
-  BRAIN_INDEX_REL = posix5.join(BRAIN_ROOT_REL, BRAIN_INDEX_FILE);
+  BRAIN_GENERATED_LISTS_REL = Object.freeze([
+    posix6.join(BRAIN_ROOT_REL, "proposals"),
+    posix6.join(BRAIN_ROOT_REL, "clusters"),
+    posix6.join(BRAIN_ROOT_REL, "foresight"),
+    posix6.join(BRAIN_ROOT_REL, "dream"),
+    posix6.join(BRAIN_ROOT_REL, "triggers")
+  ]);
+  BRAIN_INDEX_REL = posix6.join(BRAIN_ROOT_REL, BRAIN_INDEX_FILE);
   BRAIN_PAGE_LANES_REL = Object.freeze([
     BRAIN_SOURCES_REL,
     BRAIN_REPORTS_REL,
@@ -2519,7 +2962,14 @@ var init_path_constants = __esm(() => {
 });
 
 // src/core/store/constants.ts
-var STORE_ROOT_CONFIG_KEY = "store_root", STORE_ROOT_ENV = "OPEN_SECOND_BRAIN_STORE_ROOT", STORE_DEFAULT_DIR = "store", STORE_STATE_DIR = "stores", VAULT_ID_FIELD = "vault_id", AUTHORITIES, PREFERENCE_SET_KIND = "preference-set", PREFERENCE_REMOVE_KIND = "preference-remove", PREFERENCE_EVIDENCE_KIND = "preference-evidence", PINNED_SET_KIND = "pinned-set", PINNED_CLEAR_KIND = "pinned-clear", EVIDENCE_RESULTS, PREFERENCE_COUNTER_FIELDS, SETTING_TOPIC_MIN_RECORDS = "topics.new_min_records", SETTING_TOPIC_MIN_SESSIONS = "topics.new_min_sessions", SETTING_TOPIC_QUIET_DAYS = "topics.quiet_days", SETTING_TOPIC_MIN_NOTES = "topics.new_min_notes", SETTING_TOPIC_MIN_NOTE_SESSIONS = "topics.new_min_note_sessions", SETTING_TOPIC_MIN_NOTE_DAYS = "topics.new_min_note_days", SETTING_SILENT_DEVICE_DAYS = "migration.silent_device_days", SETTING_DREAM_APPLY_DRAFTS = "dream.apply_drafts", SETTING_DREAM_AUTO = "dream.auto", SETTING_BOARD_CAPTURE = "board.capture", SETTING_BOARD_SESSION_CARDS = "board.session_cards", SETTING_BOARD_VAULT_BOARD = "board.vault_board", SETTING_BOARD_VAULT_NOTES = "board.vault_notes", SETTING_BOARD_VAULT_CAP = "board.vault_cap", SETTING_BOARD_OBLIGATION_LEAD_DAYS = "board.obligation_lead_days", SETTING_BOARD_DUE_SOON_DAYS = "board.due_soon_days", SETTING_BOARD_INBOX_EXPIRY_DAYS = "board.inbox_expiry_days", SETTING_BOARD_QUIET_DAYS = "board.quiet_days", SETTING_BOARD_DONE_WINDOW_DAYS = "board.done_window_days", SETTING_BOARD_TRIGGER_DAILY_CAP = "board.trigger_daily_cap", SETTING_PULSE_TURN_REMINDER = "pulse.turn_reminder", SETTING_PULSE_PROJECT_ORDER = "pulse.project_order", SETTING_PULSE_PROJECT_NAMES = "pulse.project_names", SETTING_VIEW_ABOUT_ME_LIMIT = "view.about_me_limit", SETTING_RULES_STRIKE_LIMIT = "rules.strike_limit", SETTING_REPAIRS_OFF = "repairs.off", PULSE_OWNER_SETTINGS, OWNER_SETTINGS, SETTING_KEYS, STATE_DIGEST_FOLDS, STATE_DIGEST_REQUIRED_FOLDS, DAY_MS, STORE_DUAL_WRITE_CONFIG_KEY = "store_dual_write", STORE_DUAL_WRITE_ENV = "OPEN_SECOND_BRAIN_STORE_DUAL_WRITE", SIGNAL_KIND = "signal", LOG_EVENT_KIND = "log-event", LEDGER_ROW_KIND = "ledger-row", DUAL_WRITE_RECORD_KINDS, DUAL_WRITE_STATUS_FILE = "dual-write.json";
+function isOperatorOnlySetting(word) {
+  const name = settingName2(word.trim());
+  return OPERATOR_ONLY_SETTINGS.has(name) || OPERATOR_ONLY_BLOCKS.has(name.split(".", 1)[0]);
+}
+function settingName2(given) {
+  return given.startsWith(SETTING_NAME_PREFIX) ? given.slice(SETTING_NAME_PREFIX.length) : given;
+}
+var STORE_ROOT_CONFIG_KEY = "store_root", STORE_ROOT_ENV = "OPEN_SECOND_BRAIN_STORE_ROOT", STORE_DEFAULT_DIR = "store", STORE_STATE_DIR = "stores", VAULT_ID_FIELD = "vault_id", AUTHORITIES, PREFERENCE_SET_KIND = "preference-set", PREFERENCE_REMOVE_KIND = "preference-remove", PREFERENCE_EVIDENCE_KIND = "preference-evidence", PINNED_SET_KIND = "pinned-set", PINNED_CLEAR_KIND = "pinned-clear", EVIDENCE_RESULTS, PREFERENCE_COUNTER_FIELDS, SETTING_TOPIC_MIN_RECORDS = "topics.new_min_records", SETTING_TOPIC_MIN_SESSIONS = "topics.new_min_sessions", SETTING_TOPIC_QUIET_DAYS = "topics.quiet_days", SETTING_TOPIC_MIN_NOTES = "topics.new_min_notes", SETTING_TOPIC_MIN_NOTE_SESSIONS = "topics.new_min_note_sessions", SETTING_TOPIC_MIN_NOTE_DAYS = "topics.new_min_note_days", SETTING_SILENT_DEVICE_DAYS = "migration.silent_device_days", SETTING_DREAM_APPLY_DRAFTS = "dream.apply_drafts", SETTING_DREAM_AUTO = "dream.auto", SETTING_BOARD_CAPTURE = "board.capture", SETTING_BOARD_SESSION_CARDS = "board.session_cards", SETTING_BOARD_VAULT_BOARD = "board.vault_board", SETTING_BOARD_VAULT_NOTES = "board.vault_notes", SETTING_BOARD_VAULT_CAP = "board.vault_cap", SETTING_BOARD_OBLIGATION_LEAD_DAYS = "board.obligation_lead_days", SETTING_BOARD_DUE_SOON_DAYS = "board.due_soon_days", SETTING_BOARD_INBOX_EXPIRY_DAYS = "board.inbox_expiry_days", SETTING_BOARD_QUIET_DAYS = "board.quiet_days", SETTING_BOARD_DONE_WINDOW_DAYS = "board.done_window_days", SETTING_BOARD_TRIGGER_DAILY_CAP = "board.trigger_daily_cap", SETTING_PULSE_TURN_REMINDER = "pulse.turn_reminder", SETTING_PULSE_PROJECT_ORDER = "pulse.project_order", SETTING_PULSE_PROJECT_NAMES = "pulse.project_names", SETTING_VIEW_ABOUT_ME_LIMIT = "view.about_me_limit", SETTING_RULES_STRIKE_LIMIT = "rules.strike_limit", SETTING_REPAIRS_OFF = "repairs.off", PULSE_OWNER_SETTINGS, OWNER_SETTINGS, OPERATOR_ONLY_SETTINGS, OPERATOR_ONLY_BLOCKS, SETTING_NAME_PREFIX = "brain.", AGENT_VALUES_KEPT, BLOCKS_OF_OPERATOR_SETTINGS, OWNER_STATEMENT_FLAG = "--as-owner", OWNER_CALL_HELP, OWNER_VERBS, OWNER_VERB_SWITCHES, SETTING_KEYS, STATE_DIGEST_FOLDS, STATE_DIGEST_REQUIRED_FOLDS, DAY_MS, STORE_DUAL_WRITE_CONFIG_KEY = "store_dual_write", STORE_DUAL_WRITE_ENV = "OPEN_SECOND_BRAIN_STORE_DUAL_WRITE", SIGNAL_KIND = "signal", LOG_EVENT_KIND = "log-event", LEDGER_ROW_KIND = "ledger-row", DUAL_WRITE_RECORD_KINDS, DUAL_WRITE_STATUS_FILE = "dual-write.json", DERIVED_FIELDS;
 var init_constants = __esm(() => {
   AUTHORITIES = Object.freeze(["human", "agent", "model"]);
   EVIDENCE_RESULTS = Object.freeze(["applied", "violated", "outdated"]);
@@ -2530,6 +2980,96 @@ var init_constants = __esm(() => {
   ]);
   PULSE_OWNER_SETTINGS = Object.freeze(new Set([SETTING_PULSE_PROJECT_ORDER, SETTING_PULSE_PROJECT_NAMES]));
   OWNER_SETTINGS = Object.freeze(new Set([...PULSE_OWNER_SETTINGS, SETTING_REPAIRS_OFF, SETTING_RULES_STRIKE_LIMIT]));
+  OPERATOR_ONLY_SETTINGS = Object.freeze(new Set([
+    "integrity.owner_scope_delivery",
+    "integrity.owner_scope_writes",
+    "integrity.embedding_abi",
+    "integrity.pack_validity_seconds",
+    "notes.read_paths",
+    "vault.ignore_paths",
+    "vault.include_paths",
+    "write_binding.path_prefixes",
+    "sessions.ignore_patterns",
+    "sessions.stateless_patterns",
+    "sessions.ignore_message_patterns",
+    "guardrails.promotion_min_signals",
+    "guardrails.promotion_min_distinct_agents",
+    "guardrails.promotion_min_age_days",
+    "guardrails.instruction_file_max_lines",
+    "guardrails.untrusted_source_delimiting",
+    "guardrails.provenance_trust_ordering",
+    "guardrails.owner_scoped_facts",
+    "guardrails.ambient_writeback",
+    "decision_model.enabled",
+    "permissions.document",
+    "vault_map.document",
+    SETTING_TOPIC_MIN_RECORDS,
+    SETTING_TOPIC_MIN_SESSIONS,
+    SETTING_TOPIC_MIN_NOTES,
+    SETTING_TOPIC_MIN_NOTE_SESSIONS,
+    SETTING_TOPIC_MIN_NOTE_DAYS,
+    SETTING_TOPIC_QUIET_DAYS,
+    SETTING_SILENT_DEVICE_DAYS,
+    SETTING_DREAM_APPLY_DRAFTS,
+    ...OWNER_SETTINGS
+  ]));
+  OPERATOR_ONLY_BLOCKS = Object.freeze(new Set(["integrity"]));
+  AGENT_VALUES_KEPT = Object.freeze(new Set(["guardrails.ambient_writeback", SETTING_DREAM_APPLY_DRAFTS]));
+  BLOCKS_OF_OPERATOR_SETTINGS = Object.freeze(new Set([...OPERATOR_ONLY_SETTINGS].map((name) => name.split(".", 1)[0])));
+  OWNER_CALL_HELP = `This is the owner's command. It runs at the owner's own terminal. Where there is none, in a
+` + `script or a timer of the owner's or behind the shell prefix of an agent's session, and in a
+` + `terminal an agent's program opened, the owner adds ${OWNER_STATEMENT_FLAG} (before a --). The flag is
+` + `the owner's statement that the owner makes the call: an agent never writes it, it gives the
+` + `owner the command to type. A child session is refused with it too.
+`;
+  OWNER_VERBS = Object.freeze([
+    {
+      words: [
+        ["brain"],
+        ["pulse"],
+        "answer done withdraw reopen checkpoint rename name order adopt move".split(" ")
+      ],
+      agent: "writes the board with brain_pulse"
+    },
+    {
+      words: [["brain"], ["settings"], ["set", "unset"]],
+      operand: isOperatorOnlySetting
+    },
+    { words: [["view"], ["accept"]], writesWith: "--apply" },
+    {
+      words: [["brain"], ["rules"], ["classify"]],
+      flagsBeforeLast: true,
+      agent: "classifies rules with brain_rules"
+    },
+    { words: [["brain"], ["repair"], ["withdraw"]], flagsBeforeLast: true },
+    { words: [["brain"], ["repair"], ["undo"]], flagsBeforeLast: true, dryRun: true },
+    { words: [["brain"], ["standing-rules"], ["set", "clear"]] },
+    { words: [["dream"], ["queue"], ["approve", "reject"]], flagsBeforeLast: true },
+    { words: [["brain"], ["schema"], ["apply"]], onlyWith: "--adopt-unattested", dryRun: true },
+    {
+      words: [["brain"], ["bank-import"]],
+      onlyWith: "--trusted-restore",
+      agent: "imports a bundle without --trusted-restore"
+    },
+    { words: [["mcp"], ["token"], ["mint", "limit", "rotate"]] },
+    { words: [["bootstrap"]], onlyWith: "--token" },
+    { words: [["bootstrap"]], onlyWith: "--rotate" }
+  ]);
+  OWNER_VERB_SWITCHES = Object.freeze(new Set([
+    "--json",
+    "--dry-run",
+    "--worker",
+    "--clear",
+    "--stdin",
+    "--here",
+    "--force",
+    "--adopt-unattested",
+    "--trusted-restore",
+    "--token",
+    "--rotate",
+    "--check",
+    OWNER_STATEMENT_FLAG
+  ]));
   SETTING_KEYS = Object.freeze([
     SETTING_TOPIC_MIN_RECORDS,
     SETTING_TOPIC_MIN_SESSIONS,
@@ -2574,6 +3114,20 @@ var init_constants = __esm(() => {
     SIGNAL_KIND,
     LOG_EVENT_KIND,
     LEDGER_ROW_KIND
+  ]);
+  DERIVED_FIELDS = Object.freeze([
+    "status",
+    "confirmed_at",
+    "last_evidence_at",
+    "applied_count",
+    "violated_count",
+    "confidence",
+    "confidence_value",
+    "evidenced_by",
+    "contradicted_by",
+    "lifecycle",
+    "revision",
+    "content_hash"
   ]);
 });
 
@@ -4523,7 +5077,7 @@ var init_fs_lock = __esm(() => {
 import { chmodSync, existsSync as existsSync3, mkdirSync as mkdirSync4, readFileSync as readFileSync4, statSync as statSync7 } from "node:fs";
 import { createHmac, randomBytes as randomBytes2 } from "node:crypto";
 import { homedir as homedir2 } from "node:os";
-import { dirname as dirname6, isAbsolute as isAbsolute4, join as join8, resolve as resolve6 } from "node:path";
+import { dirname as dirname6, isAbsolute as isAbsolute5, join as join8, resolve as resolve6 } from "node:path";
 function installNamedSecretResolver(resolver) {
   namedSecretResolver = resolver;
 }
@@ -4624,18 +5178,25 @@ function resolveVault(configPath, opts = {}) {
   const env = process.env["VAULT_DIR"];
   if (env)
     return expandTilde(env, process.platform, homedir2());
-  const pointerVault = resolvePointerVault(opts.cwd ?? callerCwd());
+  const path = opts.discovery?.path ?? configPath ?? defaultConfigPath();
+  const pointerVault = projectPointers(path, opts.cwd ?? callerCwd()).vault;
   if (pointerVault !== null)
     return expandTilde(pointerVault, process.platform, homedir2());
   return machineConfiguredVault(opts.discovery ?? discoverConfig(configPath));
 }
-function machineConfiguredVault(discovery) {
+function callerLinkConfigPaths() {
+  return linkConfigPaths({ platform: process.platform, home: homedir2(), env: callerEnv() });
+}
+function projectPointers(configPath, cwd) {
+  return resolvePointerVault(cwd, [configPath, ...callerLinkConfigPaths()]);
+}
+function machineConfiguredVault(discovery, home = homedir2()) {
   const profileVault = resolveActiveProfileVault(discovery.path);
   if (profileVault)
-    return expandTilde(profileVault, process.platform, homedir2());
+    return expandTilde(profileVault, process.platform, home);
   const cfg = discovery.data["vault"];
   if (cfg)
-    return expandTilde(cfg, process.platform, homedir2());
+    return expandTilde(cfg, process.platform, home);
   return null;
 }
 function resolveAgentName(configPath) {
@@ -4665,6 +5226,8 @@ function resolveDeviceId(configPath) {
   const existing = read();
   if (existing !== null)
     return existing;
+  if (readerRequestRuns())
+    return "";
   const dir = dirname6(resolved);
   ensureConfigDirectory(resolved);
   let release;
@@ -4719,6 +5282,8 @@ function resolveInstallationSecret(configPath, secretsVault, protectToOwner) {
   const existing = read();
   if (existing !== null)
     return existing;
+  if (readerRequestRuns())
+    throw new InstallationSecretAbsentError;
   const dir = dirname6(resolved);
   ensureConfigDirectory(resolved);
   let release;
@@ -4767,7 +5332,7 @@ function resolveStoreDualWrite(configPath) {
 function resolvePartnerCodegraphDisabled(configPath) {
   return resolveConfigFlag(PARTNER_CODEGRAPH_DISABLED_ENV, PARTNER_CODEGRAPH_DISABLED_CONFIG_KEY, configPath);
 }
-var namedSecretResolver, CONFIG_VALUE_REJECTED_CHARS, VIEW_TARGET_HOST, INSTALLATION_SECRET_CONFIG_KEY = "installation_secret", INSTALLATION_SECRET_ENV_KEY = "O2B_INSTALLATION_SECRET", INSTALLATION_SECRET_RE, VAULT_STORE_REF_PREFIX = "vault://", VAULT_STORE_REF_HEX_LEN = 32, AUTO_STORE_MIGRATION_ON_VALUES, AUTO_STORE_MIGRATION_OFF_VALUES, quoteCheckWarnedUnknownKeys, PARTNER_CODEGRAPH_DISABLED_ENV = "OPEN_SECOND_BRAIN_PARTNER_CODEGRAPH_DISABLED", PARTNER_CODEGRAPH_DISABLED_CONFIG_KEY = "partner_codegraph_disabled", PULSE_COMMAND_TIMEOUT_MS, PULSE_COMMAND_WINDOW_MS, PULSE_WATCH_INTERVAL_S, MCP_SHARED_IDLE_EXIT_S;
+var namedSecretResolver, CONFIG_VALUE_REJECTED_CHARS, VIEW_TARGET_HOST, INSTALLATION_SECRET_CONFIG_KEY = "installation_secret", INSTALLATION_SECRET_ENV_KEY = "O2B_INSTALLATION_SECRET", INSTALLATION_SECRET_RE, InstallationSecretAbsentError, VAULT_STORE_REF_PREFIX = "vault://", VAULT_STORE_REF_HEX_LEN = 32, AUTO_STORE_MIGRATION_ON_VALUES, AUTO_STORE_MIGRATION_OFF_VALUES, quoteCheckWarnedUnknownKeys, PARTNER_CODEGRAPH_DISABLED_ENV = "OPEN_SECOND_BRAIN_PARTNER_CODEGRAPH_DISABLED", PARTNER_CODEGRAPH_DISABLED_CONFIG_KEY = "partner_codegraph_disabled", PULSE_COMMAND_TIMEOUT_MS, PULSE_COMMAND_WINDOW_MS, PULSE_WATCH_INTERVAL_S, MCP_SHARED_IDLE_EXIT_S;
 var init_config = __esm(() => {
   init_connection_context();
   init_fs_atomic();
@@ -4795,6 +5360,12 @@ var init_config = __esm(() => {
     resolveViewTargetDir: (storeRoot, configPath, vault) => resolveViewTargetDir(storeRoot, configPath, vault)
   });
   INSTALLATION_SECRET_RE = /^[0-9a-f]{32}$/;
+  InstallationSecretAbsentError = class InstallationSecretAbsentError extends Error {
+    constructor() {
+      super("the device-local config holds no installation secret");
+      this.name = "InstallationSecretAbsentError";
+    }
+  };
   AUTO_STORE_MIGRATION_ON_VALUES = Object.freeze([
     "true",
     "1",
@@ -4820,10 +5391,10 @@ var init_config = __esm(() => {
 
 // src/core/runtime/owner-acl.ts
 import { spawnSync } from "node:child_process";
-import { resolve as resolve7, win32 as win324 } from "node:path";
+import { resolve as resolve7, win32 as win325 } from "node:path";
 function system32Tool(name, env = process.env) {
   const root = env["SystemRoot"] || env["windir"] || "C:\\Windows";
-  return win324.join(root, "System32", name);
+  return win325.join(root, "System32", name);
 }
 function parseWhoamiUser(stdout) {
   const m = /^\s*"([^"]+)","(S-1-\d+(?:-\d+)+)"\s*$/m.exec(stdout);
@@ -5102,6 +5673,36 @@ function wordValue(singleQuoteEscape, whole) {
 function isSecretKeyName(name) {
   return typeof name === "string" && SECRET_KEY_NAME_RE.test(name);
 }
+function keyWords(key) {
+  return key.replace(/([a-z0-9])([A-Z])/gu, "$1_$2").replace(/([A-Z])([A-Z][a-z])/gu, "$1_$2").toLowerCase().split(/[^a-z0-9]+/u).filter((word) => word !== "");
+}
+function endsWithWords(words, tail) {
+  return tail.length <= words.length && tail.every((word, k) => words[words.length - tail.length + k] === word);
+}
+function credentialKeyWords(key) {
+  const words = keyWords(key);
+  for (const tail of [[], ["key"], ["access", "key"]]) {
+    if (!endsWithWords(words, tail))
+      continue;
+    const head = words.slice(0, words.length - tail.length);
+    for (const secret of SECRET_KEYS) {
+      const parts = secret.split("_");
+      if (endsWithWords(head, parts) || head.at(-1) === parts.join(""))
+        return true;
+    }
+  }
+  return false;
+}
+function keyHidesValue(key) {
+  const entry = JSON.stringify({ [key]: 0 });
+  return redactRawOutput(entry, { maxInput: Number.POSITIVE_INFINITY }) !== entry || credentialKeyWords(key);
+}
+function envSuffixedRe(mark) {
+  return readingRegExp(`(?<![A-Za-z0-9])((?:${KEY_PATTERN})${LABEL_SUFFIX})(\\s*=>?\\s*(?:${mark})?)(${wordValue("none", true)})`, "gi");
+}
+function markedValueRe(mark) {
+  return readingRegExp(`(${mark})()(${wordValue("none", true)})`, "gi");
+}
 function entryValue(quote) {
   return `${quotedOnOneLine(quote, "backslash")}${NEXT_MEMBER}`;
 }
@@ -5142,8 +5743,39 @@ function isSignalId(run) {
 function isPreservedIdentifier(run) {
   return isContentAddress(run) || isSignalId(run);
 }
-function bareTokenPassTakes(run) {
-  return HIGH_ENTROPY_RUN_RE.test(run) && !isPreservedIdentifier(run);
+function opensCookieHeader(value) {
+  const quote = /^["']/.exec(value)?.[0];
+  const closed = quote !== undefined && value.length > 1 && value.endsWith(quote);
+  return !closed && COOKIE_HEAD_VALUE_RE.test(value);
+}
+function redactCookiesInRuns(text, mark) {
+  let found = false;
+  const cut = text.replace(BASE64_SECRET_RE, (run, offset) => {
+    const before = text.slice(Math.max(0, offset - COOKIE_BEFORE_RUN), offset);
+    const at = `${before}${run}`.search(COOKIE_IN_RUN_RE) - before.length;
+    if (at < -before.length)
+      return run;
+    found = true;
+    return at <= 0 ? run : `${PLACEHOLDER}${mark}${run.slice(at)}`;
+  });
+  if (!found)
+    return text;
+  return redactCookies(cut).replace(new RegExp(`${mark}([A-Za-z0-9]{1,20}=)(?=${PLACEHOLDER_PATTERN})`, "gi"), "$1").replace(new RegExp(`${mark}[A-Za-z0-9+/=]*`, "g"), "");
+}
+function markSuffixedValues(text, mark) {
+  return replaceReadings(text, ENV_SUFFIXED_RE, (_match, key, sep, value) => {
+    const label = BASE64_RUN_END_RE.exec(key)[0];
+    const run = `${label}${sep}${BASE64_RUN_START_RE.exec(value)[0]}`;
+    if (run.search(BASE64_SECRET_RE) !== 0)
+      return `${key}${sep}${mark}${value}`;
+    const start = `${key.slice(0, key.length - label.length)}${PLACEHOLDER}`;
+    return COOKIE_HEAD_VALUE_RE.test(value) ? `${start}${mark}${value}` : start;
+  });
+}
+function hideMarkedValues(text, mark, beforeCookies) {
+  if (!text.includes(mark))
+    return text;
+  return replaceReadings(text, markedValueRe(mark), (match, _mark, sep, value, ...where) => beforeCookies && COOKIE_HEAD_VALUE_RE.test(value) ? match : wordValueReplacement(match, "", sep, value, ...where));
 }
 function redactBareTokens(text) {
   return text.replace(VENDOR_TOKEN_RE, PLACEHOLDER).replace(BASE64_SECRET_RE, PLACEHOLDER).replace(HIGH_ENTROPY_TOKEN_RE, (run) => isPreservedIdentifier(run) ? run : PLACEHOLDER);
@@ -5223,6 +5855,489 @@ function privateRegionTexts(text) {
     return [];
   return privateRegionSpans(text).map((span) => text.slice(span.start, span.end));
 }
+function matchAt(re, text, at) {
+  re.lastIndex = at;
+  return re.exec(text);
+}
+function quoteAt(text, at) {
+  const match = matchAt(ESCAPED_QUOTE_RE, text, at);
+  return match === null ? null : { quote: match[2], escapes: match[1].length, start: at + match[0].length };
+}
+function backslashesBefore(text, at, from) {
+  let count = 0;
+  while (at - count > from && text[at - count - 1] === "\\")
+    count += 1;
+  return count;
+}
+function quoteClose(text, open, limit) {
+  for (let at = open.start;at < limit; at += 1) {
+    const char = text[at];
+    if (char === `
+` || char === "\r")
+      return -1;
+    if (char !== open.quote)
+      continue;
+    const slashes = backslashesBefore(text, at, open.start);
+    if (slashes % (2 * (open.escapes + 1)) === open.escapes)
+      return at - open.escapes;
+  }
+  return -1;
+}
+function quoteBefore(text, at) {
+  let start = at;
+  while (start > 0 && at - start < 64 && identifierCode(text.charCodeAt(start - 1)))
+    start -= 1;
+  const quote = text[start - 1];
+  if (quote !== '"' && quote !== "'" && quote !== "`")
+    return null;
+  return { quote, escapes: backslashesBefore(text, start - 1, Math.max(0, start - 16)), start };
+}
+function cookieStartsAt(text, at, limit, names) {
+  const window = text.slice(at, Math.min(limit, at + COOKIE_WINDOW));
+  const line = window.search(/[\r\n]/);
+  const value = line === -1 ? window : window.slice(0, line);
+  return names.starts.some((start) => start.test(value));
+}
+function objectEnd(text, at) {
+  const limit = Math.min(text.length, at + COOKIE_OBJECT_MAX);
+  let depth = 0;
+  while (at < limit) {
+    const char = text[at];
+    if (char === `
+` || char === "\r")
+      return -1;
+    if (char === "\\" && (text[at + 1] === "n" || text[at + 1] === "r"))
+      return -1;
+    const open = char === "\\" || char === '"' ? quoteAt(text, at) : null;
+    if (open?.quote === '"') {
+      if (!/[{[,:\s]/.test(text[at - 1]))
+        return -1;
+      const close = quoteClose(text, open, limit);
+      if (close === -1)
+        return -1;
+      at = close + open.escapes + 1;
+      continue;
+    }
+    if (char === "{" || char === "[")
+      depth += 1;
+    else if ((char === "}" || char === "]") && --depth === 0)
+      return at + 1;
+    at += 1;
+  }
+  return -1;
+}
+function bareCookieEnd(text, from, wordFrom, names) {
+  let at = from;
+  let tries = OPEN_OBJECTS_MAX;
+  while (at < text.length) {
+    const char = text[at];
+    if (char === `
+` || char === "\r")
+      return at;
+    if (at >= wordFrom && (char === " " || char === "\t"))
+      return at;
+    if (char === "\\" && (text[at + 1] === "n" || text[at + 1] === "r"))
+      return at;
+    const pair = char === ";" ? matchAt(names.next, text, at) : null;
+    if (pair !== null) {
+      at += pair[0].length;
+      continue;
+    }
+    if (tries > 0 && (char === "{" || char === "[") && at > from && text[at - 1] === "=") {
+      const end = objectEnd(text, at);
+      if (end === -1)
+        tries -= 1;
+      at = end === -1 ? at + 1 : end;
+      continue;
+    }
+    const open = char === "\\" || char === '"' || char === "'" ? quoteAt(text, at) : null;
+    if (open === null) {
+      at += 1;
+      continue;
+    }
+    const close = at > from && text[at - 1] === "=" ? quoteClose(text, open, text.length) : -1;
+    if (close !== -1)
+      at = close + open.escapes + 1;
+    else if (/^(?:$|[\s,:)\]}>|&\\])/.test(text.slice(open.start, open.start + 1)) || text[open.start] === ";" && matchAt(names.next, text, open.start) === null) {
+      return at;
+    } else
+      at = open.start;
+  }
+  return at;
+}
+
+class Rewriter {
+  text;
+  parts = [];
+  kept = 0;
+  constructor(text) {
+    this.text = text;
+  }
+  hide(from, to, by) {
+    this.parts.push(this.text.slice(this.kept, from), by);
+    this.kept = to;
+  }
+  done() {
+    return this.parts.join("") + this.text.slice(this.kept);
+  }
+}
+function hideQuoted(text, out, open, from) {
+  const close = quoteClose(text, open, text.length);
+  if (close === -1) {
+    const end = lineEnd(text, from);
+    out.hide(from, end, PLACEHOLDER);
+    return end;
+  }
+  let after = close + open.escapes + 1;
+  if (open.escapes === 0 && open.quote !== "`") {
+    while (after < text.length && /["'$\\A-Za-z0-9_%{-]/.test(text[after])) {
+      const char = text[after];
+      if (char === "\\" && /^(?:$|[\r\n])/.test(text.slice(after + 1, after + 2)))
+        break;
+      if (char === '"' || char === "'") {
+        const next = quoteClose(text, { quote: char, escapes: 0, start: after + 1 }, text.length);
+        if (next === -1)
+          break;
+        after = next + 1;
+      } else
+        after += char === "\\" ? 2 : 1;
+    }
+  }
+  out.hide(from, after, `${PLACEHOLDER}${"\\".repeat(open.escapes)}${open.quote}`);
+  return after;
+}
+function hideCookieArray(text, out, from, names) {
+  let at = from;
+  for (;; ) {
+    at += matchAt(/\s{0,256}/y, text, at)?.[0].length ?? 0;
+    const open = quoteAt(text, at);
+    if (open === null)
+      return at;
+    if (cookieStartsAt(text, open.start, text.length, names)) {
+      at = hideQuoted(text, out, open, open.start);
+    } else {
+      const close = quoteClose(text, open, text.length);
+      if (close === -1)
+        return open.start;
+      at = close + open.escapes + 1;
+    }
+    const comma = matchAt(/\s{0,256},/y, text, at);
+    if (comma === null)
+      return at;
+    at += comma[0].length;
+  }
+}
+function hideCookieList(text, out, from) {
+  let depth = 1;
+  let at = from;
+  while (depth > 0) {
+    COOKIE_LIST_TOKEN_RE.lastIndex = at;
+    const token = COOKIE_LIST_TOKEN_RE.exec(text);
+    if (token === null)
+      return at;
+    at = token.index + token[0].length;
+    const word = token[0];
+    if (word === "[" || word === "{")
+      depth += 1;
+    else if (word === "]" || word === "}")
+      depth -= 1;
+    else {
+      const key = word === "value" ? null : quoteAt(text, token.index);
+      if (key !== null) {
+        const close = quoteClose(text, key, text.length);
+        if (close === -1)
+          return at;
+        at = close + key.escapes + 1;
+        if (text.slice(key.start, close) !== "value")
+          continue;
+      }
+      const sign = matchAt(/\s{0,256}:\s{0,256}/y, text, at);
+      if (sign === null)
+        continue;
+      at += sign[0].length;
+      const value = quoteAt(text, at);
+      if (value !== null) {
+        const empty = quoteClose(text, value, value.start + value.escapes + 1) === value.start;
+        const close = quoteClose(text, value, value.start + PLAIN_WORDS_MAX);
+        if (close !== -1 && PLAIN_WORDS_RE.test(text.slice(value.start, close))) {
+          at = close + value.escapes + 1;
+          continue;
+        }
+        at = empty ? value.start + value.escapes + 1 : hideQuoted(text, out, value, value.start);
+        continue;
+      }
+      const number = matchAt(/-?\d[\w.+-]{0,64}/y, text, at);
+      if (number === null)
+        continue;
+      const quote = key === null ? '"' : `${"\\".repeat(key.escapes)}${key.quote}`;
+      out.hide(at, at + number[0].length, `${quote}${PLACEHOLDER}${quote}`);
+      at += number[0].length;
+    }
+  }
+  return at;
+}
+function cookieWordFrom(value, at) {
+  const line = value.split(/[\r\n]/, 1)[0];
+  const name = COOKIE_PAIR_RE.test(line) ? null : PRIVATE_COOKIE_NAME_RE.exec(line);
+  return name === null ? Number.POSITIVE_INFINITY : at + name.index + name[0].length;
+}
+function hideCookieHeader(text, out, word, from, names) {
+  const closing = quoteAt(text, from);
+  const sign = matchAt(closing === null ? COOKIE_SIGN_RE : COOKIE_KEY_SIGN_RE, text, closing === null ? from : closing.start);
+  if (sign === null)
+    return from;
+  let at = sign.index + sign[0].length;
+  const around = closing === null ? quoteBefore(text, word) : null;
+  if (around !== null) {
+    return cookieStartsAt(text, at, text.length, names) ? hideQuoted(text, out, around, at) : from;
+  }
+  if (sign[1] === ",")
+    at += matchAt(COOKIE_ENTRY_VALUE_RE, text, at)?.[0].length ?? 0;
+  if (text[at] === "[")
+    return hideCookieArray(text, out, at + 1, names);
+  const open = quoteAt(text, at);
+  if (open !== null) {
+    return cookieStartsAt(text, open.start, text.length, names) ? hideQuoted(text, out, open, open.start) : from;
+  }
+  if (sign[1] === "," || !cookieStartsAt(text, at, text.length, names))
+    return from;
+  const start = text.slice(at, at + COOKIE_WINDOW);
+  if (sign[0] === ":" && /^[^=]*\[/.test(start))
+    return from;
+  if (sign[1] !== ":" && /^[^=]*==/.test(start))
+    return from;
+  if (COOKIE_SENTENCE_RE.test(start) && !LOGIN_NAME_RE.test(start))
+    return from;
+  const end = bareCookieEnd(text, at, cookieWordFrom(start, at), names);
+  const quote = sign[1] === ":" && /^(?:$|[\r\n])/.test(text.slice(end, end + 1)) ? '"' : "";
+  out.hide(at, end, `${quote}${PLACEHOLDER}${quote}`);
+  return end;
+}
+function redactCookieHeaders(text, names) {
+  const out = new Rewriter(text);
+  COOKIE_WORD_RE.lastIndex = 0;
+  for (;; ) {
+    const word = COOKIE_WORD_RE.exec(text);
+    if (word === null)
+      return out.done();
+    const from = word.index + word[0].length;
+    if (word[1] === undefined) {
+      COOKIE_WORD_RE.lastIndex = hideCookieHeader(text, out, word.index, from, names);
+      continue;
+    }
+    const list = matchAt(COOKIE_LIST_HEAD_RE, text, from);
+    if (list !== null)
+      COOKIE_WORD_RE.lastIndex = hideCookieList(text, out, from + list[0].length);
+  }
+}
+function redactCookieValuesFirst(text, names) {
+  const out = new Rewriter(text);
+  COOKIE_VALUE_FIRST_RE.lastIndex = 0;
+  for (;; ) {
+    const head = COOKIE_VALUE_FIRST_RE.exec(text);
+    if (head === null)
+      return out.done();
+    const start = head.index + head[0].length;
+    const open = { quote: head[1].at(-1), escapes: head[1].length - 1, start };
+    const close = quoteClose(text, open, text.length);
+    if (close === -1 || matchAt(COOKIE_NAME_AFTER_RE, text, close) === null)
+      continue;
+    if (!cookieStartsAt(text, start, close, names))
+      continue;
+    out.hide(start, close, PLACEHOLDER);
+    COOKIE_VALUE_FIRST_RE.lastIndex = close;
+  }
+}
+function commandGoesOn(text, at) {
+  return /[\\^`,][ \t]{0,64}$/.test(text.slice(Math.max(0, at - 66), at));
+}
+function otherProgramAt(text, at) {
+  return OTHER_PROGRAM_RE.test(text.slice(Math.max(0, at - OTHER_PROGRAM_WINDOW), at));
+}
+function redactCookieFlags(text, names) {
+  const out = new Rewriter(text);
+  let curl = false;
+  COOKIE_FLAG_RE.lastIndex = 0;
+  for (;; ) {
+    const match = COOKIE_FLAG_RE.exec(text);
+    if (match === null)
+      return out.done();
+    if (match[1] !== undefined)
+      curl = true;
+    else if (match[2] !== undefined)
+      curl &&= commandGoesOn(text, match.index);
+    else if (match[3] !== undefined || curl && !otherProgramAt(text, match.index)) {
+      const from = match.index + match[0].length;
+      const sign = matchAt(COOKIE_FLAG_SIGN_RE, text, from);
+      let at = from + (sign?.[0].length ?? 0);
+      if (sign === null && matchAt(GLUED_COOKIE_RE, text, at) === null)
+        continue;
+      if (text[at] === "$" && quoteAt(text, at + 1) !== null)
+        at += 1;
+      const open = quoteAt(text, at);
+      const end = open === null ? bareCookieEnd(text, at, at, names) : quoteClose(text, open, Math.min(text.length, open.start + QUOTED_VALUE_MAX));
+      const stop = end === -1 ? Math.min(lineEnd(text, at), at + QUOTED_VALUE_MAX) : end;
+      if (!text.slice(at, stop).includes("=") && !cookieStartsAt(text, open?.start ?? at, stop, names))
+        continue;
+      if (open !== null)
+        at = hideQuoted(text, out, open, open.start);
+      else {
+        out.hide(at, end, PLACEHOLDER);
+        at = end;
+      }
+      COOKIE_FLAG_RE.lastIndex = at;
+    }
+  }
+}
+function redactCookies(text) {
+  if (!/cookie|curl/i.test(text))
+    return text;
+  const read = (part, names, last) => {
+    const flags = redactCookieFlags(part, names);
+    const headers = redactCookieHeaders(redactCookieValuesFirst(flags, names), names);
+    return redactCookieLayouts(redactCookieNames(headers, names, last), names);
+  };
+  if (!HIDDEN_NAME_RE.test(text))
+    return read(text, PLAIN_NAMES, true);
+  return read(read(text, PLAIN_NAMES, false), PRIVATE_NAMES_TOO, true);
+}
+function wordsHoldCookie(words) {
+  const word = words.lastIndexOf(COOKIE_WORD);
+  return word !== -1 && !COOKIE_FLAG_WORDS.has(words[0]) && words.slice(word + 1).every((w) => COOKIE_HOLDER_WORDS.has(w));
+}
+function nameEnd(text, at, step) {
+  let end = at;
+  for (let n = 0;n < COOKIE_NAME_REACH; n += 1) {
+    const next = step === 1 ? end : end - 1;
+    if (next < 0 || next >= text.length || !/[\w-]/.test(text[next]))
+      break;
+    end += step;
+  }
+  return end;
+}
+function hideGluedHeader(text, out, from, names) {
+  const sign = matchAt(COOKIE_SIGN_RE, text, from);
+  if (sign === null)
+    return from;
+  const start = from + sign[0].length;
+  if (!cookieStartsAt(text, start, text.length, names))
+    return from;
+  const end = bareCookieEnd(text, start, start, names);
+  out.hide(start, end, PLACEHOLDER);
+  return end;
+}
+function hideOpaqueCookie(text, out, from) {
+  const closing = quoteAt(text, from);
+  const sign = closing === null ? matchAt(COOKIE_SIGN_RE, text, from) : matchAt(COOKIE_KEY_SIGN_RE, text, closing.start);
+  if (sign === null || sign[1] === ",")
+    return from;
+  const value = matchAt(COOKIE_OPAQUE_VALUE_RE, text, sign.index + sign[0].length);
+  if (value === null || !isOpaque(value[2]))
+    return from;
+  const start = value.index + value[1].length;
+  out.hide(start, start + value[2].length, PLACEHOLDER);
+  return start + value[2].length;
+}
+function redactCookieNames(text, names, last) {
+  const out = new Rewriter(text);
+  COOKIE_PART_RE.lastIndex = 0;
+  for (;; ) {
+    const part = COOKIE_PART_RE.exec(text);
+    if (part === null)
+      return out.done();
+    const start = nameEnd(text, part.index, -1);
+    const end = nameEnd(text, part.index + part[0].length, 1);
+    COOKIE_PART_RE.lastIndex = end;
+    const glued = GLUED_HEADER_FLAG_RE.test(text.slice(Math.max(0, start - 1), part.index));
+    const words = keyWords(text.slice(glued ? part.index : start, end));
+    if (!wordsHoldCookie(words) || matchAt(COOKIE_ATTRIBUTE_VALUE_RE, text, end) !== null)
+      continue;
+    if (glued) {
+      if (last)
+        COOKIE_PART_RE.lastIndex = hideGluedHeader(text, out, end, names);
+      continue;
+    }
+    const list = words.at(-1) === COOKIE_JAR ? matchAt(COOKIE_LIST_HEAD_RE, text, end) : null;
+    if (list !== null) {
+      COOKIE_PART_RE.lastIndex = hideCookieList(text, out, end + list[0].length);
+      continue;
+    }
+    const after = hideCookieHeader(text, out, part.index, end, names);
+    COOKIE_PART_RE.lastIndex = after === end ? hideOpaqueCookie(text, out, end) : after;
+  }
+}
+function indentBefore(text, at) {
+  let start = at;
+  while (start > 0 && at - start < COOKIE_NAME_REACH && /[ \t]/.test(text[start - 1]))
+    start -= 1;
+  return at - start;
+}
+function hideCookieLines(text, out, word, from) {
+  const indent = indentBefore(text, word);
+  let at = from;
+  for (;; ) {
+    const next = matchAt(COOKIE_NEXT_LINE_RE, text, at);
+    if (next === null || next[1].length <= indent)
+      return at;
+    const start = at + next[0].length;
+    const wordFrom = cookieWordFrom(text.slice(start, start + COOKIE_WINDOW), start);
+    at = Number.isFinite(wordFrom) ? bareCookieEnd(text, start, wordFrom, PRIVATE_NAMES_TOO) : lineEnd(text, start);
+    out.hide(start, at, PLACEHOLDER);
+  }
+}
+function cellEnd(text, from) {
+  CELL_END_RE.lastIndex = from;
+  const bar = CELL_END_RE.exec(text)?.index ?? text.length;
+  return from + text.slice(from, bar).trimEnd().length;
+}
+function redactLaidOutCookies(text, names) {
+  const out = new Rewriter(text);
+  const layoutRe = names === PLAIN_NAMES ? COOKIE_LAYOUT_RE : PRIVATE_COOKIE_LAYOUT_RE;
+  layoutRe.lastIndex = 0;
+  for (;; ) {
+    const head = layoutRe.exec(text);
+    if (head === null)
+      return out.done();
+    const [whole, tableBar, ownLine] = head;
+    const lead = text.slice(Math.max(0, head.index - COOKIE_NAME_REACH - 1), head.index);
+    if (ownLine !== undefined && !COOKIE_LINE_LEAD_RE.test(lead))
+      continue;
+    if (tableBar !== undefined && !COOKIE_CELL_LEAD_RE.test(lead))
+      continue;
+    const start = head.index + whole.length;
+    const wordFrom = cookieWordFrom(text.slice(start, start + COOKIE_WINDOW), start);
+    const cell = tableBar === undefined ? Number.POSITIVE_INFINITY : cellEnd(text, start);
+    const end = Number.isFinite(cell) && !Number.isFinite(wordFrom) ? cell : Math.min(cell, bareCookieEnd(text, start, wordFrom, names));
+    out.hide(start, end, PLACEHOLDER);
+    layoutRe.lastIndex = ownLine === undefined ? end : hideCookieLines(text, out, head.index, end);
+  }
+}
+function redactFoldedCookies(text) {
+  const out = new Rewriter(text);
+  HIDDEN_COOKIE_LINE_RE.lastIndex = 0;
+  for (;; ) {
+    const head = HIDDEN_COOKIE_LINE_RE.exec(text);
+    if (head === null)
+      return out.done();
+    const end = head.index + head[0].length;
+    HIDDEN_COOKIE_LINE_RE.lastIndex = hideCookieLines(text, out, head.index, end);
+  }
+}
+function redactCookieLayouts(text, names) {
+  return redactFoldedCookies(redactLaidOutCookies(text, names));
+}
+function isCookieValue(name, value) {
+  if (typeof name !== "string" || typeof value !== "string" || !/cookie/i.test(name))
+    return false;
+  const holds = name.length <= COOKIE_NAME_MAX_CHARS && wordsHoldCookie(keyWords(name));
+  if (!holds && !COOKIE_NAME_RE.test(name))
+    return false;
+  const paired = [value, stripPrivateRegions(value)].some((text) => cookieStartsAt(text, 0, text.length, PRIVATE_NAMES_TOO));
+  return paired || holds && isOpaque(value);
+}
+function isCookiePair(record) {
+  return isCookieValue(record["name"] ?? record["key"] ?? record["header"], record["value"]);
+}
 function lineBreaksOf(span) {
   return span.match(/\r\n|\n|\r/g)?.join("") ?? "";
 }
@@ -5282,6 +6397,32 @@ function wordValueReplacement(match, label, sep, value, ...where) {
   const open = unfinishedQuote(bare, endsLine(match, where), "none");
   return open !== null ? `${label}${sep}${open}${PLACEHOLDER}` : `${label}${sep}${PLACEHOLDER}${lineBreaksOf(value)}`;
 }
+function absentMark(text) {
+  const usual = String.fromCodePoint(MARK_RANGES[0][0]);
+  if (!text.includes(usual))
+    return usual;
+  const held = new Set(text);
+  for (const [first, last] of MARK_RANGES) {
+    for (let code = first;code <= last; code++) {
+      const mark = String.fromCodePoint(code);
+      if (!held.has(mark))
+        return mark;
+    }
+  }
+  throw new Error("the text holds every private-use character: no mark is left for the redactor");
+}
+function redactShareLinks(text) {
+  const hide = (_match, address) => `${address}${PLACEHOLDER}`;
+  return text.replace(SHARE_LINK_LAST_RE, hide).replace(SHARE_LINK_FIRST_RE, hide);
+}
+function isOpaque(value) {
+  if (!OPAQUE_VALUE_RE.test(value))
+    return false;
+  if ((value.match(MIXED_PLACE_RE)?.length ?? 0) >= MIXED_PLACES_MIN && /[A-Z]/.test(value)) {
+    return true;
+  }
+  return value.split(/[-._~:+]/u).some((piece) => piece.length >= OPAQUE_PIECE_MIN && /[A-Za-z]/u.test(piece) && /\d/u.test(piece));
+}
 function scanRawOutput(text, opts = {}) {
   if (!text)
     return { text, truncated: false };
@@ -5295,7 +6436,16 @@ function scanRawOutput(text, opts = {}) {
   const truncated = out.length > maxInput;
   if (truncated)
     out = out.slice(0, maxInput) + SCAN_TRUNCATED_MARKER;
-  out = stripPrivateRegions(out);
+  out = redactPasses(stripPrivateRegions(out), opts);
+  if (COLOUR_CODE_RE.test(out)) {
+    const mark = absentMark(out);
+    const marked = out.replace(COLOUR_CODES_RE, (code) => `${code}${mark}`);
+    out = redactPasses(marked, opts).replaceAll(mark, "");
+  }
+  return { text: out, truncated };
+}
+function redactPasses(text, opts) {
+  let out = text;
   out = out.replace(JSON_MEMBER_RE, jsonWideReplacement);
   out = replaceReadings(out, JSON_ENTRY_RE, (match, keyPart, value, ...where) => {
     const open = unfinishedQuote(value, endsLine(match, where), "backslash");
@@ -5306,26 +6456,42 @@ function scanRawOutput(text, opts = {}) {
   out = replaceReadings(out, ENV_RE, wordValueReplacement);
   out = out.replace(BEARER_RE, (_match, prefix) => `${prefix}${PLACEHOLDER}`);
   out = out.replace(JWT_RE, PLACEHOLDER);
-  out = out.replace(YAML_SECRET_BLOCK_RE, (_match, indent, key) => `${indent}${key}: "${PLACEHOLDER}"
+  out = out.replace(YAML_SECRET_BLOCK_RE, (_match, codes, indent, key) => `${codes}${indent}${key}: "${PLACEHOLDER}"
 `);
-  out = out.replace(YAML_SECRET_LIST_BLOCK_RE, (_match, indent, gap, key) => `${indent}-${gap}${key}: "${PLACEHOLDER}"
+  out = out.replace(YAML_SECRET_LIST_BLOCK_RE, (_match, codes, indent, gap, key) => `${codes}${indent}-${gap}${key}: "${PLACEHOLDER}"
 `);
   out = out.replace(COLON_QUOTED_LINES_RE, quotedLinesReplacement);
   out = replaceReadings(out, COLON_VALUE_RE, redactColonValue);
   out = replaceReadings(out, COLON_WIDE_RE, redactColonValue);
   out = replaceReadings(out, FLAG_VALUE_RE, wordValueReplacement);
+  let valueMark = null;
   if (opts.redactTokens) {
-    out = replaceReadings(out, ENV_SUFFIXED_TOKEN_LABEL_RE, (match, key, sep, value, ...where) => bareTokenPassTakes(key) ? wordValueReplacement(match, key, sep, value, ...where) : match);
-    out = redactBareTokens(out);
+    out = redactCookiesInRuns(out, absentMark(out));
+    valueMark = absentMark(out);
+    out = redactBareTokens(markSuffixedValues(out, valueMark));
+  } else if (opts.redactVendorTokens) {
+    valueMark = absentMark(out);
+    out = markSuffixedValues(out, valueMark).replace(VENDOR_TOKEN_RE, PLACEHOLDER);
   }
   if (opts.redactInfra)
     out = redactInfraTopology(out);
   else if (opts.redactUrlCredentials)
     out = redactUrlCredentials(out);
-  out = replaceReadings(out, ENV_SUFFIXED_RE, wordValueReplacement);
+  if (valueMark !== null)
+    out = hideMarkedValues(out, valueMark, true);
+  const cookieMark = valueMark ?? absentMark(out);
+  out = replaceReadings(out, out.includes(cookieMark) ? envSuffixedRe(cookieMark) : ENV_SUFFIXED_RE, (match, label, sep, value, ...where) => {
+    const sign = sep.replace(cookieMark, "");
+    return opensCookieHeader(value) ? `${label}${sign}${cookieMark}${value}` : wordValueReplacement(match, label, sign, value, ...where);
+  });
   out = replaceReadings(out, JSON_WIDE_LAST_RE, jsonWideReplacement);
-  out = quoteRedactedFrontmatter(out);
-  return { text: out, truncated };
+  const waiting = out.includes(cookieMark);
+  out = redactCookies(out);
+  if (waiting) {
+    out = hideMarkedValues(out, cookieMark, false);
+    out = replaceReadings(out, ENV_SUFFIXED_RE, wordValueReplacement);
+  }
+  return quoteRedactedFrontmatter(redactShareLinks(out));
 }
 function redactRawOutput(text, opts = {}) {
   return scanRawOutput(text, opts).text;
@@ -5424,13 +6590,49 @@ function argvValueOfSecretFlag(flag, item) {
     return false;
   return typeof item === "number" || typeof item === "string";
 }
-function siblingPairDeclaresSecret(item) {
+function siblingPairDeclaresSecret(item, declares = isSecretKeyName) {
   if (typeof item !== "object" || item === null)
     return false;
   if (!isPlainContainer(item))
     return false;
   const record = item;
-  return "value" in record && isSecretKeyName(record["name"]);
+  if (!("value" in record))
+    return false;
+  if (declares(record["name"]) || isCookiePair(record))
+    return true;
+  return [record["key"], record["header"]].some((label) => typeof label === "string" && declares(label) && keyHidesValue(label));
+}
+function argvValueOfCookieFlag(flag, item) {
+  if (typeof flag !== "string" || typeof item !== "string")
+    return false;
+  const match = COOKIE_FLAG_ITEM_RE.exec(flag);
+  return match !== null && match[0] === flag && match[1] === undefined && item.includes("=");
+}
+function itemHoldsCredential(items, index, taken) {
+  if (index === 0 || taken)
+    return false;
+  const before = items[index - 1];
+  const item = items[index];
+  return argvValueOfSecretFlag(before, item) || argvValueOfCookieFlag(before, item) || isCookieValue(before, item);
+}
+function gluedCookiesHidden(items) {
+  let curl = typeof items[0] === "string" && /curl/i.test(items[0]);
+  return items.map((item) => {
+    if (typeof item !== "string")
+      return item;
+    curl ||= CURL_PROGRAM_RE.test(item);
+    return curl && COOKIE_FLAG_ITEM_RE.exec(item)?.[1] !== undefined ? PLACEHOLDER : item;
+  });
+}
+function isCookieText(key, item) {
+  if (isCookieValue(key, item))
+    return true;
+  if (typeof item !== "string" || !COOKIE_LIST_NAME_RE.test(key))
+    return false;
+  return LISTED_COOKIE_RE.test(item) && isCookieValue("cookie", item);
+}
+function isCookieEntry(item) {
+  return typeof item === "object" && item !== null && isPlainContainer(item) && (("name" in item) || ("key" in item)) && "value" in item && item.value !== "" && item.value !== PLACEHOLDER && !(typeof item.value === "string" && PLAIN_WORDS_RE.test(item.value));
 }
 function redactStructured(input, opts = {}) {
   let redacted = false;
@@ -5440,6 +6642,20 @@ function redactStructured(input, opts = {}) {
     if (secretIdentifiers.size < MAX_REPORTED_IDENTIFIERS)
       secretIdentifiers.add(location);
   };
+  const cookiesHidden = (key, child) => {
+    if (!Array.isArray(child))
+      return child;
+    const entries = COOKIE_LIST_NAME_RE.test(key);
+    if (!entries && !/cookie/i.test(key))
+      return child;
+    return child.map((item) => {
+      const entry = entries && isCookieEntry(item);
+      if (!entry && !isCookieText(key, item))
+        return item;
+      redacted = true;
+      return entry ? { ...item, value: PLACEHOLDER } : PLACEHOLDER;
+    });
+  };
   const walkEntries = (source, location, secretKey) => {
     const out = {};
     let index = 0;
@@ -5447,10 +6663,18 @@ function redactStructured(input, opts = {}) {
       if (keyNameCarriesSecret(key))
         record(`${location === "" ? "" : location}#${index}`);
       const childLocation = location === "" ? key : `${location}.${key}`;
-      out[key] = walk(child, childLocation, secretKey(key), isIdentifierKeyName(key));
+      out[key] = walk(cookiesHidden(key, child), childLocation, secretKey(key, child), isIdentifierKeyName(key));
       index += 1;
     }
     return out;
+  };
+  const scanLeaf = (value) => {
+    const scan = scanRawOutput(value, opts);
+    if (scan.text !== value)
+      redacted = true;
+    if (scan.truncated)
+      truncated = true;
+    return scan.text;
   };
   const walk = (value, location, underSecretKey, underIdentifierKey) => {
     if (underSecretKey) {
@@ -5460,28 +6684,30 @@ function redactStructured(input, opts = {}) {
         redacted = true;
       return PLACEHOLDER;
     }
+    if (typeof value === "string" && /<private\b/i.test(value)) {
+      const bare = stripPrivateRegions(value);
+      redacted = true;
+      return underIdentifierKey || isPathLikeValue(value) ? walk(bare, location, false, underIdentifierKey) : scanLeaf(bare);
+    }
     if (typeof value === "string" && (underIdentifierKey || isPathLikeValue(value))) {
       const secretShaped = opts.foreignIdentifiers === true && underIdentifierKey ? foreignIdentifierCarriesSecret(value) : identifierCarriesSecret(value);
       if (secretShaped)
         record(location);
-      const cleaned = opts.redactInfra === true || opts.redactUrlCredentials === true ? redactUrlCredentials(value) : value;
+      const cleaned = redactShareLinks(opts.redactInfra === true || opts.redactUrlCredentials === true ? redactUrlCredentials(value) : value);
       if (cleaned !== value)
         redacted = true;
       return cleaned;
     }
-    if (typeof value === "string") {
-      const scan = scanRawOutput(value, opts);
-      if (scan.text !== value)
-        redacted = true;
-      if (scan.truncated)
-        truncated = true;
-      return scan.text;
-    }
+    if (typeof value === "string")
+      return scanLeaf(value);
     if (Array.isArray(value)) {
       let valueTaken = false;
-      return value.map((item, index) => {
+      const items = gluedCookiesHidden(value);
+      return items.map((item, index) => {
+        if (item !== value[index])
+          redacted = true;
         const itemLocation = `${location}[${index}]`;
-        const isValue = index > 0 && !valueTaken && argvValueOfSecretFlag(value[index - 1], item);
+        const isValue = itemHoldsCredential(value, index, valueTaken);
         valueTaken = isValue;
         if (isValue)
           return walk(item, itemLocation, true, false);
@@ -5494,7 +6720,8 @@ function redactStructured(input, opts = {}) {
     if (typeof value === "object" && value !== null) {
       if (!isPlainContainer(value))
         return value;
-      return walkEntries(value, location, isSecretKeyName);
+      const secretPair = siblingPairDeclaresSecret(value, (name) => typeof name === "string" && keyHidesValue(name));
+      return walkEntries(value, location, (key, child) => isSecretKeyName(key) || isCookieValue(key, child) || secretPair && key === "value");
     }
     return value;
   };
@@ -5505,10 +6732,33 @@ function redactStructured(input, opts = {}) {
     secretIdentifiers: Object.freeze([...secretIdentifiers].toSorted())
   };
 }
-var REDACTION_PLACEHOLDER = "***REDACTED***", PLACEHOLDER, PLACEHOLDER_PATTERN, PRIVATE_REGION_PLACEHOLDER = "***PRIVATE***", MAX_REDACTOR_INPUT, SCAN_TRUNCATED_SENTINEL = "***SCAN_TRUNCATED***", SCAN_TRUNCATED_MARKER, PRIVATE_OPEN_TAG_RE, PRIVATE_CLOSE_TAG_RE, SECRET_KEYS, KEY_PATTERN, LABEL_PREFIX = "(?:[A-Za-z0-9]+[-_.])*", LABEL_SUFFIX = "[-_](?:access[-_]?)?key", LABEL_PATTERN, QUOTED_VALUE_MAX = 4096, INNER_LABEL, NOT_KEY, GLUED_PREFIX = "(?:[A-Za-z0-9]+[-_.]){0,8}", WHOLE_KEY, GLUED_LABEL, STRING_END = `["'](?:[\\s,;:)\\]}]|(?![\\s\\S]))`, WORD_STRING_END = `["'][,;:)\\]}]*(?:\\s|(?![\\s\\S]))`, GLUED_FLAG, WORD_END, WORD, UNFINISHED_HELD, LABEL_START, LABEL_VALUE, BEARER_CHARS = "A-Za-z0-9._\\-+/=~%", GLUED_TAIL, LABEL_VALUE_ACROSS_LINES, ON_LATER_LINE = `[ \\t]*(?:\\r\\n?|\\n)\\s*`, LABEL_WORD, KEY_CLOSE = `(?:\\\\?["'\`]\\]?|\\])`, LABEL_PAST_LINE, LABEL_PAST_LINE_START, LABELS_PAST_LINE_MAX = 256, LINE_REST = "(?#rest-of-line)", NEXT_LABEL_PAST_LINE_RE, NEXT_LABEL_PAST_LINE_START_RE, BEARER_TOKEN, SECRET_KEY_NAME_FRAGMENTS, SECRET_KEY_NAME_RE, ENV_RE, ENV_SUFFIXED_RE, ENV_SUFFIXED_TOKEN_LABEL_RE, BEARER_HEADER_DONE, COLON_VALUE_RE, COLON_QUOTED_LINES_RE, COLON_WIDE_RE, REDACTED_BEARER_VALUE_RE, SECRET_FLAG_PATTERN, FLAG_VALUE_RE, BLOCK_HEAD_TAIL = `[ \\t]*:[ \\t]*(?:[|>](?:[+-]?\\d{0,2}|\\d{1,2}[+-])[ \\t]*)?(?:#[^\\r\\n]*)?\\r?\\n`, YAML_SECRET_BLOCK_RE, YAML_SECRET_LIST_BLOCK_RE, ENTRY_SIGN = `(?:=>|[:=](?!>))`, BARE_ENTRY_VALUE = `[^\\s"',:{}\\[\\]][^\\s,}\\]]*`, MEMBER_KEY_MAX = 256, MEMBER_KEY_START = `(["'])(?<=[{,]\\s*["'])`, NEXT_MEMBER, JSON_MEMBER_RE, JSON_ENTRY_RE, JSON_WIDE_ENTRY_RE, JSON_WIDE_LAST_RE, BEARER_RE, ESCAPED_BODY = `(?:\\\\\\\\(?:\\\\[^\\r\\n]|[^\\\\\\r\\n])|\\\\(?!\\\\|\\2)[^\\r\\n]|[^\\\\\\r\\n])*`, ESCAPED_JSON_ENTRY_RE, JWT_RE, IPV4_OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)", IPV4, BASIC_AUTH_URL_RE, IPV4_PORT_RE, FQDN_PORT_SOURCE_EXTS, FQDN_PORT_RE, INTERNAL_HOST_RE, IPV6_RE, IPV4_BARE_RE, VENDOR_TOKEN_RE, HIGH_ENTROPY_TOKEN_RE, CONTENT_ADDRESS_RE, SIGNAL_ID_RE, BASE64_SECRET_RE, HIGH_ENTROPY_RUN_RE, CREDENTIAL_QUERY_KEYS, CREDENTIAL_QUERY_KEY_SET, TOKEN_USERINFO_SCHEMES, FRONTMATTER_BLOCK_RE, FRONTMATTER_SCALAR_RE, FRONTMATTER_QUOTED_TAIL_RE, FRONTMATTER_ITEM_RE, FRONTMATTER_FLOW_ITEM_RE, MAY_END_WITH_LABEL_RE, FLAG_AT_END_RE, IDENTIFIER_KEY_RE, PATH_ANCHOR_RE, VENDOR_TOKEN_TEST_RE, MAX_REPORTED_IDENTIFIERS = 12, SECRET_FLAG_RE;
+var REDACTION_PLACEHOLDER = "***REDACTED***", PLACEHOLDER, PLACEHOLDER_PATTERN, PRIVATE_REGION_PLACEHOLDER = "***PRIVATE***", PRIVATE_PLACEHOLDER_PATTERN, MAX_REDACTOR_INPUT, SCAN_TRUNCATED_SENTINEL = "***SCAN_TRUNCATED***", SCAN_TRUNCATED_MARKER, PRIVATE_OPEN_TAG_RE, PRIVATE_CLOSE_TAG_RE, SECRET_KEYS, KEY_PATTERN, LABEL_PREFIX = "(?:[A-Za-z0-9]+[-_.])*", LABEL_SUFFIX = "[-_](?:access[-_]?)?key", LABEL_PATTERN, QUOTED_VALUE_MAX = 4096, INNER_LABEL, NOT_KEY, GLUED_PREFIX = "(?:[A-Za-z0-9]+[-_.]){0,8}", WHOLE_KEY, GLUED_LABEL, STRING_END = `["'](?:[\\s,;:)\\]}]|(?![\\s\\S]))`, WORD_STRING_END = `["'][,;:)\\]}]*(?:\\s|(?![\\s\\S]))`, GLUED_FLAG, WORD_END, WORD, UNFINISHED_HELD, LABEL_START, LABEL_VALUE, BEARER_CHARS = "A-Za-z0-9._\\-+/=~%", GLUED_TAIL, LABEL_VALUE_ACROSS_LINES, ON_LATER_LINE = `[ \\t]*(?:\\r\\n?|\\n)\\s*`, LABEL_WORD, KEY_CLOSE = `(?:\\\\?["'\`]\\]?|\\])`, LABEL_PAST_LINE, LABEL_PAST_LINE_START, LABELS_PAST_LINE_MAX = 256, LINE_REST = "(?#rest-of-line)", NEXT_LABEL_PAST_LINE_RE, NEXT_LABEL_PAST_LINE_START_RE, BEARER_TOKEN, SECRET_KEY_NAME_FRAGMENTS, SECRET_KEY_NAME_RE, ENV_RE, ENV_SUFFIXED_RE, BEARER_HEADER_DONE, COLON_VALUE_RE, COLON_QUOTED_LINES_RE, COLON_WIDE_RE, REDACTED_BEARER_VALUE_RE, SECRET_FLAG_PATTERN, FLAG_VALUE_RE, COLOUR_CODE = "(?:(?:\\u001b|\\^\\[|\\\\(?:x1b|u001b|u\\{1b\\}|0?33|e))\\[|\\u009b)[0-9;:]*[A-Za-z]", BLOCK_HEAD_TAIL = `[ \\t]*:[ \\t]*(?:[|>](?:[+-]?\\d{0,2}|\\d{1,2}[+-])[ \\t]*)?(?:#[^\\r\\n]*)?\\r?\\n`, YAML_SECRET_BLOCK_RE, YAML_SECRET_LIST_BLOCK_RE, ENTRY_SIGN = `(?:=>|[:=](?!>))`, BARE_ENTRY_VALUE = `[^\\s"',:{}\\[\\]][^\\s,}\\]]*`, MEMBER_KEY_MAX = 256, MEMBER_KEY_START = `(["'])(?<=[{,]\\s*["'])`, NEXT_MEMBER, JSON_MEMBER_RE, JSON_ENTRY_RE, JSON_WIDE_ENTRY_RE, JSON_WIDE_LAST_RE, BEARER_RE, ESCAPED_BODY = `(?:\\\\\\\\(?:\\\\[^\\r\\n]|[^\\\\\\r\\n])|\\\\(?!\\\\|\\2)[^\\r\\n]|[^\\\\\\r\\n])*`, ESCAPED_JSON_ENTRY_RE, JWT_RE, IPV4_OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)", IPV4, BASIC_AUTH_URL_RE, IPV4_PORT_RE, FQDN_PORT_SOURCE_EXTS, FQDN_PORT_RE, INTERNAL_HOST_RE, IPV6_RE, IPV4_BARE_RE, VENDOR_TOKEN_RE, HIGH_ENTROPY_TOKEN_RE, CONTENT_ADDRESS_RE, SIGNAL_ID_RE, BASE64_SECRET_RE, BASE64_RUN_END_RE, BASE64_RUN_START_RE, COOKIE_HEAD_VALUE_RE, COOKIE_IN_RUN_RE, COOKIE_BEFORE_RUN = 16, CREDENTIAL_QUERY_KEYS, CREDENTIAL_QUERY_KEY_SET, TOKEN_USERINFO_SCHEMES, FRONTMATTER_BLOCK_RE, FRONTMATTER_SCALAR_RE, FRONTMATTER_QUOTED_TAIL_RE, FRONTMATTER_ITEM_RE, FRONTMATTER_FLOW_ITEM_RE, COOKIE_WINDOW = 512, COOKIE_PAIR = "[A-Za-z0-9!#$%&*+.^_|~\\[\\]-]{1,256}=(?!>)", COOKIE_PAIR_RE, PRIVATE_COOKIE_NAME, HIDDEN_NAME_RE, PRIVATE_COOKIE_NAME_RE, PLAIN_NAMES, PRIVATE_NAMES_TOO, COOKIE_WORD_RE, LOGIN_NAME_RE, COOKIE_SENTENCE_RE, PLAIN_WORDS_RE, PLAIN_WORDS_MAX = 160, ESCAPED_QUOTE_RE, COOKIE_SIGN_RE, COOKIE_KEY_SIGN_RE, COOKIE_ENTRY_VALUE_RE, COOKIE_LIST_HEAD_RE, COOKIE_VALUE_FIRST_RE, COOKIE_NAME_AFTER_RE, CURL_SWITCHES = "[0-9aBfgGiIjklLMnNOpqRsSvZ#:]{0,16}", COOKIE_FLAG_RE, PROGRAM_WITH_B, OTHER_PROGRAM_RE, OTHER_PROGRAM_WINDOW = 160, COOKIE_FLAG_SIGN_RE, COOKIE_FLAG_ITEM_RE, GLUED_COOKIE_RE, COOKIE_OBJECT_MAX = 4096, OPEN_OBJECTS_MAX = 8, COOKIE_LIST_TOKEN_RE, COOKIE_PART_RE, COOKIE_NAME_REACH = 64, COOKIE_HOLDER_WORDS, COOKIE_FLAG_WORDS, COOKIE_WORD = "cookie", COOKIE_JAR = "jar", COOKIE_OPAQUE_VALUE_RE, GLUED_HEADER_FLAG_RE, COOKIE_ATTRIBUTE, COOKIE_ATTRIBUTE_VALUE_RE, cookieLayoutRe = (pair) => new RegExp("(?<![A-Za-z0-9_-])(?:Set[-_]?)?Cookie2?(?:" + "[*_`]{0,3}[ \\t]{0,8}(?:[:=][ \\t]{0,8}[*_`]{1,3}|(\\|))[ \\t]{0,16}[*_`]{0,3}|" + "[*_`]{1,3}[ \\t]{0,8}[:=][ \\t]{0,16}[*_`]{0,3}|" + "([*_`]{0,3}[ \\t]{0,8}:?[*_`]{0,3}[ \\t]{0,8}(?:[|>][+-]?\\d?)?[ \\t]{0,8}\\r?\\n[ \\t>]{0,64}))" + `(?!${COOKIE_ATTRIBUTE}|${PLACEHOLDER_PATTERN}(?![A-Za-z0-9_-]))(?=${pair})`, "gi"), COOKIE_LAYOUT_RE, PRIVATE_COOKIE_LAYOUT_RE, COOKIE_LINE_LEAD_RE, COOKIE_CELL_LEAD_RE, CELL_END_RE, COOKIE_NEXT_LINE_RE, HIDDEN_COOKIE_LINE_RE, COOKIE_NAME_RE, COOKIE_NAME_MAX_CHARS = 128, COLOUR_CODE_RE, COLOUR_CODES_RE, MARK_RANGES, LINK_SLASH = "(?:\\\\?/|%2F)", LINK_PART_CHARS = "[A-Za-z0-9_*%=+.~-]", LINK_PART, LINK_QUERY_REST = `[^\\s#"'<>]{0,512}`, LAST_SIGN, FIRST_SIGN, LINK_REST_CHARS = "[^\\s\"'<>`)\\]}]", shareLinks = ({
+  query,
+  lazy
+}) => [
+  [`share\\.1password\\.(?:com|eu|ca)${LINK_SLASH}s${query}`, ""],
+  [`send\\.bitwarden\\.com${query}`, `${LINK_SLASH}?${LINK_PART}${LINK_SLASH}${LINK_PART}`],
+  [
+    `vault\\.(?:bitwarden\\.(?:com|eu)|bitwarden-gov\\.com)${query}`,
+    `${LINK_SLASH}send${LINK_SLASH}${LINK_PART}${LINK_SLASH}${LINK_PART}`
+  ],
+  [
+    `pass\\.proton\\.(?:me${LINK_SLASH}(?:s|secure-link)${LINK_SLASH}${LINK_PART}${lazy}|` + `(?:me${LINK_SLASH}(?:secure-|(?:s|secure-link)%))?${PLACEHOLDER_PATTERN}${LINK_PART_CHARS}{0,256}${lazy})${query}`,
+    ""
+  ],
+  [
+    `(?:keepersecurity\\.(?:com|eu|com\\.au|ca|jp)|govcloud\\.keepersecurity\\.us)` + `${LINK_SLASH}vault${LINK_SLASH}share${query}`,
+    ""
+  ],
+  [
+    `(?:share\\.)?yopass\\.se${query}`,
+    `${LINK_SLASH}(?:[sf]${LINK_SLASH}${LINK_PART}${LINK_SLASH}${LINK_PART}|r${LINK_SLASH}${LINK_PART})`
+  ]
+], LINK_PART_HIDDEN, LINK_SIGN, shareLinkRegExp = (reach) => new RegExp(`(?:(?<![A-Za-z0-9.-])|(?<=%2F))((?:${shareLinks(reach).map(([address, fragment]) => `${address}(?=${LINK_SIGN}(?:${fragment}${LINK_REST_CHARS}|${LINK_PART_HIDDEN}))`).join("|")})${LINK_SIGN})${LINK_REST_CHARS}+`, "gi"), SHARE_LINK_LAST_RE, SHARE_LINK_FIRST_RE, CODE_DECOR = "(?:<[^<>\\r\\n]{0,200}>|[\"'*_`(\\[]){0,8}", COUNTED_WORDS, SIGN_IN_CODE, LONG_CODE_AHEAD = "(?=[A-Z0-9-]{6}|\\d{3,4} \\d{3})", PHRASE_GAP = "(?:[ -]|[ \\t]?\\r?\\n[ \\t>]{0,8})", ORDINARY_CODE_KINDS, SIGN_IN_PHRASE, PROGRAM_WORDS = "(?:base|block|coverage|editor|length|limit|lines?|owners?|path|quality|review|sample|size|style)", NAMED_PHRASE, PHRASE_SHORT_NAME = "(?:[ \\t]{1,4}[(\\[](?:\\d?[A-Za-z]{2,12}|[A-Za-z]{4}\\d|[A-Za-z]{6,11}\\d{1,3})[)\\]])?", PHRASE_TAIL = "(?:[ \\t]+(?:for|to|from)(?:[ \\t]+[^\\s,:;]{1,60}){1,5}?)?", SIGN_IN_PURPOSE = "(?:complete[ \\t]{1,4}(?:your[ \\t]{1,4})?)?(?:sign[- ]?in|log[- ]?in|verify|authenticate|confirm)", SIGN_IN_CODE_RES, LOGIN_SEGMENTS, LOGIN_CODE_FIELD = "code", LOGIN_FIELDS, REPOSITORY_SEGMENTS, OPAQUE_VALUE_RE, OPAQUE_PIECE_MIN = 12, MIXED_PLACE_RE, MIXED_PLACES_MIN = 4, MAY_END_WITH_LABEL_RE, FLAG_AT_END_RE, IDENTIFIER_KEY_RE, PATH_ANCHOR_RE, VENDOR_TOKEN_TEST_RE, MAX_REPORTED_IDENTIFIERS = 12, SECRET_FLAG_RE, CURL_PROGRAM_RE, COOKIE_LIST_NAME_RE, LISTED_COOKIE_RE;
 var init_redactor = __esm(() => {
   PLACEHOLDER = REDACTION_PLACEHOLDER;
   PLACEHOLDER_PATTERN = PLACEHOLDER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  PRIVATE_PLACEHOLDER_PATTERN = PRIVATE_REGION_PLACEHOLDER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   MAX_REDACTOR_INPUT = 1024 * 1024;
   SCAN_TRUNCATED_MARKER = `
 
@@ -5556,8 +6806,7 @@ ${SCAN_TRUNCATED_SENTINEL} [redactor scan window exceeded (> 1 MiB); the unscann
   SECRET_KEY_NAME_FRAGMENTS = ["key"];
   SECRET_KEY_NAME_RE = new RegExp(`(?:${KEY_PATTERN}|${SECRET_KEY_NAME_FRAGMENTS.join("|")})`, "i");
   ENV_RE = readingRegExp(`(?<![A-Za-z0-9])(${KEY_PATTERN})(\\s*=>?\\s*)(${wordValue("none", false)})`, "gi");
-  ENV_SUFFIXED_RE = readingRegExp(`(?<![A-Za-z0-9])((?:${KEY_PATTERN})${LABEL_SUFFIX})(\\s*=>?\\s*)(${wordValue("none", true)})`, "gi");
-  ENV_SUFFIXED_TOKEN_LABEL_RE = readingRegExp(`(?<![A-Za-z0-9_])((?:[A-Za-z0-9]+[-_]){1,8}(?:${KEY_PATTERN})${LABEL_SUFFIX})` + `(\\s*=>?\\s*)(${wordValue("none", true)})`, "gi");
+  ENV_SUFFIXED_RE = envSuffixedRe("");
   BEARER_HEADER_DONE = `Bearer\\s+${PLACEHOLDER_PATTERN}`;
   COLON_VALUE_RE = readingRegExp(`(?<!")\\b(${KEY_PATTERN})([ \\t]*:[ \\t]*)` + `(${UNFINISHED_HELD}|${keyFreeQuoted('"', "backslash")}|${keyFreeQuoted("'", "doubled")}|` + `${quotedOnOneLine('"', "backslash")}${LINE_REST}|${quotedOnOneLine("'", "doubled")}${LINE_REST}|` + `${quotedAcrossLines('"', "backslash")}|${quotedAcrossLines("'", "doubled")}|` + `"[^"]*"${LINE_REST}|'[^']*'${LINE_REST}|${BEARER_HEADER_DONE}|(?=[^\\r\\n])${LINE_REST})`, "gi");
   COLON_QUOTED_LINES_RE = new RegExp(`(?<![A-Za-z0-9])((?:${KEY_PATTERN})(?:${LABEL_SUFFIX})?)([ \\t]*[:=][ \\t]*)` + `(${UNFINISHED_HELD}|${keyFreeQuoted('"', "backslash")}|${keyFreeQuoted("'", "doubled")})`, "gi");
@@ -5565,8 +6814,8 @@ ${SCAN_TRUNCATED_SENTINEL} [redactor scan window exceeded (> 1 MiB); the unscann
   REDACTED_BEARER_VALUE_RE = new RegExp(`^Bearer\\s+${PLACEHOLDER_PATTERN}$`, "i");
   SECRET_FLAG_PATTERN = `-{1,2}(?!no[-_])${LABEL_PATTERN}`;
   FLAG_VALUE_RE = readingRegExp(`(?<![A-Za-z0-9._-])(${SECRET_FLAG_PATTERN})([ \\t]+)` + `((?:=[ \\t]*)?(?:${wordValue("none", true)}))`, "gi");
-  YAML_SECRET_BLOCK_RE = new RegExp(`^([ \\t]*)(${LABEL_PATTERN})${BLOCK_HEAD_TAIL}` + "(?:(?:[ \\t]*\\r?\\n)*\\1[ \\t]+[^\\r\\n]*\\r?\\n?)+", "gim");
-  YAML_SECRET_LIST_BLOCK_RE = new RegExp(`^([ \\t]*)-([ \\t]+)(${LABEL_PATTERN})${BLOCK_HEAD_TAIL}` + "(?:(?:[ \\t]*\\r?\\n)*\\1[ \\t]\\2[ \\t]+[^\\r\\n]*\\r?\\n?)+", "gim");
+  YAML_SECRET_BLOCK_RE = new RegExp(`^((?:${COLOUR_CODE})*)([ \\t]*)(${LABEL_PATTERN})${BLOCK_HEAD_TAIL}` + "(?:(?:[ \\t]*\\r?\\n)*\\2[ \\t]+[^\\r\\n]*\\r?\\n?)+", "gim");
+  YAML_SECRET_LIST_BLOCK_RE = new RegExp(`^((?:${COLOUR_CODE})*)([ \\t]*)-([ \\t]+)(${LABEL_PATTERN})${BLOCK_HEAD_TAIL}` + "(?:(?:[ \\t]*\\r?\\n)*\\2[ \\t]\\3[ \\t]+[^\\r\\n]*\\r?\\n?)+", "gim");
   NEXT_MEMBER = `(?=\\s*(?:,\\s*(?:"[^"\\\\\\r\\n]{0,${MEMBER_KEY_MAX}}"|'[^'\\\\\\r\\n]{0,${MEMBER_KEY_MAX}}')\\s*(?::|=>)|` + `\\}(?:[ \\t]*[}\\]])*[ \\t]*(?:,[ \\t]*)?(?:\\r|\\n|(?![\\s\\S]))))`;
   JSON_MEMBER_RE = new RegExp(`(${MEMBER_KEY_START}${LABEL_PATTERN}\\2\\s*(?::|=>)\\s*)` + `(${entryValue('"')}|${entryValue("'")})`, "gi");
   JSON_ENTRY_RE = readingRegExp(`("(?:${KEY_PATTERN})"\\]?\\s*${ENTRY_SIGN}\\s*)(${UNFINISHED_HELD}|${keyFreeQuoted('"', "backslash")}|${quotedAcrossLines('"', "backslash")}|${unfinishedQuoted('"', "backslash")}|${BARE_ENTRY_VALUE})`, "gi");
@@ -5590,13 +6839,21 @@ ${SCAN_TRUNCATED_SENTINEL} [redactor scan window exceeded (> 1 MiB); the unscann
     "\\bxox[baprs]-[A-Za-z0-9-]{6,200}",
     "\\bAKIA[0-9A-Z]{16}\\b",
     "\\bAIza[0-9A-Za-z._-]{10,100}",
-    "\\bglpat-[A-Za-z0-9_-]{6,100}"
+    "\\bgl(?:pat-[A-Za-z0-9_-]{6,300}|" + "(?:oas|dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|wt|soat|ffct|hcat)-[A-Za-z0-9_-]{20,300})" + "(?:\\.[0-9a-z]{2}\\.[0-9a-z]{9})?",
+    "\\bdp\\.(?:ct|pt|st|sa|said|scim|audit)\\.(?:[a-z0-9_-]{2,35}\\.)?[A-Za-z0-9]{40,200}",
+    "\\b(?:sb_secret|sbp)_[A-Za-z0-9_-]{16,200}",
+    "\\bcf(?:k|ut|at)_[A-Za-z0-9_-]{40,200}",
+    "\\bcfoat_[A-Za-z0-9._-]{16,200}",
+    "(?<!\\d)\\d{5,16}:(?=[A-Za-z0-9_-]{0,63}[a-z])(?=[A-Za-z0-9_-]{0,63}[A-Z])" + "(?=[A-Za-z0-9_-]{0,63}\\d)[A-Za-z0-9_-]{30,64}(?![A-Za-z0-9_-])"
   ].join("|"), "g");
   HIGH_ENTROPY_TOKEN_RE = /\b(?=[A-Za-z0-9_-]{24,200}\b)(?=[A-Za-z0-9_-]{0,199}[A-Za-z])(?=[A-Za-z0-9_-]{0,199}\d)[A-Za-z0-9_-]{24,200}\b/g;
   CONTENT_ADDRESS_RE = /^[0-9a-fA-F]+(?:-[0-9a-fA-F]+)*$/;
   SIGNAL_ID_RE = /^sig-\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
   BASE64_SECRET_RE = new RegExp("(?<![A-Za-z0-9+/=])" + "(?=[A-Za-z0-9+/=]{32,64}(?![A-Za-z0-9+/=]))" + "(?=[A-Za-z0-9+/=]{0,63}[a-z])" + "(?=[A-Za-z0-9+/=]{0,63}[A-Z])" + "(?=[A-Za-z0-9+/=]{0,63}\\d)" + "(?=[A-Za-z0-9+/=]{0,63}[+/=])" + "[A-Za-z0-9+=][A-Za-z0-9+/=]{30,62}[A-Za-z0-9+=]", "g");
-  HIGH_ENTROPY_RUN_RE = /^(?=[A-Za-z0-9_-]{24,200}$)(?=[A-Za-z0-9_-]{0,199}[A-Za-z])(?=[A-Za-z0-9_-]{0,199}\d)/;
+  BASE64_RUN_END_RE = /[A-Za-z0-9+/=]{0,64}$/;
+  BASE64_RUN_START_RE = /^[A-Za-z0-9+/=]{0,64}/;
+  COOKIE_HEAD_VALUE_RE = /^["']?(?:set[-_]?)?cookie2?["']?(?::|$)/i;
+  COOKIE_IN_RUN_RE = /cookie2?[-_]?(?:headers?|string|value|jar)?=/i;
   CREDENTIAL_QUERY_KEYS = Object.freeze([
     "sshkey",
     "token",
@@ -5628,12 +6885,163 @@ ${SCAN_TRUNCATED_SENTINEL} [redactor scan window exceeded (> 1 MiB); the unscann
   FRONTMATTER_QUOTED_TAIL_RE = new RegExp(`^([ \\t]*[^\\s#][^:\\r\\n]*:[ \\t]*)("${PLACEHOLDER_PATTERN}"|'${PLACEHOLDER_PATTERN}')[ \\t]+[^\\s#][^\\r\\n]*$`, "gm");
   FRONTMATTER_ITEM_RE = new RegExp(`^([ \\t]*-[ \\t]+)(${PLACEHOLDER_PATTERN}[^\\r\\n]*)$`, "gm");
   FRONTMATTER_FLOW_ITEM_RE = new RegExp(`([[{,][ \\t]*)(${PLACEHOLDER_PATTERN})(?=[ \\t]*[,\\]}])`, "g");
+  COOKIE_PAIR_RE = new RegExp(`(?:^|;)\\s{0,64}${COOKIE_PAIR}`);
+  PRIVATE_COOKIE_NAME = "[A-Za-z0-9!#$%&*+.^_|~\\[\\]-]{0,256}" + `(?:${PRIVATE_PLACEHOLDER_PATTERN}[^\\s;,.:"'\`)\\]}\\\\]|${PLACEHOLDER_PATTERN}[A-Za-z0-9_-])`;
+  HIDDEN_NAME_RE = new RegExp(`${PRIVATE_PLACEHOLDER_PATTERN}|${PLACEHOLDER_PATTERN}[A-Za-z0-9_-]`);
+  PRIVATE_COOKIE_NAME_RE = new RegExp(`(?:^|;)\\s{0,64}${PRIVATE_COOKIE_NAME}`);
+  PLAIN_NAMES = {
+    starts: [COOKIE_PAIR_RE],
+    next: new RegExp(`;[ \\t]{0,64}${COOKIE_PAIR}`, "y")
+  };
+  PRIVATE_NAMES_TOO = {
+    starts: [COOKIE_PAIR_RE, PRIVATE_COOKIE_NAME_RE],
+    next: new RegExp(`;[ \\t]{0,64}(?:${COOKIE_PAIR}|${PRIVATE_COOKIE_NAME})`, "y")
+  };
+  COOKIE_WORD_RE = /(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:Set[-_]?)?Cookie(?:2|(s))?(?![A-Za-z0-9_-])/gi;
+  LOGIN_NAME_RE = /^[^=]{0,256}(?:sess|auth|tok|key|csrf|login|user|pass|id=)/i;
+  COOKIE_SENTENCE_RE = /^[^\s=;]{1,256}=(?:[A-Za-z]?[a-z]{1,7}|\d{1,3}) [a-z][^=;"'\\\r\n]*(?:["'\\\r\n]|$)/;
+  PLAIN_WORDS_RE = /^(?:\d{1,6}(?:[.,/]\d{1,4})?|[A-Z]?[a-z]{1,15})(?: (?:\d{1,6}|[A-Z]?[a-z]{1,15})){1,8}$/;
+  ESCAPED_QUOTE_RE = /(\\{0,15})(["'`])/y;
+  COOKIE_SIGN_RE = /[ \t]{0,64}(=>|[:=])(?:\\?[ \t]){0,64}/y;
+  COOKIE_KEY_SIGN_RE = /\]?\s{0,256}(=>|[:=,])\s{0,256}/y;
+  COOKIE_ENTRY_VALUE_RE = /\\{0,15}["']value\\{0,15}["']\s{0,256}:\s{0,256}/y;
+  COOKIE_LIST_HEAD_RE = /(?:\\{0,15}["'`]\]?)?\s{0,64}(?:=>|[:=])\s{0,256}\[/y;
+  COOKIE_VALUE_FIRST_RE = /(\\{0,15}["'])value\1\s{0,256}:\s{0,256}\1/g;
+  COOKIE_NAME_AFTER_RE = /(\\{0,15}["'])\s{0,256},\s{0,256}\1(?:name|key)\1\s{0,256}:\s{0,256}\1(?:Set-)?Cookie2?\1/iy;
+  COOKIE_FLAG_RE = new RegExp(`(\\bcurl(?![A-Za-z0-9]))|(\\r\\n?|\\n)|(?<![A-Za-z0-9_-])(?:(--cookie)(?![A-Za-z0-9_-])|-${CURL_SWITCHES}b)`, "g");
+  PROGRAM_WITH_B = "(?:(?:docker|podman)\\s{1,8}(?:run|build|create|exec|compose)|" + "git\\s{1,8}(?:checkout|switch|clone|worktree|branch)|tar)";
+  OTHER_PROGRAM_RE = new RegExp("(?:[|;&]\\s{1,8}(?!\\S{0,32}curl)[a-z][\\w.-]{0,32}|" + `(?<![^\\s|;&]|(?:^|\\s)(?:-\\S{0,32}|\\S{0,32}curl(?:[-_.][\\w.]{1,16})?)\\s{1,8})${PROGRAM_WITH_B}` + "(?:\\s{1,8}(?!\\S{0,64}curl)[^\\s|;&\"'`]{1,64}){0,6})\\s{1,8}$");
+  COOKIE_FLAG_SIGN_RE = /\\{0,15}["'`]\s{0,256},\s{0,256}|=|(?:[ \t]|[\\^`]\r?\n){1,64}/y;
+  COOKIE_FLAG_ITEM_RE = new RegExp(`^(?:--cookie|-${CURL_SWITCHES}b(${COOKIE_PAIR})?)`);
+  GLUED_COOKIE_RE = new RegExp(COOKIE_PAIR, "y");
+  COOKIE_LIST_TOKEN_RE = /\\{0,15}["'`]|\bvalue(?=\s{0,64}:)|[[\]{}]/g;
+  COOKIE_PART_RE = /cookie/gi;
+  COOKIE_HOLDER_WORDS = new Set([
+    "header",
+    "headers",
+    "string",
+    "value",
+    "jar"
+  ]);
+  COOKIE_FLAG_WORDS = new Set([
+    "allow",
+    "delete",
+    "enable",
+    "has",
+    "is",
+    "no",
+    "remove",
+    "show"
+  ]);
+  COOKIE_OPAQUE_VALUE_RE = /(["']?)([A-Za-z0-9._~%+/=-]{16,4096})(?=\1(?:[\s,;)}]|$))/y;
+  GLUED_HEADER_FLAG_RE = new RegExp(`(?:^|\\s|["'])-${CURL_SWITCHES}H$`);
+  COOKIE_ATTRIBUTE = "(?:(?:samesite|max-?age|path|domain|expires|secure|httponly|partitioned|priority|enabled)=|name=value\\b)" + "[^;|\"'`\\r\\n]{0,256}(?:[|\"'`\\r\\n]|$)";
+  COOKIE_ATTRIBUTE_VALUE_RE = new RegExp(`["'\`]?\\s{0,8}[:=]\\s{0,8}["'\`]?${COOKIE_ATTRIBUTE}`, "iy");
+  COOKIE_LAYOUT_RE = cookieLayoutRe(COOKIE_PAIR);
+  PRIVATE_COOKIE_LAYOUT_RE = cookieLayoutRe(PRIVATE_COOKIE_NAME);
+  COOKIE_LINE_LEAD_RE = /(?:^|[\r\n])[ \t>*_`-]{0,64}$/;
+  COOKIE_CELL_LEAD_RE = /(?:^|[\r\n|])[ \t>*_`-]{0,64}(?:(?:request|response|session|http|auth|headers?)[ .]{1,3})?$/i;
+  CELL_END_RE = /[|\r\n]/g;
+  COOKIE_NEXT_LINE_RE = new RegExp(`\\r?\\n([ \\t]{1,64})(?=${COOKIE_PAIR}|${PRIVATE_COOKIE_NAME})`, "y");
+  HIDDEN_COOKIE_LINE_RE = new RegExp(`(?<![A-Za-z0-9_-])(?:Set[-_]?)?Cookie2?["']?[ \\t]{0,8}:[ \\t]{0,8}["']?` + `${PLACEHOLDER_PATTERN}["']?(?=\\r?\\n[ \\t])`, "gi");
+  COOKIE_NAME_RE = /^(?:[A-Za-z0-9]+[-_.])*(?:Set[-_]?)?Cookie2?$/i;
+  COLOUR_CODE_RE = new RegExp(COLOUR_CODE, "i");
+  COLOUR_CODES_RE = new RegExp(COLOUR_CODE, "gi");
+  MARK_RANGES = [
+    [57344, 63743],
+    [983040, 1048573],
+    [1048576, 1114109]
+  ];
+  LINK_PART = `${LINK_PART_CHARS}{4,256}`;
+  LAST_SIGN = { query: `${LINK_SLASH}?(?:\\?${LINK_QUERY_REST})?`, lazy: "" };
+  FIRST_SIGN = {
+    query: `${LINK_SLASH}?(?:(?:\\?|%3F|%(?=${PLACEHOLDER_PATTERN}))${LINK_QUERY_REST}?)??`,
+    lazy: "?"
+  };
+  LINK_PART_HIDDEN = `(?:(?!#)${LINK_REST_CHARS}){0,256}?${PLACEHOLDER_PATTERN}`;
+  LINK_SIGN = `(?:#|%23|%(?=${PLACEHOLDER_PATTERN}))`;
+  SHARE_LINK_LAST_RE = shareLinkRegExp(LAST_SIGN);
+  SHARE_LINK_FIRST_RE = shareLinkRegExp(FIRST_SIGN);
+  COUNTED_WORDS = "(?:lines?|loc|bits?|bytes?|[kmg]b|chars?|characters?|words?|tokens?|files?|tests?|items?|rows?|times?|" + "errors?|warnings?|users?|commits?|functions?|ms|s|secs?|seconds?|mins?|minutes?|hours?|days?|px|percent)";
+  SIGN_IN_CODE = `(?:[A-Z]-)?(?:\\d{3,4}[ -]\\d{3,4}|\\d{6,8}|\\d{4,5}(?!\\d|[ \\t]{0,4}%|[ \\t]{1,4}${COUNTED_WORDS}\\b)|` + "[A-Z0-9]{4}-[A-Z0-9]{4}|(?=[A-Z0-9]{0,9}\\d)(?=[A-Z0-9]{0,9}[A-Z])[A-Z0-9]{6,10})(?![A-Za-z0-9]|[-.]\\d)";
+  ORDINARY_CODE_KINDS = "(?:discount|promo|promotion|promotional|coupon|voucher|gift|referral|invite|invitation|order|booking|tracking|error|exit|" + "status|country|area|postal|zip|product|project|source|qr|bar)";
+  SIGN_IN_PHRASE = "(?:(?:verification|confirmation|sign[- ]?in|log[- ]?in|security|authentication|two-factor|2fa|mfa|" + `one[- ]time|single[- ]use|password[- ]reset)${PHRASE_GAP}(?:pass)?code|` + `one[- ]time${PHRASE_GAP}(?:password|passcode|pin)|otp|passcode|your code)`;
+  NAMED_PHRASE = `(?:${SIGN_IN_PHRASE}|your(?:[ \\t]{1,4}(?!${ORDINARY_CODE_KINDS}\\b)[^\\s.,:;]{1,40}){1,3}?[ \\t]{1,4}code)`;
+  SIGN_IN_CODE_RES = [
+    `(\\b${SIGN_IN_PHRASE}${PHRASE_SHORT_NAME}${PHRASE_TAIL}${CODE_DECOR}[ \\t]{0,8}(?:is[ \\t]{0,2}:?|[:=-])${CODE_DECOR}\\s{0,8}${CODE_DECOR})(${SIGN_IN_CODE})`,
+    `(\\b${NAMED_PHRASE}${PHRASE_SHORT_NAME}${PHRASE_TAIL}${CODE_DECOR}[ \\t]{0,8}(?:is[ \\t]{0,2}:?|[:=|-])${CODE_DECOR}\\s{0,8}${CODE_DECOR})${LONG_CODE_AHEAD}(${SIGN_IN_CODE})`,
+    `(\\b${SIGN_IN_PHRASE}\\b[^\\r\\n]{0,120}(?:\\r?\\n[ \\t>|]{0,16}){1,4}` + `(?:(?:please[ \\t]{1,4})?(?:enter|use|type|copy)\\b[^\\r\\n]{0,120}(?:\\r?\\n[ \\t>|]{0,16}){1,4})?` + `${CODE_DECOR}[ \\t]{0,8})(?=[A-Z0-9-]{5}|\\d{3,4} \\d)(${SIGN_IN_CODE})` + `(?=${CODE_DECOR}[ \\t|.]{0,16}(?:[\\r\\n]|$))`,
+    `(\\b${SIGN_IN_PHRASE}${PHRASE_SHORT_NAME}[ \\t]{1,8}${CODE_DECOR})${LONG_CODE_AHEAD}(${SIGN_IN_CODE})`,
+    `(?<![A-Za-z0-9.,#/-])()(${SIGN_IN_CODE})(?=${CODE_DECOR}[ \\t]{1,8}(?:is|as)[ \\t]{1,8}your[ \\t]{1,8}` + `(?:(?!${ORDINARY_CODE_KINDS}\\b)[^\\s.,:;]{1,40}[ \\t]{1,8}){0,3}?(?:code|otp|passcode|pin|one[- ]time[ -]password)\\b` + `(?![ \\t]{1,4}${PROGRAM_WORDS}\\b))`,
+    `(\\b(?:enter|use|type)[ \\t]{1,8}(?:the[ \\t]{1,8})?(?:code[ \\t]{1,8}${CODE_DECOR}|${CODE_DECOR}${LONG_CODE_AHEAD}))(${SIGN_IN_CODE})` + `(?=${CODE_DECOR}[ \\t]{1,8}(?:to|for)[ \\t]{1,8}${SIGN_IN_PURPOSE})`,
+    `(\\b(?:enter|use|type)[ \\t]{1,8}(?:this|the|the following)[ \\t]{1,8}code[ \\t]{1,8}(?:to|for)[ \\t]{1,8}` + `${SIGN_IN_PURPOSE}\\b[^\\r\\n:]{0,80}:${CODE_DECOR}\\s{0,8}${CODE_DECOR})(${SIGN_IN_CODE})`
+  ].map((source) => new RegExp(source, "gi"));
+  LOGIN_SEGMENTS = new Set([
+    "magic-link",
+    "magiclink",
+    "magic",
+    "login",
+    "log-in",
+    "signin",
+    "sign-in",
+    "reset",
+    "reset-password",
+    "password-reset",
+    "change-password",
+    "forgot-password",
+    "new-password",
+    "set-password",
+    "verify",
+    "verify-account",
+    "verify-email",
+    "email-verification",
+    "confirm",
+    "confirm-account",
+    "confirm-email",
+    "confirmation",
+    "invite",
+    "invites",
+    "invitation",
+    "magic-login",
+    "otp",
+    "shared-invite",
+    "activate",
+    "activate-account",
+    "activation"
+  ]);
+  LOGIN_FIELDS = new Set([
+    LOGIN_CODE_FIELD,
+    "token",
+    "otp",
+    "ticket",
+    "key"
+  ]);
+  REPOSITORY_SEGMENTS = new Set([
+    "archive",
+    "assets",
+    "blame",
+    "blob",
+    "commit",
+    "commits",
+    "compare",
+    "pull",
+    "raw",
+    "releases",
+    "src",
+    "static",
+    "tree"
+  ]);
+  OPAQUE_VALUE_RE = /^[A-Za-z0-9._~%=:+-]{16,}$/;
+  MIXED_PLACE_RE = /(?<=[a-z])[A-Z]|(?<=[A-Za-z])\d|(?<=\d)[A-Za-z]/g;
   MAY_END_WITH_LABEL_RE = new RegExp(`["']|(?:${KEY_PATTERN})(?:${LABEL_SUFFIX})?["']?\\s*(?:=>|[:=])[ \\t]*$|\\bbearer$`, "i");
   FLAG_AT_END_RE = new RegExp(`^-{1,2}[A-Za-z0-9._-]*(?:${KEY_PATTERN})(?:${LABEL_SUFFIX})?$`, "i");
   IDENTIFIER_KEY_RE = /(^|[_-])(id|ids|uuid|uuids|guid|path|paths|slug|slugs|filename|filenames|basename)$/i;
   PATH_ANCHOR_RE = /^(?:[/\\]|~[/\\]|\.{1,2}[/\\]|[A-Za-z]:[/\\])/;
   VENDOR_TOKEN_TEST_RE = new RegExp(VENDOR_TOKEN_RE.source);
   SECRET_FLAG_RE = new RegExp(`^${SECRET_FLAG_PATTERN}$`, "i");
+  CURL_PROGRAM_RE = /(?:^|[\\/])curl(?![A-Za-z0-9])[^\\/\s]{0,64}$/i;
+  COOKIE_LIST_NAME_RE = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,255})?cookie(?:s|[-_]?jar)$/i;
+  LISTED_COOKIE_RE = /=(?=[^\s;]{0,64}\d)[^\s;]{8}/;
 });
 
 // src/core/brain/ledger-shards.ts
@@ -5669,10 +7077,11 @@ var init_ledger_shards = __esm(() => {
 });
 
 // src/core/path-safety.ts
-import { lstatSync as lstatSync4, realpathSync as realpathSync3, statSync as statSync8 } from "node:fs";
+import { lstatSync as lstatSync4, realpathSync as realpathSync4, statSync as statSync8 } from "node:fs";
 import {
   basename as basename3,
   dirname as dirname7,
+  isAbsolute as isAbsolute6,
   join as join9,
   posix as pathPosix,
   relative as relative3,
@@ -5762,12 +7171,58 @@ function deepestExistingAncestor(target, vault) {
 }
 function safeRealpath(p) {
   try {
-    return realpathSync3(p);
+    return realpathSync4(p);
   } catch (err) {
     if (err?.code === "ENOENT")
       return p;
     throw err;
   }
+}
+function realpathOfDeepestExisting(target) {
+  let head = target;
+  const missing = [];
+  let links = 0;
+  for (;; ) {
+    try {
+      const real = realpathSync4(head);
+      if (missing.length > 0)
+        assertNotAFile(real);
+      return join9(real, ...missing.toReversed());
+    } catch (err) {
+      if (err?.code !== "ENOENT")
+        throw err;
+    }
+    if (lstatSync4(head, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+      if (links >= LINK_CHAIN_LIMIT2)
+        throw raisedErrno("ELOOP", "too many symbolic links", target);
+      links += 1;
+      const next = linkTargetOf(head);
+      if (next === null)
+        throw raisedErrno("EACCES", "a link that cannot be read", target);
+      head = next;
+      continue;
+    }
+    const parent = dirname7(head);
+    if (parent === head)
+      return target;
+    missing.push(basename3(head));
+    head = parent;
+  }
+}
+function raisedErrno(code, what, path) {
+  const err = new Error(`${code}: ${what}, '${path}'`);
+  err.code = code;
+  err.path = path;
+  return err;
+}
+function assertNotAFile(path) {
+  const stat = statSync8(path, { throwIfNoEntry: false });
+  if (stat === undefined || stat.isDirectory())
+    return;
+  throw raisedErrno("ENOTDIR", "not a directory", path);
+}
+function toPosix(p) {
+  return sep3 === "/" ? p : p.split(sep3).join("/");
 }
 function posixRel(p) {
   return sep3 === "/" ? p : p.replaceAll("\\", "/");
@@ -5776,7 +7231,41 @@ function vaultRelative(target, vault) {
   const rel = relative3(resolve8(vault), resolve8(target));
   return rel.split(/[\\/]/).filter((p) => p.length > 0).join(pathPosix.sep);
 }
-var VAULT_ESCAPE_CODE = "ESCAPE", VaultEscapeError;
+function corePlaceOf(vault, path) {
+  const named = pathIsInside(path, vault) ? vaultRelative(path, vault) : null;
+  if (named !== null && inCoreFolder(named))
+    return named;
+  const full = resolve8(path);
+  const realVault = realpathOfDeepestExisting(resolve8(vault));
+  const entry = join9(realpathOfDeepestExisting(dirname7(full)), basename3(full));
+  const coreAt = (place) => {
+    const rel = relativeInside(place, realVault, process.platform);
+    return rel !== null && inCoreFolder(rel) ? named ?? toPosix(rel) : null;
+  };
+  const held = coreAt(entry);
+  if (held !== null)
+    return held;
+  const isLink = lstatSync4(entry, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  return isLink ? coreAt(realpathOfDeepestExisting(entry)) : null;
+}
+function assertOutsideCore(vault, path) {
+  let place;
+  try {
+    place = corePlaceOf(vault, path);
+  } catch (err) {
+    const code = err.code ?? "unknown error";
+    if (code === "ENOTDIR")
+      return;
+    const named = pathIsInside(path, vault) ? vaultRelative(path, vault) : path;
+    throw new CoreFolderError(`${named} cannot be resolved on disk (${code})`, {
+      cause: err
+    });
+  }
+  if (place !== null) {
+    throw new CoreFolderError(`${place} lies in a version control or key folder: no file is changed there`);
+  }
+}
+var VAULT_ESCAPE_CODE = "ESCAPE", VaultEscapeError, LINK_CHAIN_LIMIT2 = 40, CoreFolderError;
 var init_path_safety = __esm(() => {
   init_fs();
   VaultEscapeError = class VaultEscapeError extends Error {
@@ -5784,6 +7273,12 @@ var init_path_safety = __esm(() => {
     constructor(message) {
       super(message);
       this.name = "VaultEscapeError";
+    }
+  };
+  CoreFolderError = class CoreFolderError extends Error {
+    constructor(message, options) {
+      super(message, options);
+      this.name = "CoreFolderError";
     }
   };
 });
@@ -5957,7 +7452,7 @@ var init_ids = __esm(() => {
 
 // src/core/store-engine/layout.ts
 import { createHash as createHash4 } from "node:crypto";
-import { join as join10, posix as posix6 } from "node:path";
+import { join as join10, posix as posix7 } from "node:path";
 function isKnownStoreFormat(format) {
   return format === undefined || format === STORE_FORMAT_VERSION;
 }
@@ -6006,7 +7501,7 @@ function shardRelPath(ref, device, month) {
     throw new Error(`"${device}" is not a valid device id`);
   if (!SHARD_MONTH_RE.test(month))
     throw new Error(`"${month}" is not a YYYY-MM month`);
-  return posix6.join(...streamSegments(ref), device, `${month}.${STORE_SHARD_EXT}`);
+  return posix7.join(...streamSegments(ref), device, `${month}.${STORE_SHARD_EXT}`);
 }
 function blobPath(partitionRoot, sha) {
   if (!SHA256_RE.test(sha))
@@ -6150,9 +7645,9 @@ import {
   lstatSync as lstatSync5,
   openSync as openSync5,
   readlinkSync as readlinkSync3,
-  realpathSync as realpathSync4
+  realpathSync as realpathSync5
 } from "node:fs";
-import { basename as basename5, dirname as dirname9, isAbsolute as isAbsolute5, join as join12, parse as parse2, relative as relative4, resolve as resolve9, sep as sep4 } from "node:path";
+import { basename as basename5, dirname as dirname9, isAbsolute as isAbsolute7, join as join12, parse as parse2, relative as relative4, resolve as resolve9, sep as sep4 } from "node:path";
 function errnoCode(err) {
   return err?.code;
 }
@@ -6198,7 +7693,7 @@ function vaultStoreFolders(given, partitionFolders) {
     return [reserved, ...partitionFolders];
   let real;
   try {
-    real = realpathSync4(root);
+    real = realpathSync5(root);
   } catch {
     return [];
   }
@@ -6209,7 +7704,7 @@ function firstLinkedFolder(folders) {
 }
 function isRealDirBelowPartition(partitionRoot, dir) {
   const rel = relative4(partitionRoot, dir);
-  if (rel === ".." || rel.startsWith(`..${sep4}`) || isAbsolute5(rel))
+  if (rel === ".." || rel.startsWith(`..${sep4}`) || isAbsolute7(rel))
     return false;
   let current = partitionRoot;
   for (const part of rel === "" ? [] : rel.split(sep4)) {
@@ -6265,7 +7760,7 @@ var init_safe_fs = __esm(() => {
 });
 
 // src/core/store-engine/location.ts
-import { posix as posix7, win32 as win325 } from "node:path";
+import { posix as posix8, win32 as win326 } from "node:path";
 function pathProblem(value, platform) {
   if (typeof value !== "string" || value === "")
     return "is not a nonempty string";
@@ -6287,13 +7782,13 @@ function pathProblem(value, platform) {
     } else if (!/^[A-Za-z]:[\\/]/.test(value)) {
       return "is not a fully qualified path";
     }
-    if (win325.normalize(value) !== value)
+    if (win326.normalize(value) !== value)
       return "is not in normalised native form";
     return null;
   }
   if (!value.startsWith("/"))
     return "is not absolute";
-  if (posix7.normalize(value) !== value)
+  if (posix8.normalize(value) !== value)
     return "is not in normalised native form";
   return null;
 }
@@ -6539,7 +8034,7 @@ import {
   mkdirSync as mkdirSync6,
   openSync as openSync6
 } from "node:fs";
-import { dirname as dirname10, isAbsolute as isAbsolute6, join as join14, relative as relative5, sep as sep5 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute8, join as join14, relative as relative5, sep as sep5 } from "node:path";
 function errnoCode2(err) {
   return err?.code;
 }
@@ -6569,7 +8064,7 @@ function assertNoVaultStoreLink(folders) {
 }
 function ensureStoreDir(partitionRoot, dir) {
   const rel = relative5(partitionRoot, dir);
-  if (rel === ".." || rel.startsWith(`..${sep5}`) || isAbsolute6(rel)) {
+  if (rel === ".." || rel.startsWith(`..${sep5}`) || isAbsolute8(rel)) {
     throw new StoreUnsafePathError(dir, "is outside the partition folder");
   }
   const vaultFolders = vaultStoreFolders(dirname10(partitionRoot), [partitionRoot]);
@@ -7304,6 +8799,7 @@ import { dirname as dirname14, resolve as resolve11 } from "node:path";
 class Resources {
   #state = {
     floors: new Map,
+    lastFloor: null,
     persistent: new Map,
     once: new Map,
     stats: { trustedLines: 0, verifiedLines: 0, prefixHashes: 0, remembered: 0 },
@@ -7344,6 +8840,16 @@ function floorKey(store) {
 ${store.storeId}
 ${resolve11(store.storesStateDir)}`;
 }
+function rememberedFloorKey(state, store) {
+  const { root, storesStateDir, storeId } = store;
+  const last = state.lastFloor;
+  if (last !== null && last.root === root && last.storesStateDir === storesStateDir && last.storeId === storeId) {
+    return last.key;
+  }
+  const key = floorKey(store);
+  state.lastFloor = { root, storesStateDir, storeId, key };
+  return key;
+}
 function assertClock(clock) {
   const c = clock;
   if (typeof c !== "object" || c === null || !Number.isSafeInteger(c.physical) || !Number.isSafeInteger(c.counter) || c.physical < 0 || c.counter < 0) {
@@ -7360,7 +8866,7 @@ function storeFloorKey(store) {
 }
 function noteObservedClock(resources, store, clock) {
   const state = resourceState(resources);
-  const key = floorKey(store);
+  const key = rememberedFloorKey(state, store);
   assertClock(clock);
   raiseFloor(state, key, clock);
 }
@@ -8713,6 +10219,13 @@ function scanFile(path, options, onRecord) {
           const text = Buffer.concat(carry).toString("utf8");
           const trusted = trust !== null && lineEnd <= trust.confirmedUntil();
           trust?.count(trusted);
+          if (trusted && options.passOver?.(text, shardDevice) === true) {
+            carry = [];
+            carried = 0;
+            consumed = lineEnd;
+            cursor = end + 1;
+            continue;
+          }
           const outcome = readLine(text, consumed, lineEnd - consumed, lineEnd === size, shardDevice, options.partitionRoot, trusted);
           if (outcome.kind === "hold") {
             held = true;
@@ -8771,7 +10284,7 @@ var init_scan = __esm(() => {
 
 // src/core/store-engine/reads.ts
 import { readdirSync } from "node:fs";
-import { join as join20, posix as posix8 } from "node:path";
+import { join as join20, posix as posix9 } from "node:path";
 function compareKeys2(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -8798,7 +10311,7 @@ function listIn(partitionRoot, ref) {
         continue;
       out.push({
         device: deviceEntry.name,
-        rel: posix8.join(...segments, deviceEntry.name, file.name),
+        rel: posix9.join(...segments, deviceEntry.name, file.name),
         path: join20(streamDir, deviceEntry.name, file.name)
       });
     }
@@ -8851,7 +10364,8 @@ function pathScanOptions(path, options) {
     ...options?.until !== undefined ? { until: options.until } : {},
     ...options?.partitionRoot !== undefined ? { partitionRoot: options.partitionRoot } : {},
     ...options?.storesStateDir !== undefined ? { storesStateDir: options.storesStateDir } : {},
-    ...scanTrust !== undefined ? { trust: scanTrust } : {}
+    ...scanTrust !== undefined ? { trust: scanTrust } : {},
+    ...options?.passOver !== undefined ? { passOver: options.passOver } : {}
   };
 }
 function scanShardFile(path, options, onRecord) {
@@ -9275,6 +10789,7 @@ var init_store_engine = __esm(() => {
   init_retirement();
   init_stream();
   init_torn_line();
+  init_relocation();
 });
 
 // src/core/store/compare.ts
@@ -9314,10 +10829,10 @@ import {
   mkdirSync as mkdirSync11,
   openSync as openSync10,
   readlinkSync as readlinkSync4,
-  realpathSync as realpathSync5,
+  realpathSync as realpathSync6,
   unlinkSync as unlinkSync6
 } from "node:fs";
-import { basename as basename10, dirname as dirname19, isAbsolute as isAbsolute7, join as join22, relative as relative8, resolve as resolve15, sep as sep6 } from "node:path";
+import { basename as basename10, dirname as dirname19, isAbsolute as isAbsolute9, join as join22, relative as relative8, resolve as resolve15, sep as sep6 } from "node:path";
 function errnoCode4(err) {
   return err?.code;
 }
@@ -9359,7 +10874,7 @@ function vaultStoreFolders2(root, partitionFolders) {
     return [reserved, ...partitionFolders];
   let real;
   try {
-    real = realpathSync5(root);
+    real = realpathSync6(root);
   } catch {
     return [];
   }
@@ -9370,7 +10885,7 @@ function firstLinkedFolder2(folders) {
 }
 function isRealDirBelowPartition2(partitionRoot, dir) {
   const rel = relative8(partitionRoot, dir);
-  if (rel === ".." || rel.startsWith(`..${sep6}`) || isAbsolute7(rel))
+  if (rel === ".." || rel.startsWith(`..${sep6}`) || isAbsolute9(rel))
     return false;
   let current = partitionRoot;
   for (const part of rel === "" ? [] : rel.split(sep6)) {
@@ -9540,9 +11055,9 @@ var init_relocation_target = __esm(() => {
 
 // src/core/store/store-paths.ts
 import { existsSync as existsSync5, lstatSync as lstatSync8, statSync as statSync12 } from "node:fs";
-import { isAbsolute as isAbsolute8, join as join24, normalize, posix as posix9, resolve as resolve16, win32 as win326 } from "node:path";
+import { isAbsolute as isAbsolute10, join as join24, normalize, posix as posix10, resolve as resolve16, win32 as win327 } from "node:path";
 function pathsFor3(platform) {
-  return platform === "win32" ? win326 : posix9;
+  return platform === "win32" ? win327 : posix10;
 }
 function expandHome2(value, source) {
   const paths = pathsFor3(source.platform);
@@ -9709,7 +11224,7 @@ function dualWriteStatusPath(source = processDirsEnv()) {
 function nativeStorePath(path) {
   const fullyQualified = process.platform !== "win32" || /^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)/.test(path);
   const plain = !path.split(/[\\/]/).some((part) => part === "." || part === "..");
-  return isAbsolute8(path) && normalize(path) === path && fullyQualified && plain ? path : resolve16(path);
+  return isAbsolute10(path) && normalize(path) === path && fullyQualified && plain ? path : resolve16(path);
 }
 function blobPath2(partitionRoot, sha) {
   if (!SHA256_RE3.test(sha))
@@ -9909,14 +11424,14 @@ function fileOptions(options) {
     ...trust !== undefined ? { trust } : {}
   };
 }
-function receiving({ partitionRoot, dirs }, onRecord) {
+function receiver({ partitionRoot, dirs }) {
   if (partitionRoot === undefined)
-    return onRecord;
+    return () => {};
   const root = dirname20(nativeStorePath(partitionRoot));
   let store = null;
   let newest = null;
-  return (record) => {
-    const clock = parseHlc(record.record.hlc);
+  return (hlc) => {
+    const clock = parseHlc(hlc);
     const newer = clock !== null && (newest === null || compareHlc(clock, newest) > 0);
     if (newer) {
       newest = clock;
@@ -9928,7 +11443,6 @@ function receiving({ partitionRoot, dirs }, onRecord) {
         noteObservedClock(legacyStoreResources(), store, newest);
     } else if (newer && store !== null)
       noteObservedClock(legacyStoreResources(), store, clock);
-    onRecord(record);
   };
 }
 
@@ -9966,7 +11480,23 @@ function readShard2(path, options = {}) {
   };
 }
 function scanShard2(path, options, onRecord) {
-  return scanShardFile(nativeStorePath(path), fileOptions(options), receiving(options, onRecord));
+  const receive = receiver(options);
+  const { passOver } = options;
+  return scanShardFile(nativeStorePath(path), {
+    ...fileOptions(options),
+    ...passOver !== undefined ? {
+      passOver: (text, shardDevice) => {
+        const hlc = passOver(text, shardDevice);
+        if (hlc === null)
+          return false;
+        receive(hlc);
+        return true;
+      }
+    } : {}
+  }, (record) => {
+    receive(record.record.hlc);
+    onRecord(record);
+  });
 }
 function shardScanGap(scan) {
   return gapText(scan.pending, scan.diagnostics);
@@ -10412,15 +11942,18 @@ function releaseReporting(lockTarget, release) {
     } catch {}
   }
 }
-var STORE_LOCK_STALE_MS = 60000, ABANDONED_WRITE_TEMP_MS, RETRY_SLEEP_MAX_MS = 20, FAIR_WAIT_MS = 1000, FAIR_SLEEP_MAX_MS = 8, BACKGROUND_LOCK_WAIT_MS = 120000, background = null, cap = null, LOCK_HOLDER_SUFFIX = ".lock-holder", sweptTemps, releaseReported, RELEASE_REPORTED_MAX = 256;
+var STORE_LOCK_STALE_MS = 60000, ABANDONED_WRITE_TEMP_MS, RETRY_SLEEP_MAX_MS = 20, FAIR_WAIT_MS = 1000, FAIR_SLEEP_MAX_MS = 8, BACKGROUND_LOCK_WAIT_MS = 120000, background = null, cap = null, LOCK_HOLDER_SUFFIX = ".lock-holder", sweptTemps, heldNotes, releaseReported, RELEASE_REPORTED_MAX = 256;
 var init_local_lock = __esm(() => {
   init_sync_lockfile();
   init_fs_atomic();
   init_fs_lock();
+  init_fs();
   init_lock_wait_allowance();
   init_store_engine();
+  init_store_paths();
   ABANDONED_WRITE_TEMP_MS = 10 * STORE_LOCK_STALE_MS;
   sweptTemps = new Set;
+  heldNotes = new Set;
   releaseReported = new Set;
 });
 
@@ -10664,7 +12197,7 @@ var init_own_appends = __esm(() => {
 
 // src/core/store/read/stream-read.ts
 import { createHash as createHash9 } from "node:crypto";
-import { closeSync as closeSync14, lstatSync as lstatSync10, readSync as readSync7 } from "node:fs";
+import { closeSync as closeSync14, fstatSync as fstatSync13, lstatSync as lstatSync10, readSync as readSync7 } from "node:fs";
 import { join as join28 } from "node:path";
 function hashRange(path, partitionRoot, hash, from, to) {
   let fd;
@@ -10706,14 +12239,15 @@ function sameStamp2(a, b) {
 function appendStampOf(stat) {
   return { size: Number(stat.size), mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs };
 }
-function scanKeeping2(path, partitionRoot, offset, keep, checkpoint, dirs, until) {
+function scanKeeping2(path, partitionRoot, offset, keep, checkpoint, dirs, until, passOver) {
   const records = [];
   let anyPending = 0;
   const options = {
     partitionRoot,
     dirs,
     ...offset > 0 ? { offset } : {},
-    ...until !== undefined ? { until } : {}
+    ...until !== undefined ? { until } : {},
+    ...passOver !== undefined ? { passOver } : {}
   };
   const scan = scanShard2(path, options, (r) => {
     if (checkpoint !== undefined)
@@ -10805,6 +12339,30 @@ function readShardWithTails(path, rel, partitionRoot, tails, keep, checkpoint, d
     compactions: pass.compactions
   });
   return pass;
+}
+function tailStart(path, partitionRoot, tailBytes) {
+  const fd = openRegularFileForRead2(path, partitionRoot);
+  if (fd === null)
+    return null;
+  try {
+    const size = fstatSync13(fd).size;
+    const bound = size - tailBytes;
+    if (bound <= 0)
+      return { start: 0, size };
+    const chunk = Buffer.alloc(TAIL_CHUNK_BYTES);
+    for (let position = bound - 1;position < size; ) {
+      const n = readSync7(fd, chunk, 0, Math.min(chunk.length, size - position), position);
+      if (n === 0)
+        break;
+      const at = chunk.subarray(0, n).indexOf(NEWLINE3);
+      if (at >= 0)
+        return { start: position + at + 1, size };
+      position += n;
+    }
+    return { start: size, size };
+  } finally {
+    closeSync14(fd);
+  }
 }
 function monthOf3(rel) {
   const name = rel.slice(rel.lastIndexOf("/") + 1);
@@ -10937,7 +12495,8 @@ function readStreamRecordsEngineAdapter(root, partition, ref, options) {
   };
 }
 function readStreamRecords2(root, partition, ref, options = {}) {
-  if (options.tails === undefined) {
+  const { tailBytes } = options;
+  if (options.tails === undefined && tailBytes === undefined) {
     const delegated = readStreamRecordsEngineAdapter(root, partition, ref, options);
     if (delegated !== null)
       return delegated;
@@ -10962,6 +12521,7 @@ function readStreamRecords2(root, partition, ref, options = {}) {
   let skippedPending = false;
   const pendingKinds = new Map;
   const seenBlobs = new Set;
+  const cut = [];
   for (const shard of shards) {
     if (options.device !== undefined && shard.device !== options.device)
       continue;
@@ -10973,7 +12533,16 @@ function readStreamRecords2(root, partition, ref, options = {}) {
     options.checkpoint?.();
     let read;
     try {
-      read = options.tails === undefined || until !== undefined ? scanKeeping2(shard.path, partitionRoot, 0, options.keep, options.checkpoint, options.dirs, until) : readShardWithTails(shard.path, shard.rel, partitionRoot, options.tails, options.keep, options.checkpoint, options.dirs);
+      const span = tailBytes === undefined ? null : tailStart(shard.path, partitionRoot, tailBytes);
+      let begins = null;
+      const { keep } = options;
+      const noted = (record) => {
+        begins ??= record.hlc;
+        return keep?.(record) ?? true;
+      };
+      read = options.tails === undefined || until !== undefined ? scanKeeping2(shard.path, partitionRoot, span?.start ?? 0, span === null ? keep : noted, options.checkpoint, options.dirs, span?.size ?? until, options.passOver) : readShardWithTails(shard.path, shard.rel, partitionRoot, options.tails, options.keep, options.checkpoint, options.dirs);
+      if (span !== null && span.start > 0)
+        cut.push({ rel: shard.rel, begins });
     } catch (err) {
       rethrowCaller(err);
       options.tails?.delete(shard.rel);
@@ -11001,6 +12570,9 @@ function readStreamRecords2(root, partition, ref, options = {}) {
       }
     }
   }
+  if (tailBytes !== undefined) {
+    return { records, unreadable, skippedPending, pendingBlobs, pendingKinds, cut };
+  }
   if (options.tails !== undefined && options.device === undefined && options.month === undefined && options.until === undefined) {
     const listed = new Set(shards.map((shard) => shard.rel));
     for (const rel of options.tails.keys())
@@ -11020,7 +12592,7 @@ function readStreamRecords2(root, partition, ref, options = {}) {
     pendingKinds
   };
 }
-var PREFIX_CHUNK_BYTES;
+var TAIL_CHUNK_BYTES, NEWLINE3 = 10, PREFIX_CHUNK_BYTES;
 var init_stream_read = __esm(() => {
   init_fs();
   init_fs();
@@ -11038,6 +12610,7 @@ var init_stream_read = __esm(() => {
   init_store_paths();
   init_store_engine();
   init_verified_prefixes();
+  TAIL_CHUNK_BYTES = 1 << 16;
   PREFIX_CHUNK_BYTES = 1 << 20;
 });
 
@@ -11072,18 +12645,41 @@ function switchedDevices(records) {
 function isDeviceSwitched(store, deviceId, dirs) {
   return switchedDevices(sharedSettings(store, dirs)).has(deviceId);
 }
-var DEVICE_SWITCHED_KIND = "device-switched", DEVICE_UNSWITCHED_KIND = "device-unswitched", MIGRATION_STREAM = "settings";
+function migratedVaultIds(settings) {
+  const out = new Set;
+  for (const r of settings) {
+    if (r.kind !== MIGRATION_COHORT_KIND && r.kind !== MIGRATION_DONE_KIND)
+      continue;
+    const id = r.body[VAULT_ID_FIELD];
+    if (isHuman(r) && typeof id === "string")
+      out.add(id);
+  }
+  return out;
+}
+function storeLiesIn(store, vault) {
+  return isPathInsideResolved(store.root, vault, process.platform);
+}
+function recordedVaultId(store, vault, settings) {
+  if (!storeLiesIn(store, vault))
+    return null;
+  const ids = migratedVaultIds(settings ?? sharedSettings(store));
+  const [only] = ids;
+  return ids.size === 1 ? only : null;
+}
+var MIGRATION_COHORT_KIND = "migration-cohort", MIGRATION_DONE_KIND = "migration-done", DEVICE_SWITCHED_KIND = "device-switched", DEVICE_UNSWITCHED_KIND = "device-unswitched", MIGRATION_STREAM = "settings";
 var init_switch_facts = __esm(() => {
   init_store_engine();
   init_device_retirement();
   init_store_engine();
+  init_constants();
   init_newest_records();
   init_stream_read();
   init_store_paths();
+  init_fs();
 });
 
 // src/core/store/store-only.ts
-import { mkdirSync as mkdirSync15, readFileSync as readFileSync19, statSync as statSync16 } from "node:fs";
+import { lstatSync as lstatSync11, mkdirSync as mkdirSync15, readFileSync as readFileSync19, statSync as statSync16 } from "node:fs";
 import { dirname as dirname23, join as join29 } from "node:path";
 function lookAtLegacyTree(vault) {
   if (vault === null || vault.trim() === "")
@@ -11169,7 +12765,7 @@ function writeMarker(root, device, strict = false, dirs) {
 function namedVault(context) {
   return context.vault !== undefined ? context.vault : resolveVault(context.configPath);
 }
-function vaultOf(context) {
+function vaultOf2(context) {
   try {
     return namedVault(context);
   } catch {
@@ -11233,7 +12829,7 @@ function isSwitched(context, options) {
   return switched;
 }
 function storeOnlyAnswer(context = {}, options = {}) {
-  const vault = vaultOf(context);
+  const vault = vaultOf2(context);
   if (isSwitched(context, options))
     return { storeOnly: true, reason: "device-switched", vault };
   const look = lookAtLegacyTree(vault);
@@ -11253,7 +12849,7 @@ function storeOnlyMode(context = {}, options = {}) {
 function isStoreOnly(context = {}, options = {}) {
   return storeOnlyMode(context, options).storeOnly;
 }
-var SWITCH_MARKER_FILE = "store-only.json", readSwitchRecords = (store, deviceId) => isDeviceSwitched(store, deviceId), StoreOnlyUndeterminedError, ABSENT_STAMP = "\x00absent", markerRead = null, seenSwitched;
+var SWITCH_MARKER_FILE = "store-only.json", readSwitchRecords = (store, deviceId) => isDeviceSwitched(store, deviceId), StoreOnlyUndeterminedError, ABSENT_STAMP = "\x00absent", markerRead = null, seenSwitched, RESTORE_SETTINGS_FIRST;
 var init_store_only = __esm(() => {
   init_fs();
   init_config();
@@ -11262,7 +12858,10 @@ var init_store_only = __esm(() => {
   init_platform_dirs2();
   init_fs();
   init_local_lock();
+  init_digest_streams();
+  init_shard_list();
   init_store_inspect();
+  init_store_engine();
   init_store_paths();
   StoreOnlyUndeterminedError = class StoreOnlyUndeterminedError extends VaultUnexaminableError {
     constructor(vault, cause) {
@@ -11272,6 +12871,7 @@ var init_store_only = __esm(() => {
     }
   };
   seenSwitched = new Map;
+  RESTORE_SETTINGS_FIRST = "if this machine keeps its memory in files and the file was lost, restore it from sync or a " + "backup. Otherwise:";
 });
 
 // src/core/state/layout.ts
@@ -11380,7 +12980,7 @@ import {
   fsyncSync as fsyncSync6,
   openSync as openSync12,
   linkSync as linkSync3,
-  lstatSync as lstatSync11,
+  lstatSync as lstatSync12,
   mkdirSync as mkdirSync16,
   readdirSync as readdirSync4,
   readSync as readSync8,
@@ -11395,7 +12995,7 @@ import { basename as basename13, dirname as dirname24, join as join31, relative 
 function filesBelow(path) {
   let stat;
   try {
-    stat = lstatSync11(path);
+    stat = lstatSync12(path);
   } catch {
     return [];
   }
@@ -11502,7 +13102,7 @@ function restoreFile(file, to, rel) {
   return copyNoClobber(file, target);
 }
 function isCutCopy(path, whole) {
-  const at = lstatSync11(path, { throwIfNoEntry: false });
+  const at = lstatSync12(path, { throwIfNoEntry: false });
   if (at === undefined || !at.isFile() || at.size >= statSync17(whole).size)
     return false;
   return compareFiles(path, whole) === "cut";
@@ -11510,7 +13110,7 @@ function isCutCopy(path, whole) {
 function removeEmptyDirs(dir) {
   let stat;
   try {
-    stat = lstatSync11(dir);
+    stat = lstatSync12(dir);
   } catch {
     return;
   }
@@ -11740,7 +13340,9 @@ function machineStatePath(vault, ...segments) {
   return machineStatePathIn(machineStateRoot(vault), ...segments);
 }
 function machineStatePathIn(root, ...segments) {
-  return ensureInsideVault(join32(root, ...segments), root);
+  const path = ensureInsideVault(join32(root, ...segments), root);
+  assertOutsideCore(root, path);
+  return path;
 }
 var BACKUP_RESTORED_MARKER = "local-restored.json", ADOPTED, moveKey = (from, to) => `${from}\x00${to}`, SEEDED_MARKER_DIR, RESTORED, REMEMBERED;
 var init_machine_state = __esm(() => {
@@ -11759,8 +13361,8 @@ var init_machine_state = __esm(() => {
 });
 
 // src/core/store/freeze-gate.ts
-import { lstatSync as lstatSync12, readFileSync as readFileSync20, statSync as statSync18 } from "node:fs";
-import { isAbsolute as isAbsolute9, join as join33, relative as relative11, resolve as resolve20 } from "node:path";
+import { lstatSync as lstatSync13, readFileSync as readFileSync20, statSync as statSync18 } from "node:fs";
+import { isAbsolute as isAbsolute11, join as join33, relative as relative11, resolve as resolve20 } from "node:path";
 function isAuditLaneStoreWrite(stream, kind) {
   return AUDIT_LANE_STORE_WRITES.some((w) => w.stream === stream && w.kind === kind);
 }
@@ -11815,7 +13417,7 @@ function markerAt(path) {
   const readAtMs = Date.now();
   let stat;
   try {
-    stat = lstatSync12(path, { bigint: true, throwIfNoEntry: false });
+    stat = lstatSync13(path, { bigint: true, throwIfNoEntry: false });
   } catch (err) {
     MARKER_STAMPS.delete(path);
     return markerOfFailedLook(err);
@@ -11865,7 +13467,7 @@ function peekedMarker(pending) {
     return marker;
   for (const source of sources) {
     const rel = relative11(source.to, target);
-    if (rel === "" || rel.startsWith("..") || isAbsolute9(rel))
+    if (rel === "" || rel.startsWith("..") || isAbsolute11(rel))
       continue;
     const copy = markerAt(join33(source.from, rel));
     if (copy !== null && !freezeMarkerBrokenLink(copy))
@@ -12004,7 +13606,7 @@ function windowsIdentity(pid, timeoutMs) {
   return /^\d+$/.test(out) ? `win32:${out}` : null;
 }
 function psIdentity(pid, timeoutMs) {
-  const out = query("ps", ["-o", "lstart=", "-p", String(pid)], {
+  const out = query(process.platform === "darwin" ? "/bin/ps" : "ps", ["-o", "lstart=", "-p", String(pid)], {
     ...process.env,
     LC_ALL: "C",
     TZ: "UTC"
@@ -12066,9 +13668,9 @@ function gateHolderLiveness(gate, judge, probes) {
 var QUERY_TIMEOUT_MS2 = 15000;
 
 // src/core/migration-gate.ts
-import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
-import { mkdirSync as mkdirSync17, readFileSync as readFileSync22, realpathSync as realpathSync6, statSync as statSync20, unlinkSync as unlinkSync10 } from "node:fs";
-import { basename as basename14, dirname as dirname26, isAbsolute as isAbsolute10, join as join34, relative as relative12, resolve as resolve21, sep as sep9 } from "node:path";
+import { AsyncLocalStorage as AsyncLocalStorage4 } from "node:async_hooks";
+import { mkdirSync as mkdirSync17, readFileSync as readFileSync22, realpathSync as realpathSync7, statSync as statSync20, unlinkSync as unlinkSync10 } from "node:fs";
+import { basename as basename14, dirname as dirname26, isAbsolute as isAbsolute12, join as join34, relative as relative12, resolve as resolve21, sep as sep9 } from "node:path";
 function gateRunKind(gate) {
   if (gate.run_id.startsWith("migrate-"))
     return GATE_RUN_KIND.migration;
@@ -12088,7 +13690,7 @@ function canonicalVault(vault) {
   resolveCount++;
   let path;
   try {
-    path = realpathSync6(vault);
+    path = realpathSync7(vault);
   } catch {
     path = resolve21(vault);
   }
@@ -12342,8 +13944,8 @@ var init_migration_gate = __esm(() => {
   });
   NAMES = new Map;
   HOLDERS = new Map;
-  JUDGE = new AsyncLocalStorage3;
-  REFUSALS = new AsyncLocalStorage3;
+  JUDGE = new AsyncLocalStorage4;
+  REFUSALS = new AsyncLocalStorage4;
 });
 
 // src/core/brain/vault-identity.ts
@@ -12465,7 +14067,7 @@ var init_vault_identity = __esm(() => {
 });
 
 // src/core/brain/paths.ts
-import { basename as pathBasename, dirname as dirname27, join as join36, posix as posix10, resolve as resolve23, sep as sep10 } from "node:path";
+import { basename as pathBasename, dirname as dirname27, join as join36, posix as posix11, resolve as resolve23, sep as sep10 } from "node:path";
 function brainDirs(vault) {
   const brain = ensureInsideVault(join36(vault, BRAIN_ROOT_REL), vault);
   return {
@@ -12693,17 +14295,113 @@ function preferenceRecordAuthority(record) {
   return copiedFrom(record)?.authority ?? recordAuthority(record);
 }
 function foldOrder(a, b) {
-  const ka = orderKey(a);
-  const kb = orderKey(b);
+  const ka = foldPlace(a);
+  const kb = foldPlace(b);
   return compareHlc(ka.hlc, kb.hlc) || (ka.device === kb.device ? 0 : ka.device < kb.device ? -1 : 1) || ka.copy - kb.copy || compareRecords(a, b);
 }
-function orderKey(record) {
+function foldPlace(record) {
   const from = copiedFrom(record);
   return from !== null ? { hlc: from.at, device: from.device, copy: -1 } : { hlc: parseHlc(record.hlc), device: record.device, copy: 0 };
+}
+function inFoldOrder(prepared) {
+  return prepared.some((record) => copiedFrom(record) !== null) ? prepared.toSorted(foldOrder) : prepared;
 }
 function offeredFields(record) {
   const all = Object.entries(record.body["fields"]);
   return isStateOnlyRecord(record) ? all.filter(([name]) => STATE_FIELDS.has(name)) : all;
+}
+function secondOf(value) {
+  const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+function endsRetirement(offer, retirement) {
+  const { fields } = offer;
+  if (fields["status"] === RETIRED)
+    return false;
+  if (fields["retired_at"] === null)
+    return true;
+  if (typeof fields["unconfirmed_until"] !== "string")
+    return false;
+  const created = secondOf(fields["created_at"]);
+  const retired = Math.floor(foldPlace(retirement.record).hlc.physical / 1000);
+  return created !== null && created >= retired;
+}
+function holderOf(offers, name) {
+  let held;
+  for (const offer of offers) {
+    if (!(name in offer.fields))
+      continue;
+    if (held === undefined || offer.rank >= held.rank)
+      held = offer;
+  }
+  return held;
+}
+function beganTrial(offers, rank) {
+  const says = (offer) => offer.rank >= rank && "status" in offer.fields;
+  const other = offers.findLastIndex((o) => says(o) && o.fields["status"] !== UNCONFIRMED);
+  const first = offers.findIndex((offer, at) => at > other && says(offer));
+  if (first < 0)
+    return offers.length;
+  let began = first;
+  const given = new Set;
+  for (let at = first;at < offers.length; at += 1) {
+    const offer = offers[at];
+    if (!says(offer))
+      continue;
+    const deadline = offer.fields["unconfirmed_until"];
+    if (typeof deadline !== "string")
+      continue;
+    if (given.size > 0 && !given.has(deadline) && copiedFrom(offer.record) !== null) {
+      began = at;
+      given.clear();
+    }
+    given.add(deadline);
+  }
+  return began;
+}
+function readState(registers, sets) {
+  const ranks = sets.map((record) => authorityRank(preferenceRecordAuthority(record)));
+  if (ranks.every((rank) => rank === ranks[0]))
+    return registers;
+  const offers = sets.map((record, at) => {
+    return { record, fields: Object.fromEntries(offeredFields(record)), rank: ranks[at] };
+  });
+  const fields = { ...registers.fields };
+  const winners = { ...registers.fieldWinners };
+  const take = (name, from) => {
+    fields[name] = from.fields[name];
+    winners[name] = from.record.id;
+  };
+  let decided = offers.findIndex((offer) => offer.record.id === winners["status"]);
+  if (decided >= 0 && fields["status"] === RETIRED) {
+    const retirement = offers[decided];
+    const ends = offers.findIndex((offer, at) => at > decided && offer.rank >= retirement.rank && endsRetirement(offer, retirement));
+    const next = ends < 0 ? undefined : holderOf(offers.slice(ends), "status");
+    if (next !== undefined) {
+      decided = offers.indexOf(next);
+      take("status", next);
+    }
+  }
+  const state = offers[decided];
+  if (state !== undefined && fields["status"] === RETIRED) {
+    for (const name of RETIRE_ONLY_FIELDS) {
+      if ((fields[name] ?? null) === null && (state.fields[name] ?? null) !== null) {
+        take(name, state);
+      }
+    }
+  }
+  if (state !== undefined && fields["status"] === UNCONFIRMED) {
+    const trial = offers.findLastIndex((offer) => offer.rank >= state.rank && offer.fields["status"] === UNCONFIRMED && typeof offer.fields["unconfirmed_until"] === "string");
+    const held = offers.findIndex((offer) => offer.record.id === winners["unconfirmed_until"]);
+    if (trial > held && held < beganTrial(offers, state.rank)) {
+      take("unconfirmed_until", offers[trial]);
+    }
+  }
+  const changed = Object.keys(winners).some((name) => winners[name] !== registers.fieldWinners[name]);
+  return changed ? { fields: inOrder(fields), fieldWinners: inOrder(winners) } : registers;
+}
+function inOrder(values) {
+  return Object.fromEntries(Object.entries(values).toSorted(([a], [b]) => a < b ? -1 : 1));
 }
 function preferenceId(record) {
   const id = record.body["preference"];
@@ -12741,8 +14439,7 @@ function zeroCounters() {
   return Object.fromEntries(PREFERENCE_COUNTER_FIELDS.map((name) => [name, 0]));
 }
 function foldPreferences(input) {
-  const { records: prepared } = prepareRecords(withoutVoidedRepairs([...input]));
-  const records = prepared.some((r) => copiedFrom(r) !== null) ? prepared.toSorted(foldOrder) : prepared;
+  const records = inFoldOrder(prepareRecords(withoutVoidedRepairs([...input])).records);
   const existence = new RegisterSet;
   const fields = new RegisterSet;
   const fieldNames = new Map;
@@ -12821,12 +14518,16 @@ function foldPreferences(input) {
       values[name] = state.value;
       winners[name] = state.winner.record.id;
     }
+    const registers = { fields: values, fieldWinners: winners };
+    const sets = history.get(id).filter((r) => r.kind === PREFERENCE_SET_KIND && (!recreated || position.get(r.id) > cut));
+    const read = winners["status"] === undefined ? registers : readState(registers, sets);
     preferences.set(id, {
       id,
       exists: exist !== undefined && !exist.removed,
       removed: exist?.removed ?? false,
-      fields: values,
-      fieldWinners: winners,
+      fields: read.fields,
+      fieldWinners: read.fieldWinners,
+      ...read === registers ? {} : { registers },
       existenceWinner: exist?.winner.record.id ?? null,
       counters: counters.get(id) ?? zeroCounters(),
       history: history.get(id)
@@ -12834,7 +14535,7 @@ function foldPreferences(input) {
   }
   return { preferences, rejected };
 }
-var PREFERENCE_FIELD_RE, MAX_ID_LENGTH = 200, COUNTER_OF, COUNTERS, PREFERENCE_STATE_FIELDS, STATE_FIELDS, PRODUCT = "product", STATE_ONLY_FIELD = "state_only", KINDS, fieldKey = (id, field) => `${id}\x00${field}`;
+var PREFERENCE_FIELD_RE, MAX_ID_LENGTH = 200, COUNTER_OF, COUNTERS, PREFERENCE_STATE_FIELDS, STATE_FIELDS, PRODUCT = "product", STATE_ONLY_FIELD = "state_only", RETIRE_ONLY_FIELDS, RETIRED = "retired", UNCONFIRMED = "unconfirmed", KINDS, fieldKey = (id, field) => `${id}\x00${field}`;
 var init_fold_preferences = __esm(() => {
   init_store_engine();
   init_constants();
@@ -12858,6 +14559,13 @@ var init_fold_preferences = __esm(() => {
     "expiration_date"
   ]);
   STATE_FIELDS = new Set(PREFERENCE_STATE_FIELDS);
+  RETIRE_ONLY_FIELDS = Object.freeze([
+    "retired_at",
+    "retired_reason",
+    "retired_by",
+    "superseded_by",
+    "user_rejected_reason"
+  ]);
   KINDS = new Set([
     PREFERENCE_SET_KIND,
     PREFERENCE_REMOVE_KIND,
@@ -12891,6 +14599,9 @@ function stripBasenameDecoration(body) {
     s = s.slice(0, -".md".length);
   return s;
 }
+function isBrainArtifactId(target) {
+  return BRAIN_ID_RE.test(target);
+}
 function stripBrainIdPrefix(id) {
   return id.trim().replace(BRAIN_ID_PREFIX_RE, "").trim();
 }
@@ -12905,11 +14616,12 @@ function extractId(linkOrId) {
   const target = parseWikilink(stripped) ?? stripped;
   return ID_PREFIX_RE.test(target) ? target : undefined;
 }
-var ANCHORED_WIKILINK_RE, EXACT_WIKILINK_RE, BRAIN_ID_PREFIX_RE, MEDIA_EXTENSIONS, LINK_REASON_RE, ID_PREFIX_RE;
+var ANCHORED_WIKILINK_RE, EXACT_WIKILINK_RE, BRAIN_ID_RE, BRAIN_ID_PREFIX_RE, MEDIA_EXTENSIONS, LINK_REASON_RE, ID_PREFIX_RE;
 var init_wikilink = __esm(() => {
   init_text();
   ANCHORED_WIKILINK_RE = /^\[\[([^\]]+)\]\]/;
   EXACT_WIKILINK_RE = /^\[\[([^\]]+)\]\]$/;
+  BRAIN_ID_RE = /^(pref|ret|sig)-/;
   BRAIN_ID_PREFIX_RE = /^(?:pref-|ret-)/;
   MEDIA_EXTENSIONS = new Set([
     ".png",
@@ -12954,11 +14666,32 @@ function stem(filename) {
   const dot = filename.lastIndexOf(".");
   return dot > 0 ? filename.slice(0, dot) : filename;
 }
+function pathStem(relPath) {
+  return stem(relPath.slice(relPath.lastIndexOf("/") + 1));
+}
 var init_fs_utils = () => {};
 
 // src/core/vault.ts
-import { mkdirSync as mkdirSync18, readFileSync as readFileSync24, readdirSync as readdirSync6, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname28, join as join37, relative as relative13 } from "node:path";
+import {
+  existsSync as existsSync9,
+  lstatSync as lstatSync14,
+  mkdirSync as mkdirSync18,
+  readFileSync as readFileSync24,
+  readdirSync as readdirSync6,
+  realpathSync as realpathSync8,
+  statSync as statSync23,
+  writeFileSync as writeFileSync5
+} from "node:fs";
+import { basename as basename16, dirname as dirname28, isAbsolute as isAbsolute13, join as join37, posix as posix12, relative as relative13, resolve as resolve24 } from "node:path";
+function entersFolder(name, skipDirs, judging) {
+  if (!inCoreFolder(name))
+    return !skipDirs.has(name);
+  return judging && !DEFAULT_SKIP_DIRS.includes(name);
+}
+function parseFrontmatterText(text) {
+  const [metadata, body] = parseFrontmatterTextWithNotices(text);
+  return [metadata, body];
+}
 function parseFrontmatterWithNotices(path, opts = {}) {
   const site = opts.site ?? FRONTMATTER_SITE;
   let text;
@@ -12982,7 +14715,7 @@ function parseFrontmatterTextWithNotices(raw, opts = {}) {
   const text = raw.charCodeAt(0) === BYTE_ORDER_MARK ? raw.slice(1) : raw;
   const block = matchFrontmatterBlock(text);
   if (!block) {
-    return [{}, text.trim(), notices];
+    return [judgedFrontmatter({}, text, block), text.trim(), notices];
   }
   const fmBlock = block.block;
   const body = text.slice(block.length).trim();
@@ -13041,22 +14774,141 @@ function parseFrontmatterTextWithNotices(raw, opts = {}) {
     }
     metadata[key] = stripQuotes(value);
   }
-  return [metadata, body, notices];
+  return [judgedFrontmatter(metadata, text, block), body, notices];
 }
 function clipNoticeLine(line) {
   return line.length <= NOTICE_LINE_MAX ? line : line.slice(0, NOTICE_LINE_MAX) + NOTICE_LINE_ELLIPSIS;
 }
 function quotedNotes(meta) {
-  const { type, subject_a: a, subject_b: b } = meta;
-  return type === "tension" && typeof a === "string" && typeof b === "string" ? [a, b] : [];
+  const { type, subject_a: a, subject_b: b, source } = meta;
+  if (type === "tension" && typeof a === "string" && typeof b === "string")
+    return [a, b];
+  if (typeof source !== "string" || !PLEDGE_KEYS.every((key) => key in meta))
+    return [];
+  const page = pageNamedBy(source);
+  return page === null ? [] : [page];
 }
-function quotesReadable(meta, readable, declaring) {
+function restatedNote(meta) {
+  const { kind, source_path: source } = meta;
+  if (typeof kind !== "string" || !RESTATING_KINDS.includes(kind))
+    return null;
+  if (typeof source !== "string" || source.trim() === "" || source.includes("://"))
+    return null;
+  return pageNamedBy(source) ?? pageNamedBy(`${unlinked(source)}.md`);
+}
+function unlinked(source) {
+  return source.trim().replace(/^\[\[(.*)\]\]$/u, "$1").trim();
+}
+function pageNamedBy(source) {
+  const page = posix12.normalize(unlinked(source).replaceAll("\\", "/"));
+  return page.toLowerCase().endsWith(".md") ? page : null;
+}
+function quotesReadable(vault, meta, readable, declaring, exists) {
+  const named = restatedNote(meta);
+  const source = named !== null && isAbsolute13(named) ? vaultRelative(named, vault) : named;
+  if (source !== null && exists(source) && !readable(source))
+    return false;
   return quotedNotes(meta).every((subject) => {
     if (readable(subject))
       return true;
     const notes = declaring(subject);
     return notes.length > 0 && notes.every(readable);
   });
+}
+function skillFolderMark(folder) {
+  return pageMark(join37(folder, SKILL_FILE_NAME));
+}
+function pageMark(file) {
+  let text;
+  try {
+    if (statSync23(file, { throwIfNoEntry: false }) === undefined)
+      return null;
+    text = readFileSync24(file, "utf8");
+  } catch (error) {
+    const { code } = error;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : "withheld";
+  }
+  const tokens = remoteDenyVisibilityTokens(parseFrontmatterText(text)[0]);
+  return isRemotelyReadable(tokens, TRANSPORT_REACH.remote) ? "open" : "withheld";
+}
+function insideWithheldSkill(vaultDir, throughLinks = true, markOf = skillFolderMark) {
+  const root = resolve24(vaultDir);
+  const asked = new Map;
+  const withheld = (folder, top) => {
+    if (folder === top || dirname28(folder) === folder)
+      return false;
+    let answer = asked.get(folder);
+    if (answer === undefined) {
+      answer = withheld(dirname28(folder), top) || markOf(folder, top) === "withheld";
+      asked.set(folder, answer);
+    }
+    return answer;
+  };
+  const real = new Map;
+  const realPath = (path) => {
+    let found = real.get(path);
+    if (found === undefined) {
+      found = realPathOf2(path);
+      real.set(path, found);
+    }
+    return found;
+  };
+  const realPlace = (folder) => {
+    const found = realPath(folder);
+    if (found !== null || dirname28(folder) === folder)
+      return found ?? folder;
+    return join37(realPlace(dirname28(folder)), basename16(folder));
+  };
+  const reallyWithheld = (file) => {
+    const folder = realPlace(dirname28(file));
+    const named = join37(folder, basename16(file));
+    const target = unlessAbsent(() => lstatSync14(named))?.isSymbolicLink() ? realPathOf2(named) : named;
+    if (target === null || target === file)
+      return false;
+    const top = realPath(root);
+    return top !== null && withheld(dirname28(target), top);
+  };
+  return (path) => {
+    const file = resolve24(path);
+    if (withheld(dirname28(file), root))
+      return true;
+    try {
+      return throughLinks && reallyWithheld(file);
+    } catch {
+      return true;
+    }
+  };
+}
+function realPathOf2(path) {
+  return unlessAbsent(() => realpathSync8.native(path));
+}
+function unlessAbsent(look) {
+  try {
+    return look();
+  } catch (error) {
+    const { code } = error;
+    if (code === "ENOENT" || code === "ENOTDIR")
+      return null;
+    throw error;
+  }
+}
+function rewrittenSkillOpen(vaultDir, meta, alsoIn = () => []) {
+  const name = meta[REWRITES_SKILL_KEY];
+  if (meta["kind"] !== SKILL_PROPOSAL_KIND || name === undefined)
+    return true;
+  const marks = marksOfSkill(vaultDir, name, alsoIn);
+  return marks !== null && marks.includes("open") && !marks.includes("withheld");
+}
+function rewritesWithheldSkill(vaultDir, meta) {
+  if (meta["kind"] !== SKILL_PROPOSAL_KIND || meta[REWRITES_SKILL_KEY] === undefined)
+    return false;
+  return marksOfSkill(vaultDir, meta[REWRITES_SKILL_KEY])?.includes("withheld") ?? true;
+}
+function marksOfSkill(vaultDir, name, alsoIn = () => []) {
+  if (typeof name !== "string" || !/^[^./\\][^/\\]*$/u.test(name))
+    return null;
+  const own = [BRAIN_SKILLS_REL, SWITCHED_SKILLS_DIR].map((rel) => join37(vaultDir ?? "", rel));
+  return [...vaultDir === null ? [] : own, ...alsoIn()].map((root) => skillFolderMark(join37(root, name)));
 }
 function declaredNoteIds(notes) {
   const byId = new Map;
@@ -13076,23 +14928,144 @@ function listVaultPages(vaultDir, opts) {
   const skipDirs = new Set(opts.skipDirs ?? DEFAULT_SKIP_DIRS);
   const skipFiles = new Set((opts.skipFiles ?? DEFAULT_SKIP_FILES).map((f) => f.toLowerCase()));
   const walked = [];
+  const judging = opts.reach !== TRANSPORT_REACH.local;
   walk(vaultDir, vaultDir, skipDirs, skipFiles, walked, {
     sink: opts.notices,
-    site: opts.site ?? LIST_VAULT_PAGES_SITE
+    site: opts.site ?? LIST_VAULT_PAGES_SITE,
+    judging
   });
-  const readable = walked.filter((w) => isRemotelyReadable(w.unreadable ? UNMEASURABLE_PAGE_VISIBILITY : remoteDenyVisibilityTokens(w.page.metadata), opts.reach));
-  const pages = withQuotesReadable(vaultDir, walked, readable, opts.reach).map((w) => w.page);
+  const inWithheldSkill = insideWithheldSkill(vaultDir, false);
+  const readable = walked.filter((w) => isRemotelyReadable(w.unreadable ? UNMEASURABLE_PAGE_VISIBILITY : remoteDenyVisibilityTokens(w.page.metadata), opts.reach) && (opts.reach === TRANSPORT_REACH.local || !inWithheldSkill(w.page.path) && rewrittenSkillOpen(vaultDir, w.page.metadata)));
+  const pages = withQuotesReadable(vaultDir, walked, readable, opts.reach).filter((w) => opts.reach === TRANSPORT_REACH.local || !isGeneratedListRel(vaultRelative(w.page.path, vaultDir))).filter((w) => !judging || !inCoreFolder(relative13(vaultDir, w.page.path))).map((w) => w.page);
   pages.sort((a, b) => COLLATOR.compare(a.title.toLowerCase(), b.title.toLowerCase()));
   return pages;
 }
 function withQuotesReadable(vaultDir, walked, kept, reach) {
   const quotes = (w) => quotedNotes(w.page.metadata).length > 0;
-  if (isRemotelyReadable([REMOTE_DENY_VISIBILITY_TOKEN], reach) || !kept.some(quotes))
+  const repeats = (w) => quotes(w) || restatedNote(w.page.metadata) !== null;
+  if (isRemotelyReadable([REMOTE_DENY_VISIBILITY_TOKEN], reach) || !kept.some(repeats))
     return kept;
   const relOf = (w) => vaultRelative(w.page.path, vaultDir);
-  const shown = new Set(kept.filter((w) => !quotes(w)).map(relOf));
+  const keptByRel = new Map(kept.map((w) => [relOf(w), w]));
+  const rels = new Set(walked.map(relOf));
   const ids = declaredNoteIds(walked.map((w) => ({ rel: relOf(w), meta: w.page.metadata })));
-  return kept.filter((w) => quotesReadable(w.page.metadata, (rel) => shown.has(rel), (id) => ids.get(id) ?? []));
+  const shown = (w, asked) => quotesReadable(vaultDir, w.page.metadata, (rel) => {
+    const note = keptByRel.get(rel);
+    if (note === undefined || quotes(note) || asked.has(rel))
+      return false;
+    return shown(note, new Set([...asked, rel]));
+  }, (id) => ids.get(id) ?? [], (rel) => rels.has(rel));
+  return kept.filter((w) => shown(w, new Set));
+}
+function listVaultNotePaths(vaultDir, opts = {}) {
+  const skipDirs = new Set(opts.skipDirs ?? DEFAULT_SKIP_DIRS);
+  const skipFiles = new Set((opts.skipFiles ?? DEFAULT_SKIP_FILES).map((f) => f.toLowerCase()));
+  const out = [];
+  walkBasenames(vaultDir, vaultDir, skipDirs, skipFiles, out, {
+    sink: opts.notices,
+    site: opts.site ?? LIST_VAULT_NOTE_PATHS_SITE,
+    judging: opts.judging === true
+  });
+  return out;
+}
+function vaultNoteNames(vault) {
+  const key = (name) => name.trim().normalize("NFC").toLowerCase();
+  let listed;
+  let byStem;
+  let byAlias;
+  const pathKey = new Map;
+  const paths = () => listed ??= listVaultNotePaths(vault, { skipFiles: [], judging: true });
+  const stems = () => {
+    if (byStem !== undefined)
+      return byStem;
+    byStem = new Map;
+    for (const rel of paths()) {
+      pathKey.set(rel, `/${key(rel)}`);
+      heldUnder(byStem, key(pathStem(rel)), rel);
+    }
+    return byStem;
+  };
+  const aliases = () => {
+    if (byAlias !== undefined)
+      return byAlias;
+    byAlias = new Map;
+    for (const rel of paths()) {
+      for (const alias of new Set(noteAliases(join37(vault, rel)).map(key))) {
+        heldUnder(byAlias, alias, rel);
+      }
+    }
+    return byAlias;
+  };
+  const byName = (name) => {
+    const held = stems().get(key(name.slice(name.lastIndexOf("/") + 1))) ?? [];
+    if (held.length === 0 || !name.includes("/"))
+      return held;
+    const asked = `/${key(name)}.md`;
+    return held.filter((rel) => pathKey.get(rel).endsWith(asked));
+  };
+  return {
+    paths,
+    named: (name) => {
+      if (key(name) === "")
+        return [];
+      const held = byName(name);
+      return held.length > 0 ? held : aliases().get(key(name)) ?? [];
+    }
+  };
+}
+function heldUnder(index, name, rel) {
+  const held = index.get(name);
+  if (held === undefined)
+    index.set(name, [rel]);
+  else
+    held.push(rel);
+}
+function noteAliases(path) {
+  let text;
+  try {
+    text = readFileSync24(path, "utf8");
+  } catch {
+    return [];
+  }
+  const head = text.slice(0, matchFrontmatterBlock(text)?.length ?? 0);
+  if (!head.includes("aliases"))
+    return [];
+  const declared = parseFrontmatterText(head)[0]["aliases"];
+  return (Array.isArray(declared) ? declared : [declared]).filter((alias) => typeof alias === "string");
+}
+function walkBasenames(root, dir, skipDirs, skipFiles, out, notices) {
+  let entries;
+  try {
+    entries = readdirSync6(dir, { withFileTypes: true });
+  } catch (err) {
+    if (notices.sink !== undefined) {
+      emitDegradationNotice(notices.sink, {
+        code: DEGRADATION_CODE.vaultWalkEntrySkipped,
+        site: notices.site,
+        path: dir,
+        detail: `directory listing failed: ${err instanceof Error ? err.message : String(err)}`
+      });
+    }
+    return;
+  }
+  for (const entry of entries) {
+    const full = join37(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!entersFolder(entry.name, skipDirs, notices.judging))
+        continue;
+      walkBasenames(root, full, skipDirs, skipFiles, out, notices);
+      continue;
+    }
+    if (!entry.isFile())
+      continue;
+    if (notices.anyFile !== true && !entry.name.toLowerCase().endsWith(".md"))
+      continue;
+    if (skipFiles.has(entry.name.toLowerCase()))
+      continue;
+    if (skipDirs.has(entry.name))
+      continue;
+    out.push(relative13(root, full).split(/[\\/]/).join("/"));
+  }
 }
 function walk(root, dir, skipDirs, skipFiles, out, notices) {
   let entries;
@@ -13112,7 +15085,7 @@ function walk(root, dir, skipDirs, skipFiles, out, notices) {
   for (const entry of entries) {
     const full = join37(dir, entry.name);
     if (entry.isDirectory()) {
-      if (skipDirs.has(entry.name))
+      if (!entersFolder(entry.name, skipDirs, notices.judging))
         continue;
       walk(root, full, skipDirs, skipFiles, out, notices);
       continue;
@@ -13123,9 +15096,7 @@ function walk(root, dir, skipDirs, skipFiles, out, notices) {
       continue;
     if (skipFiles.has(entry.name.toLowerCase()))
       continue;
-    const rel = relative13(root, full);
-    const parts = rel.split(/[\\/]/);
-    if (parts.some((p) => skipDirs.has(p)))
+    if (skipDirs.has(entry.name))
       continue;
     const [meta, , pageNotices] = parseFrontmatterWithNotices(full, { site: notices.site });
     if (notices.sink !== undefined)
@@ -13183,7 +15154,7 @@ function splitInlineArray(inner) {
   }
   return out;
 }
-var BYTE_ORDER_MARK = 65279, DASH_ITEM_RE, MEDIA_EXTENSIONS2, DEFAULT_SKIP_DIRS, DEFAULT_SKIP_FILES, FRONTMATTER_SITE = "vault.parseFrontmatter", NOTICE_LINE_MAX = 120, NOTICE_LINE_ELLIPSIS = "…", HASHED_FALLBACK_RE, HASHED_SLUG_STEM_RE, LIST_VAULT_PAGES_SITE = "vault.listVaultPages", COLLATOR, UNMEASURABLE_PAGE_VISIBILITY, DOUBLE_QUOTED_ESCAPES;
+var BYTE_ORDER_MARK = 65279, DASH_ITEM_RE, MEDIA_EXTENSIONS2, DEFAULT_SKIP_DIRS, DEFAULT_SKIP_FILES, FRONTMATTER_SITE = "vault.parseFrontmatter", NOTICE_LINE_MAX = 120, NOTICE_LINE_ELLIPSIS = "…", HASHED_FALLBACK_RE, HASHED_SLUG_STEM_RE, LIST_VAULT_PAGES_SITE = "vault.listVaultPages", COLLATOR, UNMEASURABLE_PAGE_VISIBILITY, PLEDGE_KEYS, RESTATING_KINDS, REWRITES_SKILL_KEY = "rewrites_skill", SKILL_PROPOSAL_KIND = "brain-skill-proposal", LIST_VAULT_NOTE_PATHS_SITE = "vault.listVaultNotePaths", DOUBLE_QUOTED_ESCAPES, EXCLUDED_DIRS;
 var init_vault = __esm(() => {
   init_fs();
   init_wikilink();
@@ -13191,6 +15162,8 @@ var init_vault = __esm(() => {
   init_fs_utils();
   init_integrity();
   init_path_safety();
+  init_paths();
+  init_path_constants();
   init_paths();
   init_paths();
   init_text();
@@ -13230,6 +15203,11 @@ var init_vault = __esm(() => {
   UNMEASURABLE_PAGE_VISIBILITY = Object.freeze([
     REMOTE_DENY_VISIBILITY_TOKEN
   ]);
+  PLEDGE_KEYS = Object.freeze(["due", "evidence", "fulfilled"]);
+  RESTATING_KINDS = Object.freeze([
+    "brain-distillation",
+    "brain-source"
+  ]);
   DOUBLE_QUOTED_ESCAPES = Object.freeze({
     "\\": "\\",
     '"': '"',
@@ -13238,22 +15216,35 @@ var init_vault = __esm(() => {
     r: "\r",
     t: "\t"
   });
+  EXCLUDED_DIRS = Object.freeze([
+    ...new Set([...DEFAULT_SKIP_DIRS, ...CORE_FOLDERS])
+  ]);
 });
 
 // src/core/store/private-page.ts
+import { readFileSync as readFileSync25 } from "node:fs";
 function isPrivateFrontmatter(frontmatter) {
   return remoteDenyVisibilityTokens(frontmatter).includes(REMOTE_DENY_VISIBILITY_TOKEN);
 }
-function isPrivatePageFile(path) {
-  const [frontmatter, , notices] = parseFrontmatterWithNotices(path);
-  if (notices.some((n) => n.code === DEGRADATION_CODE.frontmatterUnreadable))
+function fieldsReserve(vault, fields) {
+  return isPrivateFrontmatter(fields) || vault !== null && rewritesWithheldSkill(vault, fields);
+}
+function isPrivatePageFile(path, vault, ofSkill = (file) => isInPrivateSkill(file, vault)) {
+  let text;
+  try {
+    text = readFileSync25(path, "utf8");
+  } catch {
     return true;
-  return isPrivateFrontmatter(frontmatter);
+  }
+  const [meta] = parseFrontmatterText(text);
+  return fieldsReserve(vault, meta) || ofSkill(path);
+}
+function isInPrivateSkill(path, vault) {
+  return vault !== null && insideWithheldSkill(vault)(path);
 }
 var init_private_page = __esm(() => {
   init_paths();
   init_paths();
-  init_integrity();
   init_vault();
 });
 
@@ -13484,13 +15475,13 @@ var init_fold_signals = __esm(() => {
 });
 
 // src/core/store/caller-reach.ts
-import { AsyncLocalStorage as AsyncLocalStorage4 } from "node:async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage5 } from "node:async_hooks";
 function privateWithheld() {
   return storage2.getStore() === true;
 }
 var storage2;
 var init_caller_reach = __esm(() => {
-  storage2 = new AsyncLocalStorage4;
+  storage2 = new AsyncLocalStorage5;
 });
 
 // src/core/store/read/read-view.ts
@@ -13641,15 +15632,15 @@ var init_viewed_read = __esm(() => {
 
 // src/core/store/shard-quarantine.ts
 import { createHash as createHash11 } from "node:crypto";
-import { closeSync as closeSync17, readFileSync as readFileSync25, readSync as readSync10, statSync as statSync23 } from "node:fs";
-import { join as join38, resolve as resolve24 } from "node:path";
+import { closeSync as closeSync17, readFileSync as readFileSync26, readSync as readSync10, statSync as statSync24 } from "node:fs";
+import { join as join38, resolve as resolve25 } from "node:path";
 function ledgerPath2(root, dirs) {
-  const key = createHash11("sha256").update(resolve24(root)).digest("hex").slice(0, 32);
+  const key = createHash11("sha256").update(resolve25(root)).digest("hex").slice(0, 32);
   return join38(storesStateDir(dirs), SHARD_QUARANTINE_DIR2, `${key}.json`);
 }
 function stampOf3(path) {
   const observedAtMs = Date.now();
-  const stat = statSync23(path, { bigint: true, throwIfNoEntry: false });
+  const stat = statSync24(path, { bigint: true, throwIfNoEntry: false });
   return stat === undefined ? "absent" : stampKey(stat, observedAtMs);
 }
 function quarantineStamp(root, dirs) {
@@ -13675,7 +15666,7 @@ var init_shard_quarantine = __esm(() => {
 });
 
 // src/core/store/read/store-entities.ts
-import { lstatSync as lstatSync13, statSync as statSync24 } from "node:fs";
+import { lstatSync as lstatSync15, statSync as statSync25 } from "node:fs";
 function sharedCountersOf(history, privateIds) {
   const out = Object.fromEntries(PREFERENCE_COUNTER_FIELDS.map((name) => [name, 0]));
   for (const record of history) {
@@ -13731,7 +15722,7 @@ function fingerprintOf(store) {
 `);
 }
 function shardFileStamp(path) {
-  const s = statSync24(path, { bigint: true });
+  const s = statSync25(path, { bigint: true });
   const id = identityOfStats(s);
   const identity = id === null ? "no-identity" : `${id.dev}:${id.ino}`;
   return `${identity}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
@@ -13914,14 +15905,14 @@ var init_store_entities = __esm(() => {
 });
 
 // src/core/store/store-privacy.ts
-import { posix as posix11 } from "node:path";
+import { posix as posix13 } from "node:path";
 function judgesFromStore(vault, configPath) {
   return isStoreOnly({ vault, ...configPath !== undefined ? { configPath } : {} });
 }
 function signalIdOf(ref) {
   const trimmed = ref.trim();
   const target = (parseWikilink(trimmed) ?? trimmed).split("|")[0].split("#")[0].trim();
-  const base = posix11.basename(target.replaceAll("\\", "/")).replace(/\.md$/, "");
+  const base = posix13.basename(target.replaceAll("\\", "/")).replace(/\.md$/, "");
   return SIGNAL_ID_RE2.test(base) ? base : undefined;
 }
 function storePreferenceIdIsPrivate(id, configPath) {
@@ -14117,6 +16108,73 @@ var init_lane_records = __esm(() => {
   LANE_NAME_RE = LEDGER_NAME_RE2;
 });
 
+// src/core/store/lane-paths.ts
+function laneOfFolder(folder) {
+  return FOLDER_LANES[folder] ?? laneNameOf(folder);
+}
+function folderOfLane(lane) {
+  return LANE_FOLDERS[lane] ?? lane;
+}
+function keepsItsName(entry) {
+  return KEPT_EXTENSION_RE.test(entry) || entry.endsWith(MD);
+}
+function entryOfPath(inLane) {
+  if (!inLane.endsWith(MD))
+    return inLane;
+  const stem = inLane.slice(0, -MD.length);
+  return keepsItsName(stem) ? inLane : stem;
+}
+function placeOfSegments(segments) {
+  if (segments.length === 1) {
+    const special = ROOT_FILE_LANES[segments[0]];
+    if (special !== undefined)
+      return special;
+    return { lane: ROOT_LANE, entry: entryOfPath(segments[0]) };
+  }
+  const [folder, ...rest] = segments;
+  return { lane: laneOfFolder(folder), entry: entryOfPath(rest.join("/")) };
+}
+function laneNameRefusal(brainRel) {
+  const segments = brainRel.split("/").filter((s) => s !== "");
+  if (segments.length === 0)
+    return "the Brain root is not a lane entry";
+  const place = placeOfSegments(segments);
+  const back = place.entry === "" ? null : brainRelOfEntry(place.lane, place.entry);
+  if (back === segments.join("/"))
+    return null;
+  return `the name ${segments.join("/")} does not map to a lane entry and back ` + `(lane ${place.lane}, entry ${place.entry === "" ? "(empty)" : place.entry}` + `${back === null ? "" : `, which maps back to ${back}`}); a lane entry is a .md page ` + `or a file ending in .${KEPT_EXTENSIONS.join(", .")}, in a folder named as its lane`;
+}
+function lanePlaceOf(brainRel) {
+  if (laneNameRefusal(brainRel) !== null)
+    return null;
+  return placeOfSegments(brainRel.split("/").filter((s) => s !== ""));
+}
+function brainRelOfEntry(lane, entry) {
+  for (const [file, place] of Object.entries(ROOT_FILE_LANES)) {
+    if (place.lane === lane && place.entry === entry)
+      return file;
+  }
+  const file = keepsItsName(entry) ? entry : `${entry}${MD}`;
+  return lane === ROOT_LANE ? file : `${folderOfLane(lane)}/${file}`;
+}
+var ROOT_LANE = "brain", MD = ".md", KEPT_EXTENSIONS, KEPT_EXTENSION_RE, FOLDER_LANES, ROOT_FILE_LANES, LANE_FOLDERS;
+var init_lane_paths = __esm(() => {
+  init_lane_records();
+  KEPT_EXTENSIONS = Object.freeze(["json", "jsonl", "yaml", "yml", "txt", "base", "csv"]);
+  KEPT_EXTENSION_RE = new RegExp(`\\.(?:${KEPT_EXTENSIONS.join("|")})$`);
+  FOLDER_LANES = Object.freeze({
+    state: "exact-state",
+    "skill-benchmarks": "skill-benchmark",
+    "standing-rules": "standing-rule",
+    ".sessions": "write-session",
+    ".archives": "source-archive"
+  });
+  ROOT_FILE_LANES = Object.freeze({
+    "standing-rules.md": { lane: "standing-rule", entry: "standing-rules" }
+  });
+  LANE_FOLDERS = Object.freeze(Object.fromEntries(Object.entries(FOLDER_LANES).map(([folder, lane]) => [lane, folder])));
+});
+
 // src/core/store/held-ledger.ts
 var init_held_ledger = __esm(() => {
   init_fs_atomic();
@@ -14137,7 +16195,7 @@ var init_version = __esm(() => {
 });
 
 // src/core/store/device-state-files.ts
-import { readFileSync as readFileSync26 } from "node:fs";
+import { readFileSync as readFileSync27 } from "node:fs";
 import { join as join39 } from "node:path";
 function repairsDir(deviceStateDir) {
   return join39(deviceStateDir, REPAIRS_DIR);
@@ -14147,7 +16205,7 @@ function repairsPath(deviceStateDir, file) {
 }
 function readJsonObject(path) {
   try {
-    const parsed = JSON.parse(readFileSync26(path, "utf8"));
+    const parsed = JSON.parse(readFileSync27(path, "utf8"));
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
@@ -14157,7 +16215,7 @@ var REPAIRS_DIR = "repairs", REQUIREMENTS_FILE = "requirements.json";
 var init_device_state_files = () => {};
 
 // src/core/store/requirement-gate.ts
-import { statSync as statSync25 } from "node:fs";
+import { statSync as statSync26 } from "node:fs";
 function readKeptRequirements(deviceStateDir) {
   const raw = readJsonObject(repairsPath(deviceStateDir, REQUIREMENTS_FILE));
   const list = raw?.["requirements"];
@@ -14201,7 +16259,7 @@ function assertKindsAllowed(deviceStateDir, inputs) {
   const path = repairsPath(deviceStateDir, REQUIREMENTS_FILE);
   let stamp;
   try {
-    const st = statSync25(path);
+    const st = statSync26(path);
     stamp = `${st.size}:${st.mtimeMs}`;
   } catch {
     return;
@@ -14257,7 +16315,7 @@ var init_requirement_gate = __esm(() => {
 });
 
 // src/core/store/process-lock.ts
-import { readFileSync as readFileSync27, statSync as statSync26, unlinkSync as unlinkSync11, writeSync as writeSync7 } from "node:fs";
+import { readFileSync as readFileSync28, statSync as statSync27, unlinkSync as unlinkSync11, writeSync as writeSync7 } from "node:fs";
 function parseHolder(text) {
   try {
     const v = JSON.parse(text);
@@ -14277,8 +16335,8 @@ function readHolder(path) {
   let text;
   let mtimeMs;
   try {
-    mtimeMs = statSync26(path).mtimeMs;
-    text = readFileSync27(path, "utf8");
+    mtimeMs = statSync27(path).mtimeMs;
+    text = readFileSync28(path, "utf8");
   } catch (err) {
     if (err.code === "ENOENT")
       return { kind: "absent" };
@@ -14389,7 +16447,7 @@ var init_test_isolation = __esm(() => {
 });
 
 // src/core/store/appender.ts
-import { basename as basename16, dirname as dirname29 } from "node:path";
+import { basename as basename17, dirname as dirname29 } from "node:path";
 function storeWriteAdmission() {
   return {
     assertWriteAllowed: (target, inputs) => {
@@ -14421,7 +16479,7 @@ function engineHandleEntry(descriptor) {
 }
 function storesDirOf(store) {
   const deviceStateDir = nativeStorePath(store.deviceStateDir);
-  if (basename16(deviceStateDir) !== store.storeId) {
+  if (basename17(deviceStateDir) !== store.storeId) {
     throw new StoreOpenError(`the device state directory ${deviceStateDir} is not named for store ` + `${store.storeId}; the record was not written`);
   }
   return dirname29(deviceStateDir);
@@ -14456,7 +16514,7 @@ function openLegacyEngineHandle(args) {
     awaitProcessLock: (target) => waitForRelocation(dirname29(target)),
     processId: process.pid,
     ...storeWriteAdmission(),
-    nextRecordId: (physicalMs) => newUlid(physicalMs),
+    nextRecordId: (physicalMs) => newUlid(Math.min(physicalMs, entry.now())),
     onShardAppended: () => entry.afterShard?.()
   };
   return openStore(context);
@@ -14662,7 +16720,8 @@ var init_protection_store = __esm(() => {
 
 // src/core/store/lane-fold-cache.ts
 import { createHash as createHash12 } from "node:crypto";
-import { statSync as statSync27 } from "node:fs";
+import { statSync as statSync28 } from "node:fs";
+import { dirname as dirname30, join as join41, posix as posix14, resolve as resolve26 } from "node:path";
 function laneFoldIncomplete(fold) {
   return fold.unreadable.length > 0 || fold.pendingBlobs.some((blob) => blob.startsWith("private/"));
 }
@@ -14680,7 +16739,7 @@ function laneFingerprintOf(store, partitions) {
     for (const shard of listShards2(partitionDir(store.root, partition), { stream: "events" })) {
       let stamp = "missing";
       try {
-        const stat = statSync27(shard.path);
+        const stat = statSync28(shard.path);
         stamp = `${stat.size}:${stat.mtimeMs}`;
       } catch {}
       parts.push(`${partition}/${shard.rel}=${stamp}`);
@@ -14761,6 +16820,9 @@ ${cachedLines}`;
       newest = Math.max(newest, parseHlc(h.record.hlc)?.physical ?? 0);
     clocks.set(key, newest);
   }
+  const privateInShared = narrow ? new Set : ofPrivateSkill(entries, privateKeys);
+  for (const key of privateInShared)
+    privateKeys.add(key);
   const blobLines = pendingBlobStampLines(store.root, pendingBlobs);
   const storedFingerprint = prefix + (blobLines === null || unreadable.length > 0 ? incompleteFingerprint(store, shardStamp, unreadable, pendingBlobs, records) : `${shardStamp}
 ${blobLines}`);
@@ -14769,6 +16831,7 @@ ${blobLines}`);
     entries,
     clocks,
     privateKeys,
+    privateInShared,
     privateRemovals,
     authorities,
     unreadable,
@@ -14782,6 +16845,11 @@ ${blobLines}`);
   else
     cache2.delete(cacheKey);
   return folded;
+}
+function ofPrivateSkill(entries, inPrivate) {
+  const rels = [...entries].map(([key, { lane, entry, fields }]) => [key, brainRelOfEntry(lane, entry), fields]);
+  const folders = rels.flatMap(([key, rel, fields]) => posix14.basename(rel) === SKILL_FILE_NAME && (inPrivate.has(key) || isPrivateFrontmatter(fields)) ? [rel.slice(0, -SKILL_FILE_NAME.length)] : []);
+  return new Set(rels.flatMap(([key, rel]) => !inPrivate.has(key) && folders.some((folder) => rel.startsWith(folder)) ? [key] : []));
 }
 function incompleteFingerprint(store, shardStamp, unreadable, pendingBlobs, records) {
   const recordDigest = createHash12("sha256");
@@ -14805,7 +16873,10 @@ function incompleteFingerprint(store, shardStamp, unreadable, pendingBlobs, reco
 }
 var EMPTY_FOLD, cache2, views;
 var init_lane_fold_cache = __esm(() => {
+  init_path_constants();
   init_caller_reach();
+  init_lane_paths();
+  init_private_page();
   init_store_engine();
   init_store_engine();
   init_lane_records();
@@ -14821,6 +16892,7 @@ var init_lane_fold_cache = __esm(() => {
     entries: new Map,
     clocks: new Map,
     privateKeys: new Set,
+    privateInShared: new Set,
     privateRemovals: new Set,
     authorities: new Map,
     unreadable: [],
@@ -14828,73 +16900,6 @@ var init_lane_fold_cache = __esm(() => {
   };
   cache2 = new Map;
   views = new Map;
-});
-
-// src/core/store/lane-paths.ts
-function laneOfFolder(folder) {
-  return FOLDER_LANES[folder] ?? laneNameOf(folder);
-}
-function folderOfLane(lane) {
-  return LANE_FOLDERS[lane] ?? lane;
-}
-function keepsItsName(entry) {
-  return KEPT_EXTENSION_RE.test(entry) || entry.endsWith(MD);
-}
-function entryOfPath(inLane) {
-  if (!inLane.endsWith(MD))
-    return inLane;
-  const stem = inLane.slice(0, -MD.length);
-  return keepsItsName(stem) ? inLane : stem;
-}
-function placeOfSegments(segments) {
-  if (segments.length === 1) {
-    const special = ROOT_FILE_LANES[segments[0]];
-    if (special !== undefined)
-      return special;
-    return { lane: ROOT_LANE, entry: entryOfPath(segments[0]) };
-  }
-  const [folder, ...rest] = segments;
-  return { lane: laneOfFolder(folder), entry: entryOfPath(rest.join("/")) };
-}
-function laneNameRefusal(brainRel) {
-  const segments = brainRel.split("/").filter((s) => s !== "");
-  if (segments.length === 0)
-    return "the Brain root is not a lane entry";
-  const place = placeOfSegments(segments);
-  const back = place.entry === "" ? null : brainRelOfEntry(place.lane, place.entry);
-  if (back === segments.join("/"))
-    return null;
-  return `the name ${segments.join("/")} does not map to a lane entry and back ` + `(lane ${place.lane}, entry ${place.entry === "" ? "(empty)" : place.entry}` + `${back === null ? "" : `, which maps back to ${back}`}); a lane entry is a .md page ` + `or a file ending in .${KEPT_EXTENSIONS.join(", .")}, in a folder named as its lane`;
-}
-function lanePlaceOf(brainRel) {
-  if (laneNameRefusal(brainRel) !== null)
-    return null;
-  return placeOfSegments(brainRel.split("/").filter((s) => s !== ""));
-}
-function brainRelOfEntry(lane, entry) {
-  for (const [file, place] of Object.entries(ROOT_FILE_LANES)) {
-    if (place.lane === lane && place.entry === entry)
-      return file;
-  }
-  const file = keepsItsName(entry) ? entry : `${entry}${MD}`;
-  return lane === ROOT_LANE ? file : `${folderOfLane(lane)}/${file}`;
-}
-var ROOT_LANE = "brain", MD = ".md", KEPT_EXTENSIONS, KEPT_EXTENSION_RE, FOLDER_LANES, ROOT_FILE_LANES, LANE_FOLDERS;
-var init_lane_paths = __esm(() => {
-  init_lane_records();
-  KEPT_EXTENSIONS = Object.freeze(["json", "jsonl", "yaml", "yml", "txt", "base", "csv"]);
-  KEPT_EXTENSION_RE = new RegExp(`\\.(?:${KEPT_EXTENSIONS.join("|")})$`);
-  FOLDER_LANES = Object.freeze({
-    state: "exact-state",
-    "skill-benchmarks": "skill-benchmark",
-    "standing-rules": "standing-rule",
-    ".sessions": "write-session",
-    ".archives": "source-archive"
-  });
-  ROOT_FILE_LANES = Object.freeze({
-    "standing-rules.md": { lane: "standing-rule", entry: "standing-rules" }
-  });
-  LANE_FOLDERS = Object.freeze(Object.fromEntries(Object.entries(FOLDER_LANES).map(([folder, lane]) => [lane, folder])));
 });
 
 // src/core/store/read/read-context.ts
@@ -14913,7 +16918,7 @@ var init_read_context = __esm(() => {
 });
 
 // src/core/store/read/memory-ids.ts
-import { posix as posix12 } from "node:path";
+import { posix as posix15 } from "node:path";
 function contextOf(vault, configPath) {
   return { vault, ...configPath !== undefined ? { configPath } : {} };
 }
@@ -14928,17 +16933,20 @@ function memoryEntities(context) {
 }
 function preferencePageRel(slug, retired) {
   const id = `${retired ? RETIRED_PREFIX : PREFERENCE_PREFIX}${slug}`;
-  return posix12.join(retired ? BRAIN_RETIRED_REL : BRAIN_PREFERENCES_REL, `${id}${PAGE_EXT}`);
+  return posix15.join(retired ? BRAIN_RETIRED_REL : BRAIN_PREFERENCES_REL, `${id}${PAGE_EXT}`);
 }
 function signalPageRel(id, state) {
-  return posix12.join(SIGNAL_FOLDER[state], `${id}${PAGE_EXT}`);
+  return posix15.join(SIGNAL_FOLDER[state], `${id}${PAGE_EXT}`);
+}
+function signalRecordRel(id, state, recorded) {
+  return isRecordRelPath(recorded) && recorded.endsWith(PAGE_EXT) ? posix15.join(SIGNAL_FOLDER[state], posix15.basename(recorded)) : signalPageRel(id, state);
 }
 function memoryRelOf(entities, id) {
   if (entities === null)
     return null;
   const signal = entities.signals.get(id);
   if (signal !== undefined)
-    return signalPageRel(id, signal.state);
+    return signalRecordRel(id, signal.state, signal.record.body["path"]);
   const retiredAsked = id.startsWith(RETIRED_PREFIX);
   const slug = retiredAsked ? id.slice(RETIRED_PREFIX.length) : id.startsWith(PREFERENCE_PREFIX) ? id.slice(PREFERENCE_PREFIX.length) : null;
   if (slug === null)
@@ -14952,6 +16960,7 @@ function memoryRelOf(entities, id) {
 var PAGE_EXT = ".md", PREFERENCE_PREFIX = "pref-", RETIRED_PREFIX = "ret-", RETIRED_STATUS = "retired", SIGNAL_FOLDER;
 var init_memory_ids = __esm(() => {
   init_path_constants();
+  init_record_path();
   init_read_context();
   init_store_entities();
   SIGNAL_FOLDER = Object.freeze({
@@ -14966,8 +16975,8 @@ var init_memory_ids = __esm(() => {
 });
 
 // src/core/brain/artifact-ref-resolve.ts
-import { isAbsolute as isAbsolute11, join as join41 } from "node:path";
-import { existsSync as existsSync9, statSync as statSync28 } from "node:fs";
+import { isAbsolute as isAbsolute14, join as join42, posix as posix16 } from "node:path";
+import { existsSync as existsSync10, readdirSync as readdirSync7, readFileSync as readFileSync29, statSync as statSync29 } from "node:fs";
 function laneShaped(bare) {
   if (bare.trim() === "" || /[\r\n]/.test(bare))
     return false;
@@ -15020,8 +17029,8 @@ function laneRefMatch(vault, ref, scope = artifactRefScope(vault)) {
     const spelled = posixRel(unbracket(ref));
     if (spelled.length === 0)
       return NO_LANE_REF;
-    const bare = isAbsolute11(spelled) ? vaultRelative(spelled, vault) : spelled;
-    if (bare.length === 0 || isAbsolute11(bare))
+    const bare = isAbsolute14(spelled) ? vaultRelative(spelled, vault) : spelled;
+    if (bare.length === 0 || isAbsolute14(bare))
       return NO_LANE_REF;
     const canonical = canonicalLaneSpelling(bare);
     if (!laneShaped(canonical))
@@ -15139,23 +17148,50 @@ function unbracket(ref) {
   const match = ANCHORED_WIKILINK_RE.exec(ref.trim());
   return stripWikilinkDecoration(match === null ? ref : match[1]);
 }
+function renamedPages(entities) {
+  const known = renamedSignals.get(entities);
+  if (known !== undefined)
+    return known;
+  const pages = new Map;
+  for (const [id, signal] of entities.signals) {
+    const rel = signalPageOf(id, signal);
+    const name = nameOf(rel);
+    if (name !== id && pages.get(name)?.private !== true) {
+      pages.set(name, { rel, private: signal.private });
+    }
+  }
+  renamedSignals.set(entities, pages);
+  return pages;
+}
+function memoryPageRel(entities, id) {
+  if (entities === null)
+    return null;
+  const signal = entities.signals.get(id);
+  const own = signal === undefined ? memoryRelOf(entities, id) : signalPageOf(id, signal);
+  const named = renamedPages(entities).get(id);
+  if (named === undefined)
+    return own;
+  const isOwnPrivate = (signal ?? entities.preferences.get(id.replace(/^ret-/u, "pref-")))?.private;
+  return own !== null && isOwnPrivate === true && !named.private ? own : named.rel;
+}
 function artifactPath(vault, id, scope, laneMatch) {
   const dirs = scope.dirs();
   const fromStore = scope.fromStore();
   if (fromStore) {
-    const rel = memoryRelOf(scope.entities(), id);
+    const rel = memoryPageRel(scope.entities(), id);
     if (rel !== null)
       return rel;
   }
   const memoryDirs = fromStore ? [] : [dirs.preferences, dirs.retired, dirs.inbox, dirs.processed, dirs.archived, dirs.pending];
-  for (const dir of [
+  const folders = [
     ...memoryDirs,
-    join41(vault, BRAIN_SOURCES_REL),
+    join42(vault, BRAIN_SOURCES_REL),
     dirs.entities,
-    join41(vault, BRAIN_DECISIONS_REL)
-  ]) {
-    const abs = join41(dir, `${id}${MARKDOWN_EXT}`);
-    if (existsSync9(abs))
+    join42(vault, BRAIN_DECISIONS_REL)
+  ];
+  for (const dir of scope.mayHold?.(folders, id) === false ? [] : folders) {
+    const abs = join42(dir, `${id}${MARKDOWN_EXT}`);
+    if (existsSync10(abs))
       return vaultRelative(abs, vault);
   }
   if (laneMatch !== undefined)
@@ -15164,6 +17200,8 @@ function artifactPath(vault, id, scope, laneMatch) {
   return lanes === null ? null : laneIdPath(lanes, id);
 }
 function pageCandidate(vault, bare, scope) {
+  if (!bare.startsWith(BRAIN_PREFIX) && scope.mayLead?.(bare) === false)
+    return null;
   if (isVaultFile(vault, bare))
     return bare;
   if (bare.startsWith(`${BRAIN_ROOT_REL}/`) && scope.lanes()?.holds(bare) === true)
@@ -15176,19 +17214,20 @@ function pageCandidate(vault, bare, scope) {
   return scope.lanes()?.holds(twin) === true ? twin : null;
 }
 function isVaultFile(vault, rel) {
-  if (!pathIsInside(join41(vault, rel), vault))
+  const path = join42(vault, rel);
+  if (!pathIsInside(path, vault))
     return false;
   try {
-    return statSync28(join41(vault, rel)).isFile();
-  } catch {
-    return false;
+    return statSync29(path).isFile();
+  } catch (error) {
+    return !NO_FILE.has(error.code);
   }
 }
 function resolveArtifactRef(vault, ref, scope = artifactRefScope(vault), laneMatch) {
   const spelled = posixRel(unbracket(ref));
   if (spelled.length === 0)
     return null;
-  const bare = canonicalLaneSpelling(isAbsolute11(spelled) ? vaultRelative(spelled, vault) : spelled);
+  const bare = canonicalLaneSpelling(isAbsolute14(spelled) ? vaultRelative(spelled, vault) : spelled);
   if (bare.length === 0)
     return null;
   if (bare.endsWith(MARKDOWN_EXT))
@@ -15197,15 +17236,17 @@ function resolveArtifactRef(vault, ref, scope = artifactRefScope(vault), laneMat
     return pageCandidate(vault, bare, scope);
   return artifactPath(vault, bare, scope, laneMatch);
 }
-var NO_LANE_REF, UNKNOWN_LANE_REF, LANE_FOLDER_MAX = 64, referenceFolds = null, ID_EXTENSIONS, LANE_RANK, idIndexes, matches, MATCH_MEMO_MAX = 4096, BRAIN_PREFIX, MARKDOWN_EXT = ".md";
+var NO_LANE_REF, UNKNOWN_LANE_REF, LANE_FOLDER_MAX = 64, referenceFolds = null, ID_EXTENSIONS, LANE_RANK, idIndexes, matches, MATCH_MEMO_MAX = 4096, BRAIN_PREFIX, MARKDOWN_EXT = ".md", signalPageOf = (id, { state, record }) => signalRecordRel(id, state, record.body["path"]), renamedSignals, NO_FILE, PAGE_EXT2 = ".md", MEMORY_FOLDERS, nameOf = (rel) => posix16.basename(rel, PAGE_EXT2), NONE, UNLISTED_PAGE, UNLISTED_SIGNALS;
 var init_artifact_ref_resolve = __esm(() => {
   init_path_safety();
+  init_text();
   init_lane_fold_cache();
   init_lane_paths();
   init_lane_records();
   init_memory_ids();
   init_store_only();
   init_fs();
+  init_vault();
   init_path_constants();
   init_paths2();
   init_wikilink();
@@ -15216,6 +17257,25 @@ var init_artifact_ref_resolve = __esm(() => {
   idIndexes = new WeakMap;
   matches = new WeakMap;
   BRAIN_PREFIX = `${BRAIN_ROOT_REL}/`;
+  renamedSignals = new WeakMap;
+  NO_FILE = new Set([
+    "ENOENT",
+    "ENOTDIR",
+    "ENAMETOOLONG",
+    "EINVAL",
+    "ERR_INVALID_ARG_VALUE"
+  ]);
+  MEMORY_FOLDERS = Object.freeze([
+    BRAIN_PREFERENCES_REL,
+    BRAIN_RETIRED_REL,
+    BRAIN_INBOX_REL,
+    BRAIN_PROCESSED_REL,
+    BRAIN_ARCHIVED_SIGNALS_REL,
+    BRAIN_PENDING_REL
+  ]);
+  NONE = Object.freeze([]);
+  UNLISTED_PAGE = `*${PAGE_EXT2}`;
+  UNLISTED_SIGNALS = new Set(MEMORY_FOLDERS.filter((folder) => folder !== BRAIN_PREFERENCES_REL && folder !== BRAIN_RETIRED_REL).map((folder) => posix16.join(folder, UNLISTED_PAGE)));
 });
 
 // src/core/store/private-region.ts
@@ -15259,8 +17319,8 @@ var init_private_region = __esm(() => {
 });
 
 // src/core/store/reference-privacy.ts
-import { existsSync as existsSync10, statSync as statSync29 } from "node:fs";
-import { resolve as resolve25 } from "node:path";
+import { existsSync as existsSync11, statSync as statSync30 } from "node:fs";
+import { resolve as resolve27 } from "node:path";
 function namesAPage(ref) {
   const trimmed = ref.trim();
   return ANCHORED_WIKILINK_RE.test(trimmed) || trimmed.endsWith(PAGE_EXTENSION);
@@ -15275,11 +17335,11 @@ function preferenceIdIsPrivate(vault, id, fromStore, scope, configPath) {
       preferencePathUnder(scope.dirs(), vault, slug),
       retiredPathUnder(scope.dirs(), vault, slug)
     ];
-    paths = pages.filter((p) => existsSync10(p));
+    paths = pages.filter((p) => existsSync11(p));
   } catch {
     return true;
   }
-  return paths.length === 0 || paths.some((p) => isPrivatePageFile(p));
+  return paths.length === 0 || paths.some((p) => isPrivatePageFile(p, vault));
 }
 function preferenceIdOfPath(ref) {
   const trimmed = ref.trim();
@@ -15297,7 +17357,7 @@ function logRefsNamePrivatePage(vault, refs, guessed, configPath) {
     return refsNamePrivatePage(vault, refs, guessed, vault === null || judgesFromStore(vault, configPath), undefined, configPath);
   }
   const fromStore = batchFromStore(batch, vault, configPath);
-  return refsNamePrivatePage(vault, refs, guessed, fromStore, batchScope(batch, vault, fromStore, configPath), configPath);
+  return refsNamePrivatePage(vault, refs, guessed, fromStore, batchScope(batch, vault, fromStore, configPath), configPath, batchNotes(batch, vault));
 }
 function privacyContextKey(vault, configPath) {
   return JSON.stringify([vault, configPath]);
@@ -15311,6 +17371,16 @@ function batchFromStore(b, vault, configPath) {
   }
   return fromStore;
 }
+function batchNotes(b, vault) {
+  if (vault === null)
+    return;
+  let notes = b.notes.get(vault);
+  if (notes === undefined) {
+    notes = vaultNoteNames(vault);
+    b.notes.set(vault, notes);
+  }
+  return notes;
+}
 function batchScope(b, vault, fromStore, configPath) {
   if (vault === null)
     return;
@@ -15322,7 +17392,14 @@ function batchScope(b, vault, fromStore, configPath) {
   }
   return scope;
 }
-function refsNamePrivatePage(vault, refs, guessed, fromStore, scope, configPath) {
+function linkedNotes(notes, ref) {
+  const body = ANCHORED_WIKILINK_RE.exec(ref.trim())?.[1];
+  if (body === undefined)
+    return [];
+  const target = stripWikilinkDecoration(body).replaceAll("\\", "/").replace(/\.md$/iu, "");
+  return NO_NOTE_RE.test(target) || isBrainArtifactId(target) ? [] : notes.named(target);
+}
+function refsNamePrivatePage(vault, refs, guessed, fromStore, scope, configPath, notes = vault === null ? undefined : vaultNoteNames(vault)) {
   let guessSpared = guessed === undefined;
   for (const ref of refs) {
     if (ref === undefined || ref === "")
@@ -15363,15 +17440,20 @@ function refsNamePrivatePage(vault, refs, guessed, fromStore, scope, configPath)
       continue;
     }
     const rel = resolveArtifactRef(vault, ref, refScope);
+    if (rel === null || !existsSync11(resolve27(vault, rel))) {
+      const named = notes === undefined ? [] : linkedNotes(notes, ref);
+      if (named.some((path) => isPrivatePageFile(resolve27(vault, path), vault)))
+        return true;
+    }
     if (rel === null)
       continue;
-    const abs = resolve25(vault, rel);
-    if (!pathIsInside(abs, vault) || existsSync10(abs) && isPrivatePageFile(abs))
+    const abs = resolve27(vault, rel);
+    if (!pathIsInside(abs, vault) || existsSync11(abs) && isPrivatePageFile(abs, vault))
       return true;
   }
   return false;
 }
-var PAGE_EXTENSION = ".md", PREFERENCE_DIRS, batch = null, judgingOff = false;
+var PAGE_EXTENSION = ".md", PREFERENCE_DIRS, batch = null, judgingOff = false, NO_NOTE_RE;
 var init_reference_privacy = __esm(() => {
   init_artifact_ref_resolve();
   init_paths();
@@ -15387,34 +17469,35 @@ var init_reference_privacy = __esm(() => {
   init_private_region();
   init_store_privacy();
   PREFERENCE_DIRS = new Set([BRAIN_PREFERENCES_REL, BRAIN_RETIRED_REL]);
+  NO_NOTE_RE = /^(?:[a-z][a-z0-9+.-]+:\/\/|mailto:)|\/[^/]*\.(?!md$)[a-z][a-z0-9]{0,7}(?::L?\d+(?:-L?\d+)?)?$/iu;
 });
 
 // src/core/vault-adapter/vault-binding.ts
 import {
   copyFileSync as copyFileSync2,
-  existsSync as existsSync11,
+  existsSync as existsSync12,
   mkdirSync as mkdirSync19,
-  readdirSync as readdirSync7,
-  readFileSync as readFileSync28,
-  realpathSync as realpathSync7,
+  readdirSync as readdirSync8,
+  readFileSync as readFileSync30,
+  realpathSync as realpathSync9,
   renameSync as renameSync3,
-  statSync as statSync30
+  statSync as statSync31
 } from "node:fs";
-import { basename as basename17, dirname as dirname30, join as join42, resolve as resolve26 } from "node:path";
+import { basename as basename18, dirname as dirname31, join as join43, resolve as resolve28 } from "node:path";
 function vaultBindingPath(dirs = processDirsEnv()) {
-  return join42(storesStateDir(dirs), VAULT_BINDING_FILE);
+  return join43(storesStateDir(dirs), VAULT_BINDING_FILE);
 }
-function realPathOf2(vault) {
+function realPathOf3(vault) {
   try {
-    return realpathSync7(vault);
+    return realpathSync9(vault);
   } catch {
-    return resolve26(vault);
+    return resolve28(vault);
   }
 }
 function identityOf(vault) {
-  const path = realPathOf2(vault);
+  const path = realPathOf3(vault);
   try {
-    const stat = statSync30(path, { bigint: true });
+    const stat = statSync31(path, { bigint: true });
     if (stat.ino === 0n)
       return { path, dev: null, ino: null };
     return { path, dev: stat.dev.toString(), ino: stat.ino.toString() };
@@ -15443,7 +17526,7 @@ function readBindingEntries(path) {
     if (attempt > 0)
       sleepSync(READ_RETRY_MS2);
     try {
-      text = readFileSync28(path, "utf8");
+      text = readFileSync30(path, "utf8");
     } catch (err) {
       if (err.code === "ENOENT")
         return [];
@@ -15465,7 +17548,7 @@ function readBindingEntries(path) {
 function sameStore(binding, root, storeId) {
   if (storeId !== null)
     return binding.store_id === storeId;
-  return samePath2(realPathOf2(binding.root), realPathOf2(root));
+  return samePath2(realPathOf3(binding.root), realPathOf3(root));
 }
 function storeIdAt(root, dirs) {
   try {
@@ -15570,24 +17653,24 @@ var init_origin_channel = __esm(() => {
 });
 
 // src/core/store/operation-scope.ts
-import { AsyncLocalStorage as AsyncLocalStorage5 } from "node:async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage6 } from "node:async_hooks";
 function activeOperationPrivate() {
   return storage3.getStore()?.() ?? false;
 }
 var storage3;
 var init_operation_scope = __esm(() => {
-  storage3 = new AsyncLocalStorage5;
+  storage3 = new AsyncLocalStorage6;
 });
 
 // src/core/store/dual-write.ts
-import { readFileSync as readFileSync29, realpathSync as realpathSync8 } from "node:fs";
+import { readFileSync as readFileSync31, realpathSync as realpathSync10 } from "node:fs";
 function isSameStore(handle, identity) {
   if (handle.storeId !== identity.storeId)
     return false;
   if (handle.root === identity.root)
     return true;
   try {
-    return realpathSync8(handle.root) === realpathSync8(identity.root);
+    return realpathSync10(handle.root) === realpathSync10(identity.root);
   } catch {
     return false;
   }
@@ -15601,7 +17684,7 @@ function isDualWriteEnabled(configPath) {
 }
 function readDualWriteStatus(path = dualWriteStatusPath()) {
   try {
-    const parsed = JSON.parse(readFileSync29(path, "utf8"));
+    const parsed = JSON.parse(readFileSync31(path, "utf8"));
     return {
       failures: typeof parsed.failures === "number" ? parsed.failures : 0,
       skipped_no_device: typeof parsed.skipped_no_device === "number" ? parsed.skipped_no_device : 0,
@@ -15689,11 +17772,11 @@ function storeFor(device, context) {
   handles.set(key, handle);
   return handle;
 }
-function vaultIdOf(context) {
+function vaultIdOf(context, store) {
   const vault = context.vault?.trim();
   if (vault === undefined || vault === "")
     return null;
-  return readVaultIdentity(vault)?.vault_id ?? null;
+  return readVaultIdentity(vault)?.vault_id ?? recordedVaultId(store, vault);
 }
 function defaultAgent() {
   try {
@@ -15709,7 +17792,7 @@ function builtRecords(build) {
   return Array.isArray(built) ? built : [built];
 }
 function appendStoreRecords(store, records, context) {
-  const vaultId = vaultIdOf(context);
+  const vaultId = vaultIdOf(context, store);
   const scoped = activeOperationPrivate();
   const joined = records.filter((record) => record.located === undefined);
   const isPrivate = scoped || joined.some((record) => record.private === true || valueCarriesPrivateRegion(record.body) || record.privateWhenHeld === true && store.partitions.has("private"));
@@ -15809,6 +17892,7 @@ var init_dual_write = __esm(() => {
   init_private_region();
   init_store_engine();
   init_store_open();
+  init_switch_facts();
   init_store_inspect();
   init_store_paths();
   init_store_engine();
@@ -15835,10 +17919,10 @@ var init_dual_write = __esm(() => {
 });
 
 // src/core/store/store-identity.ts
-import { mkdirSync as mkdirSync20, readFileSync as readFileSync30 } from "node:fs";
-import { dirname as dirname31, join as join43 } from "node:path";
+import { mkdirSync as mkdirSync20, readFileSync as readFileSync32 } from "node:fs";
+import { dirname as dirname32, join as join44 } from "node:path";
 function storeIdentityPath(dirs = processDirsEnv()) {
-  return join43(storesStateDir(dirs), STORE_IDENTITY_FILE2);
+  return join44(storesStateDir(dirs), STORE_IDENTITY_FILE2);
 }
 function isBinding2(value) {
   if (typeof value !== "object" || value === null)
@@ -15849,7 +17933,7 @@ function isBinding2(value) {
 function readBindingsStrict(path) {
   let text;
   try {
-    text = readFileSync30(path, "utf8");
+    text = readFileSync32(path, "utf8");
   } catch (err) {
     return err.code === "ENOENT" ? [] : null;
   }
@@ -15893,7 +17977,7 @@ function assertStoreIdentityForWrite(root, storeId, device, dirs) {
   let binding = bindings.find((b) => b.root === root);
   if (binding === undefined) {
     try {
-      mkdirSync20(dirname31(path), { recursive: true });
+      mkdirSync20(dirname32(path), { recursive: true });
       binding = withLocalLock(path, () => {
         const again = readBindingsStrict(path);
         if (again === null)
@@ -15939,8 +18023,8 @@ var init_store_identity = __esm(() => {
 });
 
 // src/core/store/store-write.ts
-import { mkdirSync as mkdirSync21, readFileSync as readFileSync31 } from "node:fs";
-import { dirname as dirname32, join as join44 } from "node:path";
+import { mkdirSync as mkdirSync21, readFileSync as readFileSync33 } from "node:fs";
+import { dirname as dirname33, join as join45 } from "node:path";
 function tellable(reason, detail) {
   const hidden = reason === "store-error" && PRIVATE_PATH_RE.test(detail) && privateWithheld();
   return hidden ? "" : `: ${detail.replace(/\.+$/, "")}`;
@@ -16024,11 +18108,11 @@ function routeWrite(spec) {
   }
 }
 function storeWriteStatusPath(dirs = processDirsEnv()) {
-  return join44(storesStateDir(dirs), STORE_WRITE_STATUS_FILE);
+  return join45(storesStateDir(dirs), STORE_WRITE_STATUS_FILE);
 }
 function readStoreWriteStatus(path = storeWriteStatusPath()) {
   try {
-    const parsed = JSON.parse(readFileSync31(path, "utf8"));
+    const parsed = JSON.parse(readFileSync33(path, "utf8"));
     return {
       failures: typeof parsed.failures === "number" ? parsed.failures : 0,
       last_reason: typeof parsed.last_reason === "string" && Object.hasOwn(REMEDIES, parsed.last_reason) ? parsed.last_reason : null,
@@ -16052,7 +18136,7 @@ function recordFailOpen(error) {
   const shared = failedOnlyInShared(error);
   try {
     const path = storeWriteStatusPath();
-    mkdirSync21(dirname32(path), { recursive: true });
+    mkdirSync21(dirname33(path), { recursive: true });
     withLockWaitReserve(() => withLocalLock(path, () => {
       const current = readStoreWriteStatus(path);
       const at = new Date().toISOString();
@@ -16126,7 +18210,7 @@ var init_store_write = __esm(() => {
 
 // src/core/reliability/audit.ts
 import { closeSync as closeSync18, fsyncSync as fsyncSync7, mkdirSync as mkdirSync22, openSync as openSync14, writeFileSync as writeFileSync6 } from "node:fs";
-import { basename as basename18, join as join45 } from "node:path";
+import { basename as basename19, join as join46 } from "node:path";
 function appendAuditRecord(auditRoot, record, vault, options = {}) {
   const timestamp = new Date(record.timestamp);
   if (!Number.isFinite(timestamp.getTime())) {
@@ -16136,13 +18220,13 @@ function appendAuditRecord(auditRoot, record, vault, options = {}) {
   const effectiveVault = vault ?? configuredVaultOrUndefined();
   const context = vault !== undefined ? { vault } : {};
   if (!trailInsideVault(auditRoot, effectiveVault) && isStoreOnly(effectiveVault !== undefined ? { vault: effectiveVault } : {})) {
-    return appendLegacyAuditLine(auditRoot, timestamp, line);
+    return appendLegacyAuditLine(auditRoot, timestamp, line, effectiveVault);
   }
   const routed = routeWrite({
-    legacy: () => appendLegacyAuditLine(auditRoot, timestamp, line),
+    legacy: () => appendLegacyAuditLine(auditRoot, timestamp, line, effectiveVault),
     store: () => {
       const written = JSON.parse(line);
-      const row = { audit_dir: basename18(auditRoot), record: written };
+      const row = { audit_dir: basename19(auditRoot), record: written };
       const agent = isRecordLabel(written.actor) ? written.actor : undefined;
       if (options.attestsShared === true) {
         return ledgerRowRecord(DUAL_WRITE_LEDGERS.reliabilityAudit, row, "shared", agent);
@@ -16150,7 +18234,7 @@ function appendAuditRecord(auditRoot, record, vault, options = {}) {
       return auditRowRecord(DUAL_WRITE_LEDGERS.reliabilityAudit, row, agent, auditRowNamesPrivatePage(vault, written));
     },
     context,
-    ...options.failOpen === true || basename18(auditRoot) === HOOK_AUDIT_TRAIL ? { failOpen: true } : {}
+    ...options.failOpen === true || basename19(auditRoot) === HOOK_AUDIT_TRAIL ? { failOpen: true } : {}
   });
   if (routed.mode === "legacy")
     return routed.value;
@@ -16164,30 +18248,6 @@ function keptField(top, key, value) {
   if (key === "ok")
     return typeof value === "boolean";
   return false;
-}
-function keyWords(key) {
-  return key.replace(/([a-z0-9])([A-Z])/gu, "$1_$2").replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2").toLowerCase().split(/[^a-z0-9]+/u).filter((word) => word !== "");
-}
-function endsWithWords(words, tail) {
-  return tail.length <= words.length && tail.every((word, k) => words[words.length - tail.length + k] === word);
-}
-function credentialKeyWords(key) {
-  const words = keyWords(key);
-  for (const tail of [[], ["key"], ["access", "key"]]) {
-    if (!endsWithWords(words, tail))
-      continue;
-    const head = words.slice(0, words.length - tail.length);
-    for (const secret of SECRET_KEYS) {
-      const parts = secret.split("_");
-      if (endsWithWords(head, parts) || head.at(-1) === parts.join(""))
-        return true;
-    }
-  }
-  return false;
-}
-function keyHidesValue(key) {
-  const entry = JSON.stringify({ [key]: 0 });
-  return redactRawOutput(entry, WHOLE) !== entry || credentialKeyWords(key);
 }
 function endsWithLabel2(text) {
   return endsWithLabel(text, WHOLE);
@@ -16414,9 +18474,11 @@ function configuredVaultOrUndefined() {
 function trailInsideVault(auditRoot, vault) {
   return vault !== undefined && vault.trim() !== "" && isPathInsideResolved(auditRoot, vault, process.platform);
 }
-function appendLegacyAuditLine(auditRoot, timestamp, line) {
+function appendLegacyAuditLine(auditRoot, timestamp, line, vault) {
+  const path = join46(auditRoot, shardedFileName(isoWeekLabel(timestamp), resolveAppendShardId(), JSONL_LEDGER_EXT));
+  if (vault !== undefined && vault.trim() !== "")
+    assertOutsideCore(vault, path);
   mkdirSync22(auditRoot, { recursive: true });
-  const path = join45(auditRoot, shardedFileName(isoWeekLabel(timestamp), resolveAppendShardId(), JSONL_LEDGER_EXT));
   const fileDescriptor = openSync14(path, "a", 384);
   try {
     writeFileSync6(fileDescriptor, line + `
@@ -16464,6 +18526,7 @@ var init_audit = __esm(() => {
   init_reference_privacy();
   init_store_only();
   init_fs();
+  init_path_safety();
   init_store_write();
   init_config();
   AUDIT_WEEK_SHARD_GRAMMAR = Object.freeze({
@@ -16529,11 +18592,11 @@ import {
   closeSync as closeSync19,
   fsyncSync as fsyncSync8,
   openSync as openSync15,
-  readFileSync as readFileSync32,
+  readFileSync as readFileSync34,
   unlinkSync as unlinkSync12,
   writeSync as writeSync8
 } from "node:fs";
-import { dirname as dirname33, resolve as resolve27 } from "node:path";
+import { dirname as dirname34, resolve as resolve29 } from "node:path";
 function kdfCostCurveRefusal(kdf) {
   if (kdf.n > SCRYPT_N_MAX) {
     return `kdf n ${String(kdf.n)} exceeds this build's ceiling ${String(SCRYPT_N_MAX)}`;
@@ -16554,7 +18617,7 @@ function kdfCostCurveRefusal(kdf) {
   return null;
 }
 function holderSlot(keyPath) {
-  const resolved = resolve27(keyPath);
+  const resolved = resolve29(keyPath);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 function heldUnlockedKey(keyPath) {
@@ -16613,7 +18676,7 @@ function hasEnvelopeShape(parsed) {
 function isEnvelopeFile(keyPath) {
   let bytes;
   try {
-    bytes = readFileSync32(keyPath);
+    bytes = readFileSync34(keyPath);
   } catch {
     return false;
   }
@@ -16629,7 +18692,7 @@ function isEnvelopeBytes(bytes) {
 function readEnvelope(keyPath) {
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync32(keyPath, "utf8"));
+    parsed = JSON.parse(readFileSync34(keyPath, "utf8"));
   } catch (err) {
     throw new SecretEnvelopeError(ENVELOPE_REFUSAL_CODES.malformed, keyPath, `not parseable as an envelope: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -16762,7 +18825,7 @@ function writeRawKeyfileBytes(keyPath, dek) {
     throw err;
   }
   try {
-    const dfd = openSync15(dirname33(keyPath), "r");
+    const dfd = openSync15(dirname34(keyPath), "r");
     try {
       fsyncSync8(dfd);
     } finally {
@@ -16822,17 +18885,17 @@ import { randomBytes as randomBytes8 } from "node:crypto";
 import {
   chmodSync as chmodSync4,
   closeSync as closeSync20,
-  existsSync as existsSync12,
+  existsSync as existsSync13,
   mkdirSync as mkdirSync23,
   openSync as openSync16,
-  readFileSync as readFileSync33,
+  readFileSync as readFileSync35,
   writeFileSync as writeFileSync7,
   writeSync as writeSync9
 } from "node:fs";
-import { dirname as dirname34, join as join46 } from "node:path";
+import { dirname as dirname35, join as join47 } from "node:path";
 function ensureSyncExclusionMarker(dir, protectToOwner) {
-  const marker = join46(dir, ".gitignore");
-  if (existsSync12(marker))
+  const marker = join47(dir, ".gitignore");
+  if (existsSync13(marker))
     return;
   try {
     writeFileSync7(marker, SYNC_EXCLUSION_CONTENT, { encoding: "utf8", flag: "wx", mode: 384 });
@@ -16845,8 +18908,8 @@ function ensureSyncExclusionMarker(dir, protectToOwner) {
 }
 function loadOrCreateKey(keyPath, protectToOwner) {
   requireOwnerProtection(protectToOwner);
-  const keyDir = dirname34(keyPath);
-  if (existsSync12(keyPath)) {
+  const keyDir = dirname35(keyPath);
+  if (existsSync13(keyPath)) {
     protectToOwner(keyDir, "directory");
     protectToOwner(keyPath, "file");
     if (process.platform !== "win32") {
@@ -16859,7 +18922,7 @@ function loadOrCreateKey(keyPath, protectToOwner) {
       }
     }
     ensureSyncExclusionMarker(keyDir, protectToOwner);
-    const key = readFileSync33(keyPath);
+    const key = readFileSync35(keyPath);
     if (isEnvelopeBytes(key))
       return heldKeyOrRefusal(keyPath);
     if (key.length !== KEY_BYTES) {
@@ -16899,7 +18962,7 @@ var init_crypto = __esm(() => {
 
 // src/core/brain/secrets/owner-copy.ts
 import { chmodSync as chmodSync5, mkdirSync as mkdirSync24 } from "node:fs";
-import { dirname as dirname35, relative as relative14, resolve as resolve28, sep as sep11 } from "node:path";
+import { dirname as dirname36, relative as relative14, resolve as resolve30, sep as sep11 } from "node:path";
 function ensureOwnerOnlyRoot(root, protectToOwner) {
   requireOwnerProtection(protectToOwner);
   const made = mkdirSync24(root, { recursive: true, mode: DIR_MODE });
@@ -16910,19 +18973,19 @@ function ensureOwnerOnlyRoot(root, protectToOwner) {
     chmodSync5(root, DIR_MODE);
 }
 function foldersFrom(root, dir) {
-  const rel = relative14(resolve28(root), resolve28(dir));
+  const rel = relative14(resolve30(root), resolve30(dir));
   if (rel === "" || rel.startsWith(".."))
-    return [resolve28(root)];
-  const out = [resolve28(root)];
+    return [resolve30(root)];
+  const out = [resolve30(root)];
   for (const segment of rel.split(sep11))
     out.push(`${out.at(-1)}${sep11}${segment}`);
   return out;
 }
 function copyOwnerOnly(source, target, root, protectToOwner, opts = {}) {
   requireOwnerProtection(protectToOwner);
-  mkdirSync24(dirname35(target), { recursive: true, mode: DIR_MODE });
+  mkdirSync24(dirname36(target), { recursive: true, mode: DIR_MODE });
   if (process.platform !== "win32") {
-    for (const folder of foldersFrom(root, dirname35(target)))
+    for (const folder of foldersFrom(root, dirname36(target)))
       chmodSync5(folder, DIR_MODE);
   }
   atomicCopyFileSync(source, target, { ...opts, mode: FILE_MODE });
@@ -16959,25 +19022,25 @@ __export(exports_store, {
 });
 import {
   chmodSync as chmodSync6,
-  existsSync as existsSync13,
-  readdirSync as readdirSync8,
-  readFileSync as readFileSync34,
+  existsSync as existsSync14,
+  readdirSync as readdirSync9,
+  readFileSync as readFileSync36,
   renameSync as renameSync4,
-  statSync as statSync31,
+  statSync as statSync32,
   writeFileSync as writeFileSync8
 } from "node:fs";
 import { randomBytes as randomBytes9 } from "node:crypto";
-import { join as join47 } from "node:path";
+import { join as join48 } from "node:path";
 function secretsDir(vault, protectToOwner) {
   requireOwnerProtection(protectToOwner);
   const dir = machineStatePath(vault, DERIVED_STORE_DIR, "secrets");
-  adoptVaultSecrets(join47(vault, DERIVED_STORE_DIR, "secrets"), dir, protectToOwner);
+  adoptVaultSecrets(join48(vault, DERIVED_STORE_DIR, "secrets"), dir, protectToOwner);
   return dir;
 }
 function adoptVaultSecrets(legacy, dir, protectToOwner) {
-  if (legacy === dir || existsSync13(dir) || !existsSync13(legacy))
+  if (legacy === dir || existsSync14(dir) || !existsSync14(legacy))
     return;
-  const names = readdirSync8(legacy).filter((name) => statSync31(join47(legacy, name)).isFile());
+  const names = readdirSync9(legacy).filter((name) => statSync32(join48(legacy, name)).isFile());
   if (names.length === 0)
     return;
   const staging = `${dir}.adopt-${randomBytes9(8).toString("hex")}`;
@@ -16986,11 +19049,11 @@ function adoptVaultSecrets(legacy, dir, protectToOwner) {
   try {
     ensureOwnerOnlyRoot(staging, protectToOwner);
     for (const name of names)
-      copyOwnerOnly(join47(legacy, name), join47(staging, name), staging, protectToOwner);
+      copyOwnerOnly(join48(legacy, name), join48(staging, name), staging, protectToOwner);
     try {
       renameSync4(staging, dir);
     } catch (err) {
-      if (!existsSync13(dir))
+      if (!existsSync14(dir))
         throw err;
     }
   } catch (err) {
@@ -17001,13 +19064,13 @@ function adoptVaultSecrets(legacy, dir, protectToOwner) {
   }
 }
 function storePath(vault, protectToOwner) {
-  return join47(secretsDir(vault, protectToOwner), "secrets.json");
+  return join48(secretsDir(vault, protectToOwner), "secrets.json");
 }
 function keyPath(vault, protectToOwner) {
-  return join47(secretsDir(vault, protectToOwner), "keyfile");
+  return join48(secretsDir(vault, protectToOwner), "keyfile");
 }
 function tokenStorePath(vault, protectToOwner) {
-  return join47(secretsDir(vault, protectToOwner), "mcp-tokens.json");
+  return join48(secretsDir(vault, protectToOwner), "mcp-tokens.json");
 }
 function isValidSecretName(name) {
   return NAME_RE.test(name);
@@ -17144,7 +19207,7 @@ function resolveSecretReadOnly(vault, name, protectToOwner) {
     throw new Error(`unknown secret "${normalized}"`);
   }
   const kp = keyPath(vault, protectToOwner);
-  if (!existsSync13(kp))
+  if (!existsSync14(kp))
     throw new SecretStoreKeyfileMissingError(kp);
   const key = loadOrCreateKey(kp, protectToOwner);
   return {
@@ -17203,10 +19266,10 @@ function custodyTargets(vault, protectToOwner) {
     [secretsDir(vault, protectToOwner), "directory"],
     [keyPath(vault, protectToOwner), "file"]
   ];
-  if (existsSync13(storePath(vault, protectToOwner))) {
+  if (existsSync14(storePath(vault, protectToOwner))) {
     targets.push([storePath(vault, protectToOwner), "file"]);
   }
-  if (existsSync13(tokenStorePath(vault, protectToOwner))) {
+  if (existsSync14(tokenStorePath(vault, protectToOwner))) {
     targets.push([tokenStorePath(vault, protectToOwner), "file"]);
   }
   return targets;
@@ -17223,19 +19286,19 @@ function toMetadata(name, stored) {
 function readStore(vault, protectToOwner) {
   requireOwnerProtection(protectToOwner);
   const path = storePath(vault, protectToOwner);
-  if (!existsSync13(path))
+  if (!existsSync14(path))
     return { version: SECRETS_SCHEMA_VERSION, secrets: {} };
   protectToOwner(path, "file");
   if (process.platform !== "win32") {
     try {
-      if ((statSync31(path).mode & 511) !== 384)
+      if ((statSync32(path).mode & 511) !== 384)
         chmodSync6(path, 384);
     } catch (err) {
       protectToOwner.warn(`warning: could not re-apply owner-only mode to the secrets store: ` + `${path}: ${err instanceof Error ? err.message : String(err)}
 `);
     }
   }
-  const parsed = JSON.parse(readFileSync34(path, "utf8"));
+  const parsed = JSON.parse(readFileSync36(path, "utf8"));
   if (parsed === null || typeof parsed !== "object" || parsed.version !== SECRETS_SCHEMA_VERSION) {
     throw new Error(`secrets store is corrupt or from a newer version: ${path}`);
   }
@@ -17273,7 +19336,7 @@ function touchLastUsed(vault, name, now, protectToOwner) {
   }, protectToOwner);
 }
 function audit(vault, ctx, action, name, details) {
-  appendAuditRecord(join47(brainDirsForWrite(vault).log, SECRET_CUSTODY_AUDIT_DIR), {
+  appendAuditRecord(join48(brainDirsForWrite(vault).log, SECRET_CUSTODY_AUDIT_DIR), {
     timestamp: ctx.now.toISOString(),
     actor: ctx.agent,
     action,
@@ -17398,14 +19461,14 @@ var EGRESS_SITES = Object.freeze({
     verb: "o2b search index (embedding provider)",
     module: "src/core/search/embeddings/openai-compat.ts",
     redaction: R.unscannedNetworkPayload,
-    reason: "the largest and most continuous egress in this product: every indexed chunk BODY " + "is POSTed verbatim to whichever endpoint the operator configured, for every " + "reindex, and nothing scans it. It is declared unscanned rather than wired to the " + "guard because redaction here would corrupt the thing being built - a vector " + "computed over a placeholder is a vector for the placeholder, so the chunk would " + "come back unfindable while the index reported success, which is a silent failure " + "where this one is at least a stated exposure. The controls that do exist are " + "the operator's: semantic search is off until an endpoint and a key are configured, " + "and the endpoint is whichever host they name, including a local one. The request " + "also carries any extra body fields the operator declared in `embedding_extra_body`, " + "verbatim, next to the owned model, input and encoding fields."
+    reason: "the largest and most continuous egress in this product: the BODY of every indexed " + "chunk that may leave the machine is POSTed to whichever endpoint the operator " + "configured, and nothing scans it for secrets. An endpoint on another machine gets " + "no text of a private page, of a page whose visibility cannot be told, of the logs, " + "digests and store records, of a `<private>` region, or of a page that repeats one of " + "these: the indexer leaves those out " + "before it asks for a vector. A loopback endpoint gets every chunk. It is declared unscanned rather than wired to the " + "guard because redaction here would corrupt the thing being built - a vector " + "computed over a placeholder is a vector for the placeholder, so the chunk would " + "come back unfindable while the index reported success, which is a silent failure " + "where this one is at least a stated exposure. The controls that do exist are " + "the operator's: semantic search is off until an endpoint and a key are configured, " + "and the endpoint is whichever host they name, including a local one. The request " + "also carries any extra body fields the operator declared in `embedding_extra_body`, " + "verbatim, next to the owned model, input and encoding fields."
   },
   "search-embedding-zeroentropy": {
     id: "search-embedding-zeroentropy",
     verb: "o2b search index (zeroentropy provider)",
     module: "src/core/search/embeddings/zeroentropy.ts",
     redaction: R.unscannedNetworkPayload,
-    reason: "the same chunk bodies as the OpenAI-compatible provider, to a second vendor's " + "embed endpoint under the same operator-configured base URL. Listed separately " + "rather than folded into one 'embedding' entry because the census keys on the " + "module, and a provider that stops being reachable from the resolver would " + "otherwise leave a declaration covering a path nobody can find."
+    reason: "the same chunk bodies as the OpenAI-compatible provider, private text left out the " + "same way, to a second vendor's embed endpoint under the same operator-configured base URL. Listed separately " + "rather than folded into one 'embedding' entry because the census keys on the " + "module, and a provider that stops being reachable from the resolver would " + "otherwise leave a declaration covering a path nobody can find."
   },
   "search-rerank-cross-encoder": {
     id: "search-rerank-cross-encoder",
@@ -17495,7 +19558,7 @@ function redactConfigMapping(data, policy = {}) {
 // src/core/brain/secrets/secret-resolver.ts
 init_paths();
 init_paths();
-import { existsSync as existsSync14 } from "node:fs";
+import { existsSync as existsSync15 } from "node:fs";
 
 // src/core/brain/secrets/secret-ref.ts
 init_paths();
@@ -17561,7 +19624,7 @@ function resolvedSecretLiterals(vault, configData, protectToOwner) {
   }
   const heldNames = new Set(held.map((meta) => meta.name));
   const out = [];
-  if (held.length > 0 && existsSync14(store.keyPath(vault, protectToOwner))) {
+  if (held.length > 0 && existsSync15(store.keyPath(vault, protectToOwner))) {
     for (const meta of held) {
       try {
         out.push(store.resolveSecretReadOnly(vault, meta.name, protectToOwner).value);
@@ -17606,25 +19669,25 @@ function probeVaultDirectory(vault) {
 init_connection_context();
 
 // src/core/install/launcher-check.ts
-import { lstatSync as lstatSync17, readFileSync as readFileSync36 } from "node:fs";
-import { join as join52 } from "node:path";
+import { lstatSync as lstatSync19, readFileSync as readFileSync38 } from "node:fs";
+import { join as join53 } from "node:path";
 
 // src/core/install/installed-version.ts
 import {
   closeSync as closeSync21,
   constants as constants8,
-  fstatSync as fstatSync13,
-  lstatSync as lstatSync14,
+  fstatSync as fstatSync14,
+  lstatSync as lstatSync16,
   opendirSync,
   openSync as openSync17,
   readSync as readSync11,
-  realpathSync as realpathSync10
+  realpathSync as realpathSync12
 } from "node:fs";
-import { basename as basename19, dirname as dirname37, isAbsolute as isAbsolute12, join as join49, relative as relative15, resolve as resolve30 } from "node:path";
+import { basename as basename20, dirname as dirname38, isAbsolute as isAbsolute15, join as join50, relative as relative15, resolve as resolve32 } from "node:path";
 
 // src/core/install/origin.ts
-import { readFileSync as readFileSync35, realpathSync as realpathSync9 } from "node:fs";
-import { dirname as dirname36, join as join48, resolve as resolve29 } from "node:path";
+import { readFileSync as readFileSync37, realpathSync as realpathSync11 } from "node:fs";
+import { dirname as dirname37, join as join49, resolve as resolve31 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var RUNNER_CACHE_PATHS = [["_npx"], ["install", "cache"]];
 function pathSegments(root) {
@@ -17647,22 +19710,22 @@ function classifyOrigin(root) {
   return "checkout";
 }
 function packageRootFrom(start) {
-  let current = resolve29(start);
+  let current = resolve31(start);
   while (true) {
     try {
-      const manifest = JSON.parse(readFileSync35(join48(current, "package.json"), "utf8"));
+      const manifest = JSON.parse(readFileSync37(join49(current, "package.json"), "utf8"));
       if (manifest.name === "open-second-brain")
-        return realpathSync9(current);
+        return realpathSync11(current);
     } catch {}
-    const parent = dirname36(current);
+    const parent = dirname37(current);
     if (parent === current)
       throw new Error("Could not locate the Open Second Brain package root");
     current = parent;
   }
 }
 function installOrigin() {
-  const root = packageRootFrom(dirname36(fileURLToPath2(import.meta.url)));
-  const manifest = JSON.parse(readFileSync35(join48(root, "package.json"), "utf8"));
+  const root = packageRootFrom(dirname37(fileURLToPath2(import.meta.url)));
+  const manifest = JSON.parse(readFileSync37(join49(root, "package.json"), "utf8"));
   if (typeof manifest.version !== "string")
     throw new Error("Open Second Brain package version is missing");
   return { kind: classifyOrigin(root), root, version: manifest.version };
@@ -17701,14 +19764,14 @@ function recordReasonText(reason, path) {
 function versionFolderReasonText(reason, path) {
   return `${path} ${FOLDER_TEXTS[reason]}`;
 }
-var posix13 = process.platform !== "win32";
+var posix17 = process.platform !== "win32";
 function processUid() {
-  if (!posix13)
+  if (!posix17)
     return null;
   return typeof process.geteuid === "function" ? process.geteuid() : null;
 }
 function processGid() {
-  if (!posix13)
+  if (!posix17)
     return null;
   return typeof process.getegid === "function" ? process.getegid() : null;
 }
@@ -17720,7 +19783,7 @@ function ownedByUser(stat, identity) {
 }
 function realPath(path) {
   try {
-    return realpathSync10(path);
+    return realpathSync12(path);
   } catch {
     return null;
   }
@@ -17743,10 +19806,10 @@ function readSeenFile(path, seen, maxBytes = RECORD_MAX_BYTES) {
     return null;
   }
   try {
-    const opened = fstatSync13(fd);
+    const opened = fstatSync14(fd);
     if (!opened.isFile())
       return null;
-    if (posix13 && (opened.ino !== seen.ino || opened.dev !== seen.dev))
+    if (posix17 && (opened.ino !== seen.ino || opened.dev !== seen.dev))
       return null;
     if (opened.size > maxBytes)
       return null;
@@ -17766,10 +19829,10 @@ function readSeenFile(path, seen, maxBytes = RECORD_MAX_BYTES) {
   }
 }
 function trustedManifestVersion(real, identity) {
-  const path = join49(real, "package.json");
+  const path = join50(real, "package.json");
   let seen;
   try {
-    seen = lstatSync14(path);
+    seen = lstatSync16(path);
   } catch {
     return { reason: "manifest" };
   }
@@ -17777,7 +19840,7 @@ function trustedManifestVersion(real, identity) {
     return { reason: "manifest-link" };
   if (!seen.isFile())
     return { reason: "manifest" };
-  if (posix13 && !ownedByUser(seen, identity))
+  if (posix17 && !ownedByUser(seen, identity))
     return { reason: "owner" };
   const text = readSeenFile(path, seen, MANIFEST_MAX_BYTES);
   const version = text === null ? null : manifestVersionOf(text);
@@ -17788,13 +19851,13 @@ function trustedFolderVersion(folder, pluginFolder, identity) {
   const real = realPath(folder);
   if (realPlugin === null || real === null)
     return { reason: "missing" };
-  if (dirname37(real) !== realPlugin)
+  if (dirname38(real) !== realPlugin)
     return { reason: "link" };
-  if (parseVersion(basename19(real)) === null)
+  if (parseVersion(basename20(real)) === null)
     return { reason: "not-a-version" };
-  if (posix13) {
+  if (posix17) {
     try {
-      if (!ownedByUser(lstatSync14(real), identity))
+      if (!ownedByUser(lstatSync16(real), identity))
         return { reason: "owner" };
     } catch {
       return { reason: "missing" };
@@ -17807,7 +19870,7 @@ function checkVersionFolder(folder, pluginFolder, options) {
   const found = trustedFolderVersion(folder, pluginFolder, identityOf2(options));
   if ("reason" in found)
     return { folder, version: null, trusted: false, reason: found.reason };
-  const name = basename19(found.real);
+  const name = basename20(found.real);
   if (found.version !== name) {
     return { folder, version: null, trusted: false, reason: "manifest" };
   }
@@ -17820,7 +19883,7 @@ function ownFolderVersion(own, pluginFolder, identity) {
   return found.version;
 }
 function locateCache(root) {
-  const real = realPath(root) ?? resolve30(root);
+  const real = realPath(root) ?? resolve32(root);
   const parts = real.replaceAll("\\", "/").split("/").filter(Boolean);
   let found = -1;
   for (let index = 0;index + 1 < parts.length; index += 1) {
@@ -17832,15 +19895,15 @@ function locateCache(root) {
     return null;
   let home = real;
   for (let level = 0;level < 5; level += 1)
-    home = dirname37(home);
+    home = dirname38(home);
   const [marketplace, plugin, folder] = parts.slice(found + 2);
   return {
     home,
     marketplace,
     plugin,
     folder,
-    pluginFolder: dirname37(real),
-    recordPath: join49(home, "plugins", RECORD_NAME),
+    pluginFolder: dirname38(real),
+    recordPath: join50(home, "plugins", RECORD_NAME),
     key: `${plugin}@${marketplace}`
   };
 }
@@ -17858,7 +19921,7 @@ function unusableRecord(location, layout, reason) {
   };
 }
 function absoluteProjectPath(path) {
-  return posix13 ? isAbsolute12(path) : /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(path);
+  return posix17 ? isAbsolute15(path) : /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(path);
 }
 function entryScope(value) {
   return value === "user" || value === "project" || value === "local" ? value : null;
@@ -17872,7 +19935,7 @@ function readInstallRecord(root, options) {
   const { recordPath, pluginFolder } = location;
   let stat;
   try {
-    stat = lstatSync14(recordPath);
+    stat = lstatSync16(recordPath);
   } catch (error) {
     return unusableRecord(location, "plugin-cache", error.code === "ENOENT" ? "missing" : "unreadable");
   }
@@ -17880,7 +19943,7 @@ function readInstallRecord(root, options) {
     return unusableRecord(location, "plugin-cache", "link");
   if (!stat.isFile())
     return unusableRecord(location, "plugin-cache", "not-a-file");
-  if (posix13) {
+  if (posix17) {
     if (!ownedByUser(stat, identity))
       return unusableRecord(location, "plugin-cache", "owner");
     if ((stat.mode & 2) !== 0)
@@ -17936,8 +19999,8 @@ function readInstallRecord(root, options) {
     }
     entries.push({
       scope: kind,
-      projectPath: kind === "user" ? null : realPath(projectPath) ?? resolve30(projectPath),
-      installPath: realPath(installPath) ?? resolve30(installPath),
+      projectPath: kind === "user" ? null : realPath(projectPath) ?? resolve32(projectPath),
+      installPath: realPath(installPath) ?? resolve32(installPath),
       version
     });
   }
@@ -17976,9 +20039,10 @@ init_paths();
 // src/core/install/launcher-layout.ts
 init_paths();
 init_fs();
-import { existsSync as existsSync15, lstatSync as lstatSync15, realpathSync as realpathSync11 } from "node:fs";
-import { join as join50, relative as relative16, resolve as resolve31 } from "node:path";
-var CLI_NAMES = ["o2b", "o2b-hook", "vault-log"];
+import { existsSync as existsSync16, lstatSync as lstatSync17, realpathSync as realpathSync13 } from "node:fs";
+import { join as join51, relative as relative16, resolve as resolve33 } from "node:path";
+var CLI_NAMES = ["o2b", "o2b-hook", "o2b-mcp", "vault-log"];
+var LATER_CLI_NAMES = new Set(["o2b-mcp"]);
 var LAUNCHER_FORMAT = 2;
 var LAUNCHER_DIR_NAME = "launcher";
 var POINTER_NAME = "pointer";
@@ -17990,26 +20054,26 @@ function within(ancestor, path) {
   return rel === "" || !rel.startsWith("..") && !rel.startsWith("/") && !/^[A-Za-z]:/.test(rel);
 }
 function samePath3(a, b) {
-  const left = resolve31(a);
-  const right = resolve31(b);
+  const left = resolve33(a);
+  const right = resolve33(b);
   return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 function realOrResolved(path) {
   try {
-    return realpathSync11(path);
+    return realpathSync13(path);
   } catch {
-    return resolve31(path);
+    return resolve33(path);
   }
 }
 function holdsCachePair(path) {
   return underPluginCache(path);
 }
 function launcherDir(dirs) {
-  const dir = join50(dataBaseDir(dirs), APP_DIR_NAME, LAUNCHER_DIR_NAME);
+  const dir = join51(dataBaseDir(dirs), APP_DIR_NAME, LAUNCHER_DIR_NAME);
   return holdsCachePair(dir) ? null : dir;
 }
 function scriptOf(root, name, platform) {
-  return join50(root, "scripts", launcherFileName(name, platform));
+  return join51(root, "scripts", launcherFileName(name, platform));
 }
 function launcherFileName(name, platform) {
   return isWindows({ platform }) ? `${name}.cmd` : name;
@@ -18162,7 +20226,7 @@ function launcherScriptBody(name, platform) {
   return isWindows({ platform }) ? windowsBody(name) : posixBody(name);
 }
 function readLauncherFormat(dir, platform) {
-  const text = readOwnRegularFile(join50(dir, launcherFileName("o2b", platform)), LAUNCHER_FILE_MAX_BYTES, { whole: true });
+  const text = readOwnRegularFile(join51(dir, launcherFileName("o2b", platform)), LAUNCHER_FILE_MAX_BYTES, { whole: true });
   if (text === null)
     return null;
   const second = text.split(/\r?\n/)[1] ?? "";
@@ -18170,10 +20234,10 @@ function readLauncherFormat(dir, platform) {
   return match === null ? 0 : Number(match[1]);
 }
 function readPointer(dir, platform) {
-  const file = join50(dir, POINTER_NAME);
+  const file = join51(dir, POINTER_NAME);
   let seen;
   try {
-    seen = lstatSync15(file);
+    seen = lstatSync17(file);
   } catch {
     return null;
   }
@@ -18183,14 +20247,14 @@ function readPointer(dir, platform) {
   return text === null ? null : pointerPath(text, platform);
 }
 function pointerWorks(root, platform) {
-  return root !== null && root.length > 0 && existsSync15(scriptOf(root, "o2b", platform));
+  return root !== null && root.length > 0 && existsSync16(scriptOf(root, "o2b", platform));
 }
 
 // src/core/install/launcher-entry-state.ts
 init_fs();
 init_paths();
-import { existsSync as existsSync16, lstatSync as lstatSync16, readlinkSync as readlinkSync6, realpathSync as realpathSync12 } from "node:fs";
-import { dirname as dirname38, join as join51, resolve as resolve32, sep as sep12 } from "node:path";
+import { existsSync as existsSync17, lstatSync as lstatSync18, readlinkSync as readlinkSync6, realpathSync as realpathSync14 } from "node:fs";
+import { dirname as dirname39, join as join52, resolve as resolve34, sep as sep12 } from "node:path";
 var LAUNCHER_MARKER = "rem open-second-brain launcher -> ";
 var LAUNCHER_CMD_MAX_BYTES = 64 * 1024;
 function launcherText(file) {
@@ -18210,7 +20274,7 @@ function launcherTarget(file) {
   return null;
 }
 function looksLikeScript(target, name, platform) {
-  const parts = resolve32(target).split(sep12);
+  const parts = resolve34(target).split(sep12);
   return parts.at(-1)?.toLowerCase() === launcherFileName(name, platform).toLowerCase() && parts.at(-2)?.toLowerCase() === "scripts";
 }
 var ABSENT = { kind: "absent", target: null, o2b: false, dangling: false };
@@ -18218,27 +20282,27 @@ var FILE = { kind: "file", target: null, o2b: false, dangling: false };
 function posixEntryState(link, name, launcherDir) {
   let raw;
   try {
-    if (!lstatSync16(link).isSymbolicLink())
+    if (!lstatSync18(link).isSymbolicLink())
       return FILE;
     raw = readlinkSync6(link);
   } catch (error) {
     return error.code === "ENOENT" ? ABSENT : { kind: "other", target: null, o2b: false, dangling: false };
   }
-  const target = resolve32(dirname38(link), raw);
+  const target = resolve34(dirname39(link), raw);
   let real = null;
   try {
-    real = realpathSync12(link);
+    real = realpathSync14(link);
   } catch {}
-  const dangling = real === null || !existsSync16(real);
+  const dangling = real === null || !existsSync17(real);
   const o2b = looksLikeScript(target, name, "linux");
   const state = (kind) => ({ kind, target, o2b, dangling });
-  if (samePath3(target, join51(launcherDir, name)) || within(launcherDir, target) || real !== null && within(realOrResolved(launcherDir), real)) {
+  if (samePath3(target, join52(launcherDir, name)) || within(launcherDir, target) || real !== null && within(realOrResolved(launcherDir), real)) {
     return state("launcher");
   }
   return state(o2b && underPluginCache(target) ? "cache-script" : "other");
 }
 function windowsEntryState(file, name, launcherDir) {
-  if (!existsSync16(file))
+  if (!existsSync17(file))
     return ABSENT;
   const target = launcherTarget(file);
   if (target === null)
@@ -18248,15 +20312,15 @@ function windowsEntryState(file, name, launcherDir) {
     kind,
     target,
     o2b,
-    dangling: !existsSync16(target)
+    dangling: !existsSync17(target)
   });
-  if (name !== null && samePath3(target, join51(launcherDir, launcherFileName(name, "win32"))) || within(launcherDir, target)) {
+  if (name !== null && samePath3(target, join52(launcherDir, launcherFileName(name, "win32"))) || within(launcherDir, target)) {
     return state("launcher");
   }
   return state(o2b && underPluginCache(target) ? "cache-script" : "other");
 }
 function entryState(bindir, name, launcherDir, platform) {
-  return isWindows({ platform }) ? windowsEntryState(join51(bindir, launcherFileName(name, "win32")), name, launcherDir) : posixEntryState(join51(bindir, name), name, launcherDir);
+  return isWindows({ platform }) ? windowsEntryState(join52(bindir, launcherFileName(name, "win32")), name, launcherDir) : posixEntryState(join52(bindir, name), name, launcherDir);
 }
 
 // src/core/install/launcher-check.ts
@@ -18280,7 +20344,9 @@ function entriesElsewhere(bindir, dir, platform) {
     const state = entryState(bindir, name, dir, platform);
     if (state.kind === "launcher")
       continue;
-    const entry = join52(bindir, name);
+    if (state.kind === "absent" && LATER_CLI_NAMES.has(name))
+      continue;
+    const entry = join53(bindir, name);
     clauses.push(state.kind === "absent" ? `${entry} does not exist` : `${entry} leads to ${state.target ?? "a real file"}, not to the launcher ${dir}`);
   }
   return clauses;
@@ -18293,14 +20359,14 @@ function versionOf(folder) {
 }
 function statOf(path) {
   try {
-    return lstatSync17(path);
+    return lstatSync19(path);
   } catch {
     return null;
   }
 }
 function textOf(path) {
   try {
-    return readFileSync36(path, "utf8");
+    return readFileSync38(path, "utf8");
   } catch {
     return null;
   }
@@ -18310,7 +20376,7 @@ function launcherFolderFaults(dir, platform) {
   const posix = !isWindows({ platform }) && process.platform !== "win32";
   const format = readLauncherFormat(dir, platform);
   for (const name of CLI_NAMES) {
-    const file = join52(dir, launcherFileName(name, platform));
+    const file = join53(dir, launcherFileName(name, platform));
     const stat = statOf(file);
     if (stat === null || !stat.isFile()) {
       found.push(`the launcher script ${file} is missing or not a regular file`);
@@ -18322,7 +20388,7 @@ function launcherFolderFaults(dir, platform) {
   }
   if (posix) {
     const folder = statOf(dir);
-    const pointer = statOf(join52(dir, POINTER_NAME));
+    const pointer = statOf(join53(dir, POINTER_NAME));
     if (folder !== null && (folder.mode & 18) !== 0 || pointer !== null && (pointer.isSymbolicLink() || (pointer.mode & 18) !== 0)) {
       found.push(`the launcher folder ${dir} or its pointer could be changed by another user, or the pointer is a symbolic link, so the launcher runs nothing`);
     }
@@ -18399,24 +20465,24 @@ init_fs();
 init_fs();
 import {
   chmodSync as chmodSync7,
-  existsSync as existsSync18,
+  existsSync as existsSync19,
   fchmodSync as fchmodSync2,
-  lstatSync as lstatSync18,
+  lstatSync as lstatSync20,
   mkdirSync as mkdirSync25,
   openSync as openSync18,
-  readFileSync as readFileSync37,
+  readFileSync as readFileSync39,
   rmSync as rmSync2,
-  statSync as statSync32,
+  statSync as statSync33,
   writeSync as writeSync10,
   closeSync as closeSync22
 } from "node:fs";
-import { dirname as dirname40, join as join54 } from "node:path";
+import { dirname as dirname41, join as join55 } from "node:path";
 
 // src/core/project-history/partner/codegraph.ts
 init_config();
 init_fs_utils();
-import { existsSync as existsSync17, readdirSync as readdirSync9, realpathSync as realpathSync13 } from "node:fs";
-import { dirname as dirname39, join as join53, resolve as resolve33 } from "node:path";
+import { existsSync as existsSync18, readdirSync as readdirSync10, realpathSync as realpathSync15 } from "node:fs";
+import { dirname as dirname40, join as join54, resolve as resolve35 } from "node:path";
 
 // src/core/project-history/project-manifests.ts
 var MANIFEST_ECOSYSTEM = Object.freeze({
@@ -18519,11 +20585,11 @@ function codegraphInitCommand(projectPath) {
 }
 function isCodeProject(dir) {
   try {
-    if (!existsSync17(dir))
+    if (!existsSync18(dir))
       return false;
-    if (!isDir(join53(dir, ".git")))
+    if (!isDir(join54(dir, ".git")))
       return false;
-    return CODE_MANIFEST_FILES.some((m) => existsSync17(join53(dir, m)));
+    return CODE_MANIFEST_FILES.some((m) => existsSync18(join54(dir, m)));
   } catch {
     return false;
   }
@@ -18536,7 +20602,7 @@ function findCodeProjects(opts) {
   const consider = (raw) => {
     if (scanned >= limit)
       return;
-    const path = resolve33(raw);
+    const path = resolve35(raw);
     if (seen.has(path))
       return;
     seen.add(path);
@@ -18547,11 +20613,11 @@ function findCodeProjects(opts) {
       found.push(path);
   };
   consider(opts.cwd);
-  const vaultParent = dirname39(resolve33(opts.vault));
+  const vaultParent = dirname40(resolve35(opts.vault));
   if (isDir(vaultParent)) {
     let entries = [];
     try {
-      entries = readdirSync9(vaultParent);
+      entries = readdirSync10(vaultParent);
     } catch {
       entries = [];
     }
@@ -18559,7 +20625,7 @@ function findCodeProjects(opts) {
     for (const name of entries) {
       if (scanned >= limit)
         break;
-      consider(join53(vaultParent, name));
+      consider(join54(vaultParent, name));
     }
   }
   for (const extra of opts.scanExtraPaths ?? []) {
@@ -18701,7 +20767,7 @@ function codegraphDisabledResult() {
   };
 }
 function evaluateProjectStatus(project, deps) {
-  const indexDir = join53(project, ".codegraph");
+  const indexDir = join54(project, ".codegraph");
   let indexed;
   try {
     indexed = statOrAbsent(indexDir)?.isDirectory() === true;
@@ -18771,7 +20837,7 @@ function resolveRealpath(value) {
   if (!value)
     return null;
   try {
-    return realpathSync13(value);
+    return realpathSync15(value);
   } catch {
     return value;
   }
@@ -18797,7 +20863,7 @@ function checkVaultWriteable(vault) {
       fix: `chmod u+rwx "${vault}"`
     };
   }
-  const brain = join54(vault, BRAIN_ROOT_REL);
+  const brain = join55(vault, BRAIN_ROOT_REL);
   const brainLook = lookAtDirectory(brain);
   if (brainLook !== "present" && brainLook !== "absent") {
     return {
@@ -18807,7 +20873,7 @@ function checkVaultWriteable(vault) {
       fix: `chmod u+rwx "${brain}"`
     };
   }
-  const probe = join54(vault, ".open-second-brain-doctor-test");
+  const probe = join55(vault, ".open-second-brain-doctor-test");
   try {
     const fd = openSync18(probe, "w");
     closeSync22(fd);
@@ -18825,12 +20891,12 @@ function checkVaultWriteable(vault) {
 function checkConfigWriteable(config) {
   let createdForCheck = false;
   try {
-    const dir = dirname40(config);
-    const dirExisted = existsSync18(dir);
+    const dir = dirname41(config);
+    const dirExisted = existsSync19(dir);
     mkdirSync25(dir, { recursive: true, mode: process.platform === "win32" ? undefined : 448 });
     if (!dirExisted && process.platform !== "win32")
       chmodSync7(dir, 448);
-    if (!existsSync18(config))
+    if (!existsSync19(config))
       createdForCheck = true;
     const fd = openSync18(config, "a", 384);
     if (createdForCheck && process.platform !== "win32")
@@ -18844,12 +20910,12 @@ function checkConfigWriteable(config) {
       name: "config_writeable",
       ok: false,
       message: `cannot write config ${config}: ${exc.message ?? exc}`,
-      fix: `mkdir -p "${dirname40(config)}" && chmod u+rwx "${dirname40(config)}"`
+      fix: `mkdir -p "${dirname41(config)}" && chmod u+rwx "${dirname41(config)}"`
     };
   }
   return { name: "config_writeable", ok: true, message: `config writable: ${config}` };
 }
-function checkConfigPermissions(config) {
+function checkConfigPermissions(config, euid = process.geteuid?.()) {
   if (process.platform === "win32") {
     return {
       name: "config_permissions",
@@ -18858,7 +20924,7 @@ function checkConfigPermissions(config) {
     };
   }
   try {
-    const stat = statSync32(config, { throwIfNoEntry: false });
+    const stat = statSync33(config, { throwIfNoEntry: false });
     if (stat === undefined) {
       return {
         name: "config_permissions",
@@ -18873,8 +20939,15 @@ function checkConfigPermissions(config) {
         message: `config permissions not checked; not a file: ${config}`
       };
     }
+    const updateRepairs = lstatSync20(config).isFile();
+    if ((stat.mode & 63) !== 0 && stat.uid !== euid) {
+      return {
+        name: "config_permissions",
+        ok: false,
+        message: `config is accessible by group or others: ${config}; it belongs to user ${stat.uid}` + `${stat.uid === 0 ? " (root)" : ""}` + (euid === 0 && updateRepairs ? "; `o2b update` run as the superuser narrows it too" : ", so it is theirs to narrow")
+      };
+    }
     if ((stat.mode & 63) !== 0) {
-      const updateRepairs = lstatSync18(config).isFile();
       return {
         name: "config_permissions",
         ok: false,
@@ -18920,7 +20993,7 @@ function loadJsonManifest(path, name) {
   }
   let data;
   try {
-    data = JSON.parse(readFileSync37(path, "utf8"));
+    data = JSON.parse(readFileSync39(path, "utf8"));
   } catch (exc) {
     return {
       result: {
@@ -19046,7 +21119,7 @@ function checkHermesManifest(path) {
   }
   let text;
   try {
-    text = readFileSync37(path, "utf8");
+    text = readFileSync39(path, "utf8");
   } catch (exc) {
     return {
       name: "hermes_manifest",
@@ -19095,7 +21168,7 @@ function checkOpenclawManifest(path) {
 }
 function checkOpenclawInstallability(repoRoot) {
   const results = [];
-  const pkgPath = join54(repoRoot, "package.json");
+  const pkgPath = join55(repoRoot, "package.json");
   const { result, data } = loadJsonManifest(pkgPath, "openclaw_package_json");
   results.push(result);
   if (!data)
@@ -19126,7 +21199,7 @@ function checkOpenclawInstallability(repoRoot) {
       });
       continue;
     }
-    const entryPath = join54(repoRoot, entry);
+    const entryPath = join55(repoRoot, entry);
     const problem = manifestFileProblem(entryPath);
     if (problem === null) {
       results.push({
@@ -19170,10 +21243,10 @@ function doctor(opts) {
   }
   if (opts.repoRoot) {
     const root = opts.repoRoot;
-    results.push(checkClaudeManifest(join54(root, ".claude-plugin", "plugin.json")));
-    results.push(checkCodexManifest(join54(root, ".codex-plugin", "plugin.json")));
-    results.push(checkHermesManifest(join54(root, "plugins", "hermes", "plugin.yaml")));
-    results.push(checkOpenclawManifest(join54(root, "openclaw.plugin.json")));
+    results.push(checkClaudeManifest(join55(root, ".claude-plugin", "plugin.json")));
+    results.push(checkCodexManifest(join55(root, ".codex-plugin", "plugin.json")));
+    results.push(checkHermesManifest(join55(root, "plugins", "hermes", "plugin.yaml")));
+    results.push(checkOpenclawManifest(join55(root, "openclaw.plugin.json")));
     results.push(...checkOpenclawInstallability(root));
   }
   const cg = checkCodegraph({
@@ -19193,17 +21266,17 @@ function doctor(opts) {
 }
 
 // src/openclaw/identity-reminder.ts
-import { readFileSync as readFileSync38 } from "node:fs";
-import { dirname as dirname41, resolve as resolve34 } from "node:path";
+import { readFileSync as readFileSync40 } from "node:fs";
+import { dirname as dirname42, resolve as resolve36 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 var COMMON_TEMPLATE = "identity-reminder.txt";
 function templatesDir() {
   const self = fileURLToPath3(import.meta.url);
   const toRoot = self.endsWith(".ts") ? ["..", ".."] : [".."];
-  return resolve34(dirname41(self), ...toRoot, "templates");
+  return resolve36(dirname42(self), ...toRoot, "templates");
 }
 var TEMPLATES_DIR = templatesDir();
-var TEMPLATE_PATH = resolve34(TEMPLATES_DIR, COMMON_TEMPLATE);
+var TEMPLATE_PATH = resolve36(TEMPLATES_DIR, COMMON_TEMPLATE);
 var RUNTIME_TARGET = Object.freeze({
   hermes: "hermes",
   openclaw: "openclaw"
@@ -19220,7 +21293,7 @@ function loadReminderTemplate() {
   if (commonTemplateCache !== undefined)
     return commonTemplateCache;
   try {
-    commonTemplateCache = readFileSync38(TEMPLATE_PATH, "utf8").trimEnd();
+    commonTemplateCache = readFileSync40(TEMPLATE_PATH, "utf8").trimEnd();
     return commonTemplateCache;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -19229,7 +21302,7 @@ function loadReminderTemplate() {
     });
   }
 }
-var PER_TARGET_PATHS = Object.freeze(Object.fromEntries(KNOWN_RUNTIME_TARGETS.map((t) => [t, resolve34(TEMPLATES_DIR, `identity-reminder.${t}.txt`)])));
+var PER_TARGET_PATHS = Object.freeze(Object.fromEntries(KNOWN_RUNTIME_TARGETS.map((t) => [t, resolve36(TEMPLATES_DIR, `identity-reminder.${t}.txt`)])));
 var TEMPLATE_CACHE = new Map;
 function tryReadTargetTemplate(target) {
   const cached = TEMPLATE_CACHE.get(target);
@@ -19237,7 +21310,7 @@ function tryReadTargetTemplate(target) {
     return cached;
   let body;
   try {
-    body = readFileSync38(PER_TARGET_PATHS[target], "utf8").trimEnd();
+    body = readFileSync40(PER_TARGET_PATHS[target], "utf8").trimEnd();
   } catch (err) {
     if (err.code !== "ENOENT")
       throw err;
@@ -19321,11 +21394,15 @@ var CONFIG_UNREADABLE_REASON = "the device-local config could not be read, so th
 var SECRET_STORE_LOCKED_REASON = "the vault's credential store is locked, so the installation secret " + "reference cannot be resolved; set OPEN_SECOND_BRAIN_SECRETS_PASSPHRASE " + "for the server process, pass --passphrase-from-env or the passphrase on " + "stdin to any key-bearing verb, or run `o2b brain secret unwrap` to " + "return the store to its raw state";
 var SECRET_STORE_KEYFILE_MISSING_REASON = "the vault's credential store is missing its keyfile, so the installation " + "secret reference cannot be resolved; restore the keyfile and retry";
 var SECRET_REFERENCE_UNRESOLVED_REASON = "the installation secret is a $secret: reference the vault's credential " + "store cannot resolve; inspect the device config and the store with " + "`o2b secrets list`";
+var INSTALLATION_SECRET_ABSENT_REASON = "this machine has no installation secret yet and a request that may only " + "read does not create one, so this reference cannot be resolved; it " + "resolves after a call that may write asks for it, such as " + "second_brain_status with a token that may write";
 function hostPathReference(path, source) {
   const configPath = source.configPath ?? undefined;
   try {
     return resolveExposeHostPaths(configPath) ? path : vaultStoreReference(path, configPath, source.protectToOwner);
   } catch (err) {
+    if (err instanceof InstallationSecretAbsentError) {
+      return { error: INSTALLATION_SECRET_ABSENT_REASON };
+    }
     if (err instanceof ConfigReadError)
       return { error: CONFIG_UNREADABLE_REASON };
     if (err instanceof SecretStoreLockedError)

@@ -56,7 +56,7 @@
     {
       "slug": "write-sessions",
       "name": "Agent write sessions",
-      "summary": "A prompt, validate and approve cycle for model-written artifacts and decision panels, independent of the provider.",
+      "summary": "A prompt, validate and approve cycle for model-written artifacts and decision panels, for any provider.",
       "status": "stable",
       "capabilities": [
         "Opens a session that returns a generation prompt with schema hints and collision data for an occupied target",
@@ -94,7 +94,7 @@
     {
       "slug": "human-view",
       "name": "Human view",
-      "summary": "Renders plain Markdown pages of rules, history, decisions and topics; editing a page records a human correction.",
+      "summary": "Renders Markdown pages of rules, history, decisions and topics; editing a page records a correction.",
       "status": "stable",
       "capabilities": [
         "Renders `about-me.md` (person rules only), `rules.md`, history, decisions, topics, project hubs, reports",
@@ -104,7 +104,7 @@
         "Turns a reworded or deleted rule line of `about-me.md` or `rules.md` into a human change or retirement",
         "Applies a large edit the render refused as truncated, on the owner's command after its counts (`view accept`)",
         "Reads sync-tool conflict copies of a page as edits and removes them",
-        "Re-renders on the view writer at session start at most hourly (`view-render` hook) and after each dream pass",
+        "Re-renders at session start, at most hourly, in a process beside it (`view-render`), and after a dream pass",
         "Keeps replaced page versions as blobs and lists or prints them for 30 days (`view recover <page>`)",
         "Writes generated headings and labels in English; rules, notes and quotes stay as written, in any language"
       ],
@@ -145,14 +145,15 @@
       "status": "stable",
       "capabilities": [
         "Puts a path in scope when no `vault.ignore_paths` rule matches and a declared `vault.include_paths` covers it",
-        "Ignores `.git`, `node_modules`, `.obsidian`, `.trash`, `.stversions`, snapshots and its own folders by default",
+        "Ignores `node_modules`, `.obsidian`, `.trash`, `.stversions`, snapshots and its own folders by default",
+        "Never indexes the store's, version control and key folders (`.git`, `.ssh`), also through links or by setting",
         "Keeps lane-owned paths (exact state, pending review) out of the search index through one admission predicate",
         "Reports inclusion counts and excluded directories per rule, as the index would see them (`vault status`)",
         "Gives two verdicts for one path, vault scope and write binding, naming the list that decided (`vault inspect`)",
         "Prints `{{role}}` tokens (inbox, projects, areas) resolved to folders from `vault_map.document` (`vault map`)",
         "Reads user notes for inline scans only under `notes.read_paths`, which is empty by default",
         "Lists pages by title substring over a fixed-skip walk that ignores the scope rules (`second_brain_query`)",
-        "Writes `Brain/_INDEX.md`, a `[[title]]` wikilink and path per page of the fixed-skip walk (`index`)"
+        "Writes `Brain/_INDEX.md`, a wikilink and path per page, only where the vault has a `Brain/` folder (`index`)"
       ],
       "limits": [
         "The scope, include and read-path keys are operator-only: `brain_settings` refuses them to agents",
@@ -180,21 +181,23 @@
     {
       "slug": "multi-vault",
       "name": "Vault profiles and project links",
-      "summary": "Named vault profiles, project directories linked to their vault, and other vaults read as recall sources.",
+      "summary": "Named vault profiles, project folders linked to a vault, and other vaults as recall sources.",
       "status": "stable",
       "capabilities": [
         "Keeps named vault profiles in `profiles.json` beside the config, one of them active",
-        "Resolves the vault from `VAULT_DIR`, the nearest `.o2b-vault.json` pointer, the active profile, or the config",
+        "Resolves the vault from `VAULT_DIR`, the nearest pointer linked here, the active profile, or the config",
         "Links a project directory to its vault by a pointer file and a `projects.json` registry (`brain project link`)",
         "Lists, checks and removes project links from the registry without scanning the filesystem (`brain project`)",
         "Attaches other vaults as read-only recall sources, kept per owning vault (`brain source add|list|remove`)",
         "Searches the active vault, profile vaults, read sources and the shared namespace with origin labels",
-        "Activates a profile from MCP (`brain_switch_vault`); the change applies at the next server launch"
+        "Activates a profile from MCP (`brain_switch_vault`); the change applies at the next server launch",
+        "Shows the `purpose` line of the vault's instruction file when an agent connects to its MCP server"
       ],
       "limits": [
         "A recall source is only read: no write and no index build happens inside it",
         "The profile, project and source registries live beside each machine's config file and are not synced",
-        "A running MCP server keeps the vault it resolved at launch"
+        "A running MCP server keeps the vault it resolved at launch",
+        "A drive, a system folder, the home folder and a key folder are refused as a vault, a source or a project"
       ],
       "surfaces": {
         "cli": ["vault profile", "brain project", "brain source"],

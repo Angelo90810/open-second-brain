@@ -42,7 +42,7 @@ below are the same, with the Windows paths from
 ~/.hermes/plugins/open-second-brain/scripts/o2b install-cli
 ```
 
-Creates symlinks for `o2b`, `vault-log`, and `o2b-hook` in
+Creates symlinks for `o2b`, `o2b-mcp`, `vault-log` and `o2b-hook` in
 `~/.local/bin`. Survives `hermes plugins update`.
 
 Or install the CLI from the registry instead (Bun is the only
@@ -237,6 +237,9 @@ its own as the key:
 ```bash
 o2b mcp token mint --agent <agent-name>
 ```
+
+You run this command yourself, at your own terminal; in a script add
+`--as-owner`.
 
 The token must be minted for the agent name the profile has: the server refuses
 a write that names another agent.

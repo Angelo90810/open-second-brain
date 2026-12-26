@@ -238,11 +238,31 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
     sources: ["src/core/install/adapters/", "src/core/install/grok-asset.ts", "src/cli/aider.ts"],
   },
   {
+    id: "host_file_copies",
+    label: "copies of an agent's changed config files",
+    location:
+      "<file>.bak.<milliseconds> beside each config or instruction file, and beside the file a " +
+      "link of that name leads to; the same name for a plugin entry of opencode that was moved " +
+      "aside, and beside the skill folder of Pi for a folder that stood where our link goes",
+    carries_memory: false,
+    created_by:
+      "`o2b install --apply`, `o2b setup --apply`, `o2b update`, `o2b uninstall --apply`, " +
+      "`o2b bootstrap`, `o2b brain lessons approve --apply` and `o2b brain lessons " +
+      "refresh-blocks --apply`, each time one of them changes such a file",
+    removed_by: "deleting the copies yourself - nothing in this tool prunes them",
+    note:
+      "A copy is the file as it was before the change, with everything in it, a key of another " +
+      "server included, so only its owner can read it (mode 0600). Copying it back undoes the " +
+      "change. What was moved aside is the entry or the folder itself and keeps its own " +
+      "permissions.",
+    sources: ["src/core/install/adapters/", "src/core/install/rules-block.ts"],
+  },
+  {
     id: "cli_symlinks",
     label: "CLI entries and the launcher",
     location: WINDOWS
-      ? "%USERPROFILE%\\.local\\bin\\o2b.cmd, vault-log.cmd, o2b-hook.cmd (.cmd launchers, not symlinks), leading to the launcher %LOCALAPPDATA%\\open-second-brain\\launcher (o2b.cmd, o2b-hook.cmd, vault-log.cmd and its pointer file) when the install is a Claude Code plugin cache"
-      : "~/.local/bin/o2b, ~/.local/bin/vault-log, ~/.local/bin/o2b-hook, leading to the launcher ${XDG_DATA_HOME:-~/.local/share}/open-second-brain/launcher (o2b, o2b-hook, vault-log and its pointer file) when the install is a Claude Code plugin cache",
+      ? "%USERPROFILE%\\.local\\bin\\o2b.cmd, vault-log.cmd, o2b-hook.cmd, o2b-mcp.cmd (.cmd launchers, not symlinks), leading to the launcher %LOCALAPPDATA%\\open-second-brain\\launcher (o2b.cmd, o2b-hook.cmd, o2b-mcp.cmd, vault-log.cmd and its pointer file) when the install is a Claude Code plugin cache"
+      : "~/.local/bin/o2b, ~/.local/bin/vault-log, ~/.local/bin/o2b-hook, ~/.local/bin/o2b-mcp, leading to the launcher ${XDG_DATA_HOME:-~/.local/share}/open-second-brain/launcher (o2b, o2b-hook, o2b-mcp, vault-log and its pointer file) when the install is a Claude Code plugin cache",
     carries_memory: false,
     created_by:
       "`o2b install-cli`; the SessionStart hook keeps the launcher's pointer and entries of a plugin-cache install",
@@ -283,6 +303,23 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
       "on failure. It holds the installed command, the machine config's path and a PATH, never " +
       "vault text.",
     sources: ["src/core/pages/pulse/watch-unit.ts", "src/cli/install/pulse-watch-unit.ts"],
+  },
+  {
+    id: "network_server_files",
+    label: "network server's record, service definition and log",
+    location: WINDOWS
+      ? "none on Windows: `o2b mcp http` runs on Linux and macOS"
+      : "${XDG_STATE_HOME:-~/.local/state}/open-second-brain/mcp-http/ (server.json, start.json; on macOS also " +
+        "the service definition and server.log)",
+    carries_memory: false,
+    created_by: "`o2b mcp http start`",
+    removed_by: "`o2b mcp http stop` (all but the log), `o2b uninstall --apply-local` (all of it)",
+    note:
+      "What the server started in the background says about itself: process, version, address, and " +
+      "the arguments, folder, location variables, access rules, drain deadline and PATH it was " +
+      "started with. No key, token or " +
+      "passphrase, and no vault text. On Linux its log is in the user journal instead.",
+    sources: ["src/core/serving/network-server.ts", "src/cli/mcp-http.ts"],
   },
   {
     id: "codex_instruction_fence",
@@ -484,7 +521,8 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
     created_by:
       "the first write to a brain store from this machine, the first search index build while a " +
       "brain store is in use, the first failed or skipped dual write (dual-write.json), the " +
-      "first pulse board call or session start that reads the board (pulse/), or the " +
+      "first pulse board call or session start that reads the board (pulse/), the first write " +
+      "staged for review while its owner asks for a report (pending-interest/), or the " +
       "first automatic store migration attempt for a vault (auto-migration/<vault key>/)",
     removed_by:
       "deleting that directory yourself while nothing writes to the store; locks and the clock " +
@@ -492,7 +530,8 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
       "from zero, and `o2b search index` rebuilds the search index. A vault's " +
       "auto-migration/<vault key>/ folder empties itself once its migration succeeded and the " +
       "session start showed the notice; deleting it by hand drops a failure's cooldown and an " +
-      "unshown notice, nothing else",
+      "unshown notice, nothing else; deleting pending-interest/ drops reports of settled writes " +
+      "nobody was told of yet",
     note:
       "Append locks, blob temp files, the persisted hybrid logical clock of this device and, " +
       "while a brain store is in use, the search index (index/<vault key>/ under the store id, " +
@@ -519,7 +558,11 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
       "removed when a quiet question can open or the private partition is left), and the " +
       "board's HTML page with its open stamp, lock and staging folder (board/board.html, " +
       "board/html-opened.json, board/html-open.lock, board/html-stage/: the whole local board, " +
-      "mode 0600, removed when the private partition is left or lost). It is never " +
+      "mode 0600, removed when the private partition is left or lost), and the staged writes " +
+      "an agent waits to hear of (pending-interest/<vault key>/<agent key>/: lane, a digest of " +
+      "the entry's id, time and, unless private, the target path; mode 0600, removed by " +
+      "a start of that agent with the reports on: once reported, or after 90 days without a " +
+      "verdict). It is never " +
       "synced and never " +
       "lives inside the store, so another machine never sees a lock or a clock of this one.",
     sources: [
@@ -574,6 +617,16 @@ export const OUT_OF_VAULT_STATE: ReadonlyArray<OutOfVaultState> = Object.freeze(
  */
 export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Map([
   [
+    "src/cli/install/install.ts",
+    "it hands the home folder to the check of a connection, for `o2b setup` too, which starts " +
+      "the registered server there as the host would; it builds no path from it and writes nothing there",
+  ],
+  [
+    "src/core/paths/host-memory-facts.ts",
+    "it resolves the `~` of an import in a CLAUDE.md only to learn which file Claude Code reads " +
+      "there; that file is read and compared, and nothing outside the vault is written",
+  ],
+  [
     "src/core/serving/shared/protocol.ts",
     "it names the XDG variables only in the lists of environment a shared session carries or " +
       "keeps private, and builds no path; the shared process's socket folder is built in " +
@@ -584,6 +637,24 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
     "it names the home folder and the temp roots only to compare a repository's folder with " +
       "them, so a dotfiles home or a scratch folder names no project; it reads a repository's " +
       "git config to learn its remote and writes nothing, inside the vault or outside it",
+  ],
+  [
+    "src/cli/argparse.ts",
+    "it names the home folder only to read the tilde at the start of the `--vault` a caller " +
+      "gives, so the flag means the folder the user meant; the path it returns is the vault the " +
+      "command works on, and it reads and writes nothing itself",
+  ],
+  [
+    "src/core/serving/shared/server.ts",
+    "it names the home folder only to read the tilde at the start of a session's `--vault` as a " +
+      "process of its own would; the path is that session's vault, and the server's own socket " +
+      "folder is built in src/core/serving/shared-socket.ts, the source of the shared socket row",
+  ],
+  [
+    "src/cli/helpers.ts",
+    "it names the home folder and the temp roots only to compare the brain's own places with " +
+      "them, so a command of the owner runs without ceremony on a scratch brain alone; it reads " +
+      "the configuration and creates, changes and removes nothing outside the vault",
   ],
   [
     "src/mcp/brain/owner-quote.ts",
@@ -766,6 +837,11 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
       "nothing behind on the machine",
   ],
   [
+    "src/core/runtime/owner-acl.ts",
+    "it reads which home folder the system records for this account, so a brain can be told " +
+      "from a scratch one; it returns that path and creates, changes and removes nothing there",
+  ],
+  [
     "src/core/runtime/custom-task-host.ts",
     "it reads the home directory only to start a declared custom command in it when the " +
       "declaration names no directory; it builds no path to write, and whatever the operator's " +
@@ -911,6 +987,11 @@ export const OUT_OF_VAULT_SWEEP_EXCLUSIONS: ReadonlyMap<string, string> = new Ma
  */
 export const SOURCES_INVISIBLE_TO_THE_SWEEP: ReadonlyMap<string, string> = new Map([
   [
+    "src/core/serving/network-server.ts",
+    "the folder is `mcp-http` below `stateRootDir(dirs)` of core/paths/platform-dirs.ts (swept through " +
+      "core/runtime/platform-dirs.ts); this module builds no root of its own",
+  ],
+  [
     "src/cli/launcher.ts",
     "the launcher folder is `launcherDir(dirs)` of src/core/install/launcher-layout.ts and the bin folder is " +
       "`userBinDir(dirs)` of core/runtime/platform-dirs.ts (swept); this module builds no root of its own, " +
@@ -937,6 +1018,11 @@ export const SOURCES_INVISIBLE_TO_THE_SWEEP: ReadonlyMap<string, string> = new M
     "src/core/install/launcher-layout.ts",
     "the launcher folder is `join(dataBaseDir(dirs), ...)` of core/runtime/platform-dirs.ts, which IS swept " +
       "and holds the XDG tokens; this module only appends the product's folder names to that root",
+  ],
+  [
+    "src/core/install/rules-block.ts",
+    "the copy is made beside the instruction file its caller hands it, in the folder of that file; " +
+      "the folder's root arrives from the caller, so there is no home or XDG token in this file's own source",
   ],
   [
     "src/core/pages/render-html.ts",

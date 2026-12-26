@@ -228,7 +228,10 @@ const NOTE_CONTENT_PRODUCERS: ReadonlyArray<ProducerRule> = Object.freeze([
     identifiers: ["buildConceptCluster"],
   },
   { specifierIncludes: "/brain/portability/sources.ts", identifiers: ["aggregateSources"] },
-  { specifierIncludes: "/search/query.ts", identifiers: ["queryByPreference", "queryByRuleTopic"] },
+  {
+    specifierIncludes: "/search/query.ts",
+    identifiers: ["queryByIds", "queryByPreference", "queryByRuleTopic"],
+  },
   { specifierIncludes: "/rules/pref-audit.ts", identifiers: ["readPrefAudit"] },
   {
     specifierIncludes: "/brain/link-graph/bridge-discovery.ts",
@@ -791,16 +794,21 @@ function reasonProblems(entries: ReadonlyArray<VisibilitySurfaceEntry>): {
  * 90 -> 91: `brain_design_note` takes the tensions its caller may not see
  * from the tension tools, which walk the notes a tension quotes, so the
  * file-level sweep now sees it. It is classified covered.
+ *
+ * 92 -> 93: `brain_note_links`, the notes linked to a note and the chain
+ * between two, is classified covered.
  */
-const MCP_TOOL_POPULATION_SIZE = 91;
+const MCP_TOOL_POPULATION_SIZE = 93;
 /** Measured: MCP resources + templates. */
 const MCP_RESOURCE_POPULATION_SIZE = 9;
 /**
  * Measured: hand-enumerated CLI verb mirrors. 20 -> 21: `brain attest`
  * (delivery trust) joins as the CLI mirror of `brain_attestations`; the
  * keygen and sign subverbs are operator-only and read no vault page.
+ * 21 -> 23: `search properties` and `search comments`, the two listings of
+ * `brain_search_fields`.
  */
-const CLI_VERB_POPULATION_SIZE = 21;
+const CLI_VERB_POPULATION_SIZE = 23;
 
 describe("visibility surface census", () => {
   test("every category is one of the two closed values", () => {
@@ -856,6 +864,7 @@ describe("visibility surface census", () => {
       expect(covered).toEqual([
         "brain_agent_diff",
         "brain_agent_query",
+        "brain_anticipatory_context",
         "brain_append_note",
         "brain_apply_evidence",
         "brain_backlinks",
@@ -863,6 +872,8 @@ describe("visibility surface census", () => {
         "brain_claims",
         "brain_clusters",
         "brain_context",
+        "brain_context_pack",
+        "brain_context_receipts",
         "brain_create_note",
         "brain_dead_ends",
         "brain_decision",
@@ -891,6 +902,7 @@ describe("visibility surface census", () => {
         "brain_lifecycle",
         "brain_maintenance",
         "brain_note_lifecycle",
+        "brain_note_links",
         "brain_obligation",
         "brain_pledge",
         "brain_pre_compress_pack",
@@ -903,6 +915,7 @@ describe("visibility surface census", () => {
         "brain_search",
         "brain_search_by_source",
         "brain_search_expand",
+        "brain_search_fields",
         "brain_skill_proposals",
         "brain_stale_scan",
         "brain_tension",
@@ -991,7 +1004,9 @@ describe("visibility surface census", () => {
         "brain deep-synthesis",
         "brain file-context",
         "brain query",
+        "search comments",
         "search expand",
+        "search properties",
         "search query",
       ]);
     });

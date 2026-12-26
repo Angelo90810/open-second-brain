@@ -125,6 +125,8 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     command !== "brain" &&
     command !== "vault" &&
     command !== "topic" &&
+    // `view` prints its usage and how the owner runs `accept`.
+    command !== "view" &&
     // `secrets` has its own two-line help (the env fallback's name read
     // is spelled there), so the generic URL stub would only bury it.
     command !== "secrets"
@@ -136,9 +138,13 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
           "(this tool never touches ~/.hermes/config.yaml or the installed plugin). " +
           "With --apply-local it may remove the machine-local Open Second Brain " +
           "config directory only. Your vault and Markdown notes are never removed. " +
-          "With --remove-cli it also removes the o2b/vault-log " +
+          "With --remove-cli it also removes the o2b, o2b-hook, o2b-mcp and vault-log " +
           "symlinks created by 'o2b install-cli'.\n",
       );
+    }
+    if (command === "bootstrap") {
+      const { OWNER_CALL_HELP } = await import("../core/store/constants.ts");
+      process.stdout.write(`Of --token and --rotate:\n${OWNER_CALL_HELP}`);
     }
     return 0;
   }

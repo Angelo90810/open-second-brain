@@ -92,6 +92,7 @@ import { ROUTE_STAGE, timeStageSync } from "../../answers/route-scope.ts";
 import { assertStagedTargetsAtReach, stageForReview } from "./pending/pending-lanes.ts";
 import { substrateSubject } from "../../audit/receipts/types.ts";
 import type { WriteSubject } from "../../rules/index.ts";
+import type { StagedWritePort } from "./pending/settlement.ts";
 
 export { CreateNoteError } from "../../paths/index.ts";
 
@@ -140,6 +141,8 @@ export interface CreateNoteInput {
    * (a write batch), which the note-write event's store record inherits.
    */
   readonly storePrivate?: PrivacyVerdict;
+  /** Hears of a create the review gate staged (`pending/settlement.ts`). */
+  readonly onStaged?: StagedWritePort | undefined;
 }
 
 /** What a {@link createNote} call actually did. `staged` means the review gate parked the bytes in the queue. */
@@ -329,6 +332,21 @@ function scopeRefusal(scope: VaultScope, inspected: InspectResult): string {
 }
 
 /**
+ * The refusal of a target no setting opens to the note tools, or `null`: a
+ * path the index never admits, as it is spelled (in any case) or where its
+ * links lead. `Brain/` is refused before, so this is the fixed core of the
+ * vault scope. The rule is named by the verdict's own reason.
+ */
+export function heldBackRefusal(inspected: InspectResult, landsAt: string): string | null {
+  if (inspected.indexAdmitted) return null;
+  const { relPath, admissionReason } = inspected;
+  return (
+    `path is in a folder no setting opens to the note tools (${admissionReason ?? "rule"}): ` +
+    (landsAt === relPath ? relPath : `${relPath} resolves to ${landsAt}`)
+  );
+}
+
+/**
  * Run `read`, translating a Brain config failure into {@link configFault}.
  * Shared by the two config-backed checks in the envelope — the vault
  * scope and the write binding — so a malformed config reads the same on
@@ -487,6 +505,10 @@ export function resolveNoteTarget(
   if (inspected.excluded) {
     throw new CreateNoteError("excluded", `${scopeRefusal(scope, inspected)}: ${relPath}`);
   }
+  // The folders no list of the operator reaches, under another case or
+  // behind a link, which the exact rules above do not see.
+  const heldBack = heldBackRefusal(inspected, landsAt);
+  if (heldBack !== null) throw new CreateNoteError("excluded", heldBack);
 
   // The operator's declared write binding (provenance-at-the-boundary,
   // unit B). This function is the ONE envelope every caller-named NOTE
@@ -907,7 +929,7 @@ function createNoteInScope(
       throw new CreateNoteError("exists", `note already exists: ${relPath}`);
     }
     const bytes = formatFrontmatter(frontmatter, body);
-    const staged = stageForReview(vault, REVIEW_LANE.notes, relPath, () => bytes);
+    const staged = stageForReview(vault, REVIEW_LANE.notes, relPath, () => bytes, input.onStaged);
     return {
       path: relPath,
       outcome: "staged",

@@ -6,6 +6,12 @@ git marketplace snapshot). **An update must never break an existing install or
 the agent.** This document is the contract that guarantees it, for both
 operators and any agent that edits the plugin.
 
+Some commands named here are the owner's alone, `o2b brain repair undo` and
+`withdraw`, `o2b brain rules classify` and `o2b brain settings set` of
+`repairs.off` or `migration.silent_device_days` among them. They run at your terminal as they stand. In a
+script, or behind the shell prefix of an agent's session, add `--as-owner`
+([the owner's commands](cli-reference.md#the-owners-commands)).
+
 ## The shared MCP process across an update
 
 With `OPEN_SECOND_BRAIN_SHARED_SERVER=on` (off by default; `docs/mcp.md`
@@ -54,6 +60,85 @@ releases have none, so this step reports nothing to do.
 
 ## Upgrading from 2.6.4
 
+**A remote embedding provider no longer gets private pages.** This concerns
+you only when semantic search is on and its provider is on another machine.
+Private pages, pages whose visibility cannot be told, pages that repeat one
+of these, the logs, the page index and other lists of notes, and the records of
+the brain store are found by words from now on, not by meaning;
+vectors that exist are kept. `o2b search status` prints how many pages stay
+out. Text that earlier releases sent cannot be called back: ask the provider
+about deletion. A provider on this machine works as before,
+unless a proxy is set for it: then name its host in `NO_PROXY`. The same holds
+for a decision model on this machine and private records. Details:
+[Private text and embeddings](cli-reference.md#private-text-and-embeddings).
+
+**Pages closed to remote readers.** A page whose visibility cannot be told, for
+example because the key is quoted or the frontmatter block is not finished, is
+now closed to a reader on another machine as a private page is. Until now it
+was open to such a reader, so look at what those pages hold if you serve your
+brain to others. `o2b brain doctor` on the machine of the brain counts them and
+names the first five (`visibility-unclear`), also when the memory is in the
+store alone. To open such a page, write the
+mark plainly, for example `visibility: team`, or take it out. To keep it closed,
+nothing is needed: when the product writes the page again, it sets a plain
+`visibility: private` in place of a mark it could not read. On this machine
+nothing changes.
+
+A closed page is not read elsewhere, but some signs of it remain there: a few
+figures count it, a write to its name is refused, and an open page that links to
+it is shown as you wrote it. Where a name alone tells too much, keep it off open
+pages and choose another file name.
+
+**Private parts of open pages.** The text between `<private>` and `</private>`
+is no longer shown to a reader on another machine; until now it was. Look at
+what such parts hold if you serve your brain to others: what was read before
+cannot be called back. The page itself stays open, and a search for a word of
+the part still finds it. Run `o2b search index` after you mark a part, so that
+the search follows. An agent on another machine can no longer replace the text
+of a page that holds such a part; it can add to a note, and the rest is changed
+on the machine that keeps the page. It can still delete a whole note. If such an
+agent edited your notes before, look for `***PRIVATE***` in them: there it wrote
+over a part it could not see, and `o2b brain writes` shows the write. On this
+machine you see what you saw.
+
+**Signals from private notes.** In a brain that still keeps its memory as files
+under `Brain/`, an `@o2b` marker in a private note now makes a private signal.
+Signals, rules and skill drafts that an earlier release made of such markers
+stay as they are. If you put markers into private notes, look through
+`Brain/inbox/`, `Brain/processed/` and `Brain/preferences/`, and add
+`visibility: private` where the text came from one.
+
+**Private names on open pages.** In the same kind of brain, earlier releases
+could write the name of a private page, or words of it, on an open one. What
+changes by itself and what is left to you:
+
+- `Brain/preferences/`: the lines under "Recent applications" and "Recent
+  violations" that name a private note go at the next nightly pass, not at the
+  update. Run `o2b brain dream` once before the next `o2b search index`, or the
+  index still reads the old lines. A note that was deleted since cannot be
+  judged any more; look for such a line yourself.
+- `Brain/retired/`: a page that is there is not written again. Where an open
+  rule was merged into a private one, remove the `superseded_by` field and the
+  line that starts with "Superseded by", or add `visibility: private`.
+- `Brain/triggers/`: nothing to do. The folder is closed to remote readers and
+  is not sent anywhere; `brain_trigger` still answers.
+- `Brain/decisions/candidates/` and `Brain/projects/arch/`: drafts and lists of
+  decisions made while the digest of the repository was private stay open. Add
+  `visibility: private` to them. New drafts take the mark of the digest.
+- `Brain/entities/` and `Brain/handoffs/`: add the mark where an entity took
+  over the text of a private one, or a handoff lists a private note. In
+  `Brain/entities/`, a "Sources" list can name a private note as well.
+- `Brain/inbox/` and `Brain/processed/`: the `entities:` line of a signal taken
+  from a conversation can name a private entity. Take the id out or add the mark.
+- `Brain/reports/`: add the mark to a report that cites a private page.
+- `Brain/obligations/`, `captured/` and `Brain/sources/`: earlier releases filed
+  a private capture as an open page when `o2b brain inbox-drain --apply` ran.
+  Add the mark to such a page. From now on a private capture stays in the inbox.
+- Notes with a "Related (repair-lane)" section, a `related:` field or links the
+  nightly pass set, and rules derived from a private rule: where one names
+  something private, take the name out or add the mark. The commands do not
+  write such a link again.
+
 This release takes retired rules off the Rules page. Up to 2.6.4 a rule
 with any record in the private partition (the private history a brain
 gathers beside the shared version the pages show) was retired, confirmed
@@ -94,7 +179,7 @@ the new store rule `rule-states-follow-rules`, after
 or times in the whole store differ from what the pages read, because
 the change sits in private (and you did not mark it private), it writes
 a copy of that state to `shared`: the fields that differ, taken from the
-record that decides each of them, ranked as that record's writer (an
+record that decides each of them, with its status word, ranked as that record's writer (an
 agent's), at that record's place in the store, so a change made later,
 also one that reaches this machine only after the copy, still wins. A
 copy never makes a rule exist. The original stays where it is and wins
@@ -139,6 +224,82 @@ also names the device of the subject it copies, so a classification
 another machine wrote at the same moment, which beat that subject, beats
 the copy too; a copy 2.6.4 wrote is read as before.
 
+**Confirmed rules and `o2b brain bank-import`.** Up to 2.6.4 an import of
+a bank bundle without `--trusted-restore` set every rule of the bundle
+back to unconfirmed, also the ones this brain held as confirmed. In a
+brain on the store the next dream pass could then retire such a rule at
+once: a rule recorded on the command line kept the deadline of its first
+day, which had passed. A rule recorded again after that could not be read
+(`must be a finite number`, `preference missing field: retired_at`). Now:
+
+1. An import without `--trusted-restore` leaves a rule this brain holds as
+   confirmed, in quarantine or pinned as it is. With the same words and
+   scope the rule is listed as kept and the exit code stays 0. With other
+   words or scope the row is listed as failed and the exit code is 1.
+2. A rule you retired stays retired, listed as failed: one you rejected,
+   and in a brain on the store also one you merged into another or whose
+   line you deleted from a rules page. A tombstoned rule stays too, whoever
+   tombstoned it.
+3. `--trusted-restore` takes the status, the pin and the words of the
+   bundle, and brings back a retired or rejected rule. It counts as your
+   own decision, so an agent hands the command to you instead of running
+   it, and the command refuses in an agent's shell. In your own terminal it
+   runs as before; elsewhere, a script of yours included, add `--as-owner`.
+   Before, a brain on the store reported such a rule as restored and kept
+   the words, the pin or the rejection you had recorded. Whose rule it is
+   does not change: a rule an agent recorded stays an agent's rule.
+4. A rule you forgot stays forgotten in a brain on the store, with
+   `--trusted-restore` too, and is listed as failed. To have it again,
+   record it yourself, as below. A brain in files keeps no trace of a
+   forgotten rule, so there an import brings it back.
+5. An unconfirmed rule has the deadline it was given when it became
+   unconfirmed. This holds for the rules a brain already has: one that was
+   reset and is not retired yet gets the rest of its trial period.
+6. A rule you recorded again after its retirement can be read, without a
+   command.
+
+**Fix** for confirmed rules lost this way: update every machine of the
+store first, since an older release still retires them. Then, with the
+bundle or another one from before the loss, run `o2b brain bank-import
+<file> --trusted-restore`, with `--as-owner` outside your own terminal.
+It brings a rule back whether it is on trial
+again or retired already. Read before you run it:
+
+- The bundle also brings back every rule it holds that was rejected or
+  retired since it was made. With `--json` the command lists the restored
+  rules under `preferences.restored`; reject the ones you do not want. In
+  a brain in files `o2b brain reject` refuses a rule that was retired
+  before (`retired already exists`): move the page it names out of
+  `Brain/retired/` first.
+- What you set on a rule since the bundle was made and the bundle gives no
+  value for stays in a brain on the store: an expiry date, a privacy mark,
+  notes, an owner, aliases, a scope, a commitment. The command names what
+  stays for each rule (`preferences.fieldsStanding` with `--json`; the
+  notes are the field `text`). A brain
+  in files keeps less: a rule loses its scope, its aliases and the text
+  you added to its page, and one that was retired is written anew from the
+  bundle, also without its privacy mark, its expiry date, its owner and its
+  commitment. Set them again, the privacy mark first; the page in
+  `Brain/retired/` still shows them.
+- A rule that is not retired and whose revision in this brain is higher
+  than in the bundle, or the same with other words or another scope, is not
+  restored: the row fails as `revision_conflict` and the exit code is 1.
+  Record it again by hand, as below.
+
+Without a bundle, record each rule again: `o2b brain feedback --topic
+<topic> --signal positive --principle "<words>" --force-confirmed`. A rule
+that is still on trial has to be rejected first, with `o2b brain reject
+--id <id> --reason "recorded again"`, or the command answers that the rule
+exists already. The words and the scope of a retired rule are still in the
+brain: `o2b brain query --preference <id>` shows them. Give the scope again
+with `--scope`, and the pin with `o2b brain pin`. Where `o2b brain reject`
+answers `retired already exists`, the first point above has the way out.
+
+**Let the sync finish before an import.** On a machine that has not
+received your confirmation or your rejection yet, an import does not know
+of it and writes the rule as new. When the machines have met, a rule you
+confirmed can then be on trial again.
+
 **What needs you.** Update every machine of the store, the machine that
 writes the human view first: an older release does not read the copies
 (it rejects their product authority and applies nothing), so its pages
@@ -153,7 +314,7 @@ writing machine. The finding ends once both run this release
 and their older digests age out (seven days). Quit and start every host
 process so its sessions write the new way.
 
-Four more actions, with the detail under "After the update" in the entry
+Five more actions, with the detail under "After the update" in the entry
 of this release in [`CHANGELOG.md`](../CHANGELOG.md):
 
 1. Restart a shared MCP server and the pulse watch service too, unless
@@ -164,7 +325,11 @@ of this release in [`CHANGELOG.md`](../CHANGELOG.md):
    install could open them to other accounts, and the update does not
    close them.
 4. Adjust scripts that read the exit codes of the `state`, `topic`,
-   `payload gc` and freeze commands, or the answer of `brain_pulse`.
+   `payload gc`, `bank-import` and freeze commands, or the answer of
+   `brain_pulse`.
+5. Add `--as-owner` to your own scripts and timers that run one of
+   [the owner's commands](cli-reference.md#the-owners-commands). Without a
+   terminal such a command now exits 1 with `owner-only`.
 
 ## Upgrading to 2.6.4
 
@@ -300,11 +465,11 @@ on a page an earlier version rendered is not read in: it is kept for
 `o2b view recover`, and the page is rendered fresh. Recover such an edit
 and make it again on the new page.
 
-**How to undo.** `o2b brain repair undo --rule <id>` (or `--run <id>`
+**How to undo.** `o2b brain repair undo --rule <id> --as-owner` (or `--run <id>`
 from `o2b brain repair status`) takes back what a store rule wrote. The
 file `obsolete-local-files` moved has no record to undo: copy it back from
 `repairs/attic/<date>/` within fourteen days if you need it. To stop the
-repairs: `o2b brain settings set repairs.off all` on every machine of the
+repairs: `o2b brain settings set repairs.off all --as-owner` on every machine of the
 store, `O2B_REPAIRS_OFF=all` in one environment.
 
 **What needs you.**
@@ -343,7 +508,7 @@ install of an earlier version):
    window, terminal session and background session. A reconnect or a
    resume is not enough.
 2. The first session of the installed version moves the commands on PATH
-   (`o2b`, `o2b-hook`, `vault-log`) to that version: `o2b --version` shows
+   (`o2b`, `o2b-hook`, `o2b-mcp`, `vault-log`) to that version: `o2b --version` shows
    it from then on.
 3. On a machine that runs the pulse board's watch service, run
    `o2b update` once after that session, so the service runs the installed
@@ -372,7 +537,10 @@ install of an earlier version):
    is left as it is with one line; a stopped unit of this store is
    rewritten and started as before. Each such line names `o2b install --target <host> --apply` with
    the right machine config as the way to install the unit for a store on
-   purpose. A unit whose service runs a version newer than the update's,
+   purpose. When the service ran before the update and answers no more
+   after it while the manager does not answer either, the update exits 1,
+   says that the manager did not answer, and names the command that starts
+   the service. A unit whose service runs a version newer than the update's,
    or whose main process is not the service this store's state names, is
    left as it is too.
 4. A machine whose commands on PATH lead to a checkout (a Codex
@@ -417,8 +585,8 @@ commands on PATH, its session start can also point them back at its own
 folder. Quitting those processes is the only protection.
 
 **The commands on PATH follow a launcher.** For a plugin-cache install,
-`~/.local/bin/o2b`, `o2b-hook` and `vault-log` (the `.cmd` files of that
-folder on Windows) now lead to a launcher of the same name in
+`~/.local/bin/o2b`, `o2b-hook`, `o2b-mcp` and `vault-log` (the `.cmd` files
+of that folder on Windows) now lead to a launcher of the same name in
 `open-second-brain/launcher` of the user data folder (`$XDG_DATA_HOME`, by
 default `~/.local/share`, on Linux and macOS; `%LOCALAPPDATA%` on
 Windows). The launcher runs `scripts/<name>` of the version folder its
@@ -719,7 +887,8 @@ optionally configure a decision model for the closed questions. Until
 then, doctor reports `dream-agent-unset`, `dream-questions-waiting` or
 `dream-queue-no-executor`, and `o2b dream queue` shows what waits and why.
 Model-written text is applied by the next pass by default; set
-`dream.apply_drafts` to `review` to approve it first. See
+`dream.apply_drafts` to `review` to approve it first, with `--as-owner`
+outside your own terminal. See
 [dream.md](dream.md).
 
 ### 5. Dream starts by itself
@@ -873,8 +1042,8 @@ for Codex, and included in the Grok hook install; flag off keeps its stdout
 byte-identical to an install without it.
 To turn the brief off, set `counterparty_brief_enabled: "false"` or clear the
 trigger list; per-hook detail lives in `hooks/README.md`. One limit stated
-plainly, the same one `brain_context_pack` already carries: a readable page
-may name a private page, and no per-page gate rewrites prose.
+plainly: a readable page may name a private page in its own words, and they
+are not rewritten.
 
 **`brain_context_pack` gains an opt-in `entity_facts` section, off by
 default.** With `entity_facts_context_pack: "true"` in the machine-local main
@@ -938,21 +1107,20 @@ Nothing below needs a migration step. Every new surface in this release
   rather than left to be discovered at the terminal.
 
 **The first `o2b install --check --target opencode` after the host
-writes an `mcp.servers` object reports `drift`, and the first re-apply
-is refused.** OpenCode V2 hosts read the native `mcp.servers` config
+writes an `mcp.servers` object reports `drift`.** OpenCode V2 hosts read the native `mcp.servers` config
 shape, and the opencode adapter now registers there when that object
 exists instead of always writing the legacy top-level `mcp` key. An
 install that never sees an `mcp.servers` object is unaffected - the
 legacy shape stays byte for byte what earlier releases wrote. When the
 host (or the operator) adds the object to a config this integration
 previously owned, verification - which works by re-construction - no
-longer reproduces what is on disk, so the check drifts once; and the
-first apply after that is refused by the hand-edited-file guard rather
-than silently overwriting a file something else just changed. **Fix:**
-`o2b install --target opencode --apply --force` (or `o2b update
---force`). The forced re-apply registers the two servers under
-`mcp.servers` and removes the shadowed legacy copies of its own two
-keys from the top-level block; user-authored config is never touched.
+longer reproduces what is on disk, so the check drifts once. **Fix:**
+`o2b install --target opencode --apply --yes` (or `o2b update`). Add
+`--force` only when it says that you changed our entries by hand: it
+writes them again over your change. The re-apply registers the two
+servers under `mcp.servers` and removes the shadowed legacy copies of
+its own two keys from the top-level block; user-authored config is never
+touched.
 Details in [`install/opencode.md`](../install/opencode.md#config-shape-since-v1830).
 
 ## Upgrading to 1.76.0
@@ -991,10 +1159,12 @@ embedding_price_usd_per_mtok: 0
 lane, and recall feedback on such a search no longer moves the learned
 weights.
 
-**Declare the input window of an uncurated model.** A query longer than
-the model's input window is now cut to it before the embed and the trail
-records `semantic-query-truncated`. For a model the curated table does
-not list the window is unknown and nothing is cut; set
+**Declare the input window of an uncurated model.** Of a query longer
+than the model's input window, and of any query of 500 characters or more,
+the last question is embedded, else the last sentence, else the end
+(`semantic-query-shortened`). A part that is still longer than the window is
+cut to it (`semantic-query-truncated`). For a model the curated table does
+not list the window is unknown and nothing is cut to it; set
 `embedding_input_window_tokens` to the model's window (in its own
 tokens) so long queries are cut and disclosed instead of truncated or
 refused silently by the server. The key is refused for the `local`
@@ -1583,7 +1753,10 @@ used to serve the full tool surface. **Fix:** correct the profile name.
 default: each row lands `unconfirmed`, unpinned, at low confidence, on a
 fresh trial window dated from the restore, including a row the bundle
 already marked unconfirmed, and the run names every row it reset. **Fix:**
-for a backup you vouch for, pass `--trusted-restore`.
+for a backup you vouch for, pass `--trusted-restore`, with `--as-owner`
+outside your own terminal. (Releases after 2.6.4
+leave a rule this brain holds as confirmed, in quarantine or pinned, and a
+rule you retired, as they are; see "Upgrading from 2.6.4".)
 
 **OKF import strips machinery frontmatter unless `--trusted`.** The bundle's
 `producer` field no longer decides it. Without `--trusted`, `_status`,
@@ -1822,17 +1995,19 @@ scan `caution` under Hermes 0.23, so their update asks for a confirmation
 
 A Codex marketplace add or upgrade replaces the clone wholesale, so the
 clone arrives without `node_modules`. No step follows: the first `o2b`
-call notices the missing dependency tree and runs
-`bun install --frozen-lockfile` inside the clone once, announced by a
-one-line notice on stderr. If that install cannot run - no network, or a
-clone the launcher cannot write - the launcher exits nonzero and names the
-manual command; running `bun install --frozen-lockfile` inside the clone
-yourself is the fallback. See [`install/codex.md`](../install/codex.md).
+call, tool server or hook notices the missing dependency tree and starts
+one `bun install --frozen-lockfile --production`; everything else that
+starts meanwhile waits for it. If it cannot run - no network, or a clone
+your account may not write to - a command exits nonzero and names what to
+run instead: `bun install --frozen-lockfile` inside the clone, by its
+owner, or `bun add -g open-second-brain` for your account alone. A hook
+goes on without the packages, and for the next five minutes the hooks do
+not wait again. See [`install/codex.md`](../install/codex.md).
 
 You do **not** need to delete or re-create any `~/.local/bin` symlink by hand.
 The hooks of a new host process run the installed version on their own. For
-a plugin-cache install the global `o2b`/`o2b-hook`/`vault-log` entries lead
-to the launcher, whose pointer the first session start of the installed
+a plugin-cache install the global `o2b`/`o2b-hook`/`o2b-mcp`/`vault-log`
+entries lead to the launcher, whose pointer the first session start of the installed
 version moves; entries of an earlier release that still lead into a cache
 folder are moved to the launcher at that start. If you ever want to force
 it explicitly, run it from the installed version's folder:
@@ -1991,7 +2166,7 @@ next session start asks the agent to raise it, in the language it speaks
 with you; without an agent session there is no notice). Nothing asks you a
 question.
 
-To undo: `o2b brain repair undo --run <id>` or `--rule <id>` (with
+To undo: `o2b brain repair undo --run <id> --as-owner` or `--rule <id>` (with
 `--target <target>` for one target; `--dry-run` first names them). What
 those repairs wrote no longer counts, and the rule leaves those targets
 alone from then on. Anything you changed by hand after the repair stays.
@@ -1999,11 +2174,11 @@ A file a rule moved aside has no record to undo: it waits in
 `repairs/attic/<date>/` of the device's state folder for fourteen days,
 and you copy it back by hand.
 
-To stop: `o2b brain settings set repairs.off all` (or the ids of rules,
+To stop: `o2b brain settings set repairs.off all --as-owner` (or the ids of rules,
 separated by commas) stops them on every machine of the store;
 `O2B_REPAIRS_OFF=all` stops them in one environment. `repairs.off` is
 yours: an agent's record of it counts for nothing, `brain_settings`
-refuses it to an agent, and the write gate denies it to an agent's shell.
+refuses it to an agent, and the command refuses a call that is not yours.
 An undo of a run also takes back the same repair another machine made of
 the same target before the two synced.
 
@@ -2021,8 +2196,8 @@ The rules a requirement is held to:
 
 - Only a release writes one (its repair worker, product authority), and
   only you withdraw one: `o2b brain repair withdraw <rule>` ends it on
-  every machine, and no release publishes it again. The write gate denies
-  that command to an agent's shell; no agent tool writes the record.
+  every machine, and no release publishes it again. The command refuses a
+  call that is not yours; no agent tool writes the record.
 - A requirement that no release could have written (another authority or
   writer, a version that does not parse, a minimum version above the
   release that wrote it, a name that is not a record kind) is ignored and
@@ -2056,9 +2231,9 @@ The repairs of the releases since 2.6.3:
 - `rule-subjects-follow-rules` (since 2.6.4): a subject that sits in
   `private` for a rule the shared partition holds is copied to `shared`,
   where the pages read it; see "Upgrading to 2.6.4".
-- `rule-states-follow-rules`: the state of a rule the shared partition
-  holds (retired, confirmed, and when) that sits in `private` is copied to
-  `shared`, where the pages read it; see "Upgrading from 2.6.4".
+- `rule-states-follow-rules` (since 2.7.0): the state of a rule the shared
+  partition holds (retired, confirmed, and when) that sits in `private` is
+  copied to `shared`, where the pages read it; see "Upgrading from 2.6.4".
 - `obsolete-local-files`: `decide-asked.json`, which no release reads any
   more, is moved aside from the device-local folder.
 - `topics-by-project`: topics an earlier release made, and every topic
@@ -2149,12 +2324,18 @@ version — never assume a clean prior state.**
    vault. It must never throw and never block startup - slow work (reindex) runs
    detached in the background. Any new manual-after-upgrade step a future change
    introduces must be folded into `ensureVaultCurrent` so the user never runs it.
+6. **The settings files of the start folder steer nothing.** Every start of our own code hands Bun
+   the flags of `scripts/_bun-precheck.sh` right after `run`, so no `.env`,
+   `bunfig.toml`, `tsconfig.json` or `.npmrc` of the project a host opened is
+   read. Use only flags the lowest supported Bun accepts, in the
+   `--flag=value` form: a refused flag would stop every hook.
 
 These properties are locked by tests; do not weaken them:
 
 - `tests/hooks/o2b-hook.test.ts` — fail-soft + `$CLAUDE_PLUGIN_ROOT`-first resolution.
 - `tests/hooks/hooks-json-shape.test.ts` — every command is version-current, has a PATH fallback, and ends with `exit 0`.
 - `tests/cli/install-cli.test.ts` — idempotent reclaim and conservative self-heal.
+- `tests/scripts/start-folder-flags.test.ts` - every starter carries the same flags, and no file of the start folder reaches a command or a hook.
 - `tests/scripts/launcher-bootstrap.test.ts` — the launchers re-install the
   dependency tree a marketplace replacement removed, degrade to a named
   manual command when the install cannot run, and add nothing when the tree

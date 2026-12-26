@@ -35,8 +35,9 @@ O2B_SCRIPT="$(find "${CODEX_HOME:-$HOME/.codex}/.tmp/marketplaces" -path '*open-
 
 The clone arrives without `node_modules`, and the launcher heals that
 itself: the first time it runs, it notices the missing dependency tree and
-executes `bun install --frozen-lockfile` inside the clone once, announced
-by a one-line notice on stderr. Every later run finds the tree present and
+installs the packages of the lock file once, announced by a one-line
+notice on stderr. A hook or a tool server that starts meanwhile waits for
+the same installation. Every later run finds the tree present and
 boots straight into the CLI. If that install cannot run - no network, or a
 clone the launcher cannot write - the launcher exits nonzero and names the
 manual command instead of dying with a module-not-found trace. Running
@@ -96,7 +97,12 @@ host-qualified identity: it keeps the host segment of your configured
 `agent_name` of `claude-vps-agent` registers as `codex-vps-agent`. That
 makes Codex's Brain writes distinguishable per runtime, and in a shared
 multi-device vault also per device - the same derivation the `grok` and
-`opencode` adapters apply.
+`opencode` adapters apply. With `write_approval.report_settled` on, the
+session-start hook looks for what became of Codex's staged writes under
+that name, so servers registered by hand need the same one. A write the
+`o2b` command stages lies under your configured `agent_name`, also when
+Codex runs the command: a start of Claude Code reports it, and one of
+Codex only when that name is already Codex's own (`codex-<host>-agent`).
 
 ## ChatGPT desktop
 
@@ -263,6 +269,11 @@ once. Set it per session, in the environment both sides see. Use a value
 nobody can guess, such as a UUID: the stamp is an unsalted hash of the
 value and is synced with the record, so a short or predictable value can
 be recovered from it.
+
+A process that must get no memory text in its prompts is started with
+`OPEN_SECOND_BRAIN_PROMPT_MEMORY=deferred`. Name that variable in the same
+`env_vars` list: without it the hooks are silent and the instructions of
+the servers still arrive.
 
 ## Machine-enforce write protection (optional)
 

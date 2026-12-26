@@ -79,14 +79,19 @@ export interface AtomicWriteOptions {
   /**
    * Compare-before-write. When set, the target must still hold exactly these
    * bytes (a string) or still be absent (`null`), checked before the temp
-   * file is made and again right before the rename; otherwise the write
+   * file is made and again right before each attempt at the rename;
+   * otherwise the write
    * throws {@link FileDriftError} and the target is left untouched. An empty
    * string and an absent file are different states. `undefined` (the
    * default) keeps the unconditional overwrite.
    *
-   * The window between the final re-read and `rename(2)` stays open: it is
-   * the same advisory window `skipIfUnchanged` has, and closing it needs an
-   * OS lock that vault sync tools do not honour.
+   * With `null` the finished file is linked into place, so a file made at
+   * any moment before that is never replaced. Where no hard link can be made
+   * the rename takes its place, and a file made between the last look and
+   * that rename is replaced. For a string the window between the
+   * final re-read and `rename(2)` stays open: it is the same advisory window
+   * `skipIfUnchanged` has, and closing it needs an OS lock that vault sync
+   * tools do not honour.
    */
   readonly expectBefore?: string | null;
   /**
@@ -576,15 +581,23 @@ export function atomicWriteFileSync(
       if (owner !== undefined && fstatSync(fd).uid === 0) tryChown(fd, owner.uid, owner.gid);
     },
     (tmpPath) => {
-      // Re-read right before the rename: the temp write and fsync are the
-      // slow part, and an edit that landed during them must not be lost.
-      if (expected !== undefined) assertExpectedBefore(target, expected);
+      if (expected === null) {
+        opts.beforeRename?.();
+        assertExpectedBefore(target, expected);
+        try {
+          if (linkedInto(tmpPath, target)) return;
+        } catch (err) {
+          if (!isFileDrift(err)) throw err;
+          // A name that is a link to nothing counts as absent, and is replaced.
+          assertExpectedBefore(target, expected);
+        }
+      }
       // POSIX `rename(2)` is atomic and clobbers an existing target — that's
       // exactly the "overwrite" semantic we want. No exclusivity guarantee.
       // Windows `MoveFileEx(REPLACE_EXISTING)` is too, once no reader holds
-      // the target; renameWithRetry waits that out, and asks `beforeRename`
-      // again before each attempt.
-      renameWithRetry(tmpPath, target, opts.retry, opts.beforeRename);
+      // the target; the retry waits that out, and looks again before each
+      // attempt.
+      renameOverExpected(tmpPath, target, expected, opts.retry, opts.beforeRename);
     },
     opts.mode ?? accessOf(target) ?? opts.newFileMode ?? 0o644,
     undefined,
@@ -635,15 +648,35 @@ export function atomicCopyFileSync(
     copy,
     (tmpPath) => {
       if (expected === null && linkedInto(tmpPath, target)) return;
-      renameWithRetry(tmpPath, target, {}, () => {
-        if (expected !== undefined) assertExpectedBefore(target, expected);
-      });
+      renameOverExpected(tmpPath, target, expected);
     },
     opts.mode ?? accessOf(target) ?? 0o644,
     undefined,
     opts.exactMode,
   );
   return written.digest("hex");
+}
+
+/**
+ * {@link renameWithRetry} over a target that still holds `expected`. It is
+ * read again right before every attempt: the temp write, the fsync and the
+ * wait of a retry are the slow part, and an edit that landed during them
+ * must not be lost. The read is a part of the attempt, so a Windows sharing
+ * violation it meets is waited out like one of the rename.
+ */
+function renameOverExpected(
+  tmpPath: string,
+  target: string,
+  expected: string | null | undefined,
+  seams: RenameRetrySeams = {},
+  beforeAttempt?: () => void,
+): void {
+  const rename = seams.rename ?? renameSync;
+  const lookAndRename = (from: string, to: string): void => {
+    if (expected !== undefined) assertExpectedBefore(to, expected);
+    rename(from, to);
+  };
+  renameWithRetry(tmpPath, target, { ...seams, rename: lookAndRename }, beforeAttempt);
 }
 
 /**
@@ -1053,6 +1086,157 @@ export interface AtomicCreateExclusiveOptions {
    * settings backups) pass `0o600` explicitly.
    */
   readonly mode?: number;
+}
+
+/** A copy of a file that is about to change could not be made, so nothing was changed. */
+export class HostCopyError extends Error {
+  constructor(file: string, why: string, options?: { readonly cause?: unknown }) {
+    super(`no copy of ${file} could be made (${why}), so it was left as it is`, options);
+    this.name = "HostCopyError";
+  }
+}
+
+/** Names tried for one copy: `<file>.bak.<ms>`, then `-2`, `-3` and so on. */
+const HOST_COPY_ATTEMPTS = 128;
+
+/**
+ * The first name beside `file` that `take` could give what is kept of it.
+ * `take` answers false for a name that is in use, and is never asked to
+ * replace one. An error names `kept`, what the name is for.
+ */
+function keptBeside(file: string, take: (name: string) => boolean, kept = file): string {
+  const base = `${file}.bak.${Date.now()}`;
+  for (let attempt = 1; attempt <= HOST_COPY_ATTEMPTS; attempt += 1) {
+    const name = attempt === 1 ? base : `${base}-${attempt}`;
+    try {
+      if (take(name)) return name;
+    } catch (err) {
+      throw new HostCopyError(kept, (err as Error).message, { cause: err });
+    }
+  }
+  throw new HostCopyError(kept, `${HOST_COPY_ATTEMPTS} names are in use`);
+}
+
+/**
+ * Write `bytes` into a new private file `copy`; false when the name is in
+ * use. Without a hard link, which some file systems lack.
+ */
+function createCopy(copy: string, bytes: Uint8Array): boolean {
+  let fd: number;
+  try {
+    fd = openSync(copy, "wx", PRIVATE_MODE);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === FILE_EXISTS_CODE) return false;
+    throw err;
+  }
+  try {
+    writeAll(fd, bytes);
+    fsyncSync(fd);
+  } catch (err) {
+    closeSync(fd);
+    unlinkWithRetry(copy);
+    throw err;
+  }
+  closeSync(fd);
+  return true;
+}
+
+/** The bytes of `file`, null when there is none. */
+function bytesOf(file: string): Buffer | null {
+  try {
+    return readFileSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+/**
+ * Run `change`, which may change the file of a host at `path`, with the
+ * bytes from before kept in a copy beside it, for a link beside the file it
+ * names. Returns the path of the copy, or null when the bytes stayed equal
+ * and the copy was taken away again. A copy that cannot be made stops the
+ * change.
+ */
+export function withHostCopy(path: string, change: () => void): string | null {
+  const file = linkedFile(path);
+  const before = bytesOf(file);
+  if (before === null) {
+    change();
+    return null;
+  }
+  const copy = keptBeside(file, (kept) => createCopy(kept, before));
+  const unchanged = (): boolean => {
+    try {
+      return bytesOf(file)?.equals(before) === true;
+    } catch {
+      // What cannot be read any more is not what stood there.
+      return false;
+    }
+  };
+  try {
+    change();
+  } catch (err) {
+    // A file another program changed meanwhile was not changed here.
+    if (isFileDrift(err) || unchanged()) {
+      unlinkWithRetry(copy);
+      throw err;
+    }
+    throw new Error(`${(err as Error).message}; ${file} as it was before is kept at ${copy}`, {
+      cause: err,
+    });
+  }
+  if (!unchanged()) return copy;
+  unlinkWithRetry(copy);
+  return null;
+}
+
+/**
+ * Give the file of a host at `path` the text `next`, or remove it for
+ * null, with the bytes from before kept beside it ({@link withHostCopy}).
+ * Returns the path of the copy; null when there was no file, or when it
+ * already holds `next` and nothing was written, or when `path` was a link
+ * and only the link was removed or replaced: the file it names stays as it is.
+ *
+ * `expectBefore` is the text the caller read, as {@link readHostFile} gives
+ * it: empty also stands for no file. Without it whatever is there now is
+ * replaced.
+ */
+export function replaceHostFile(
+  path: string,
+  next: string | null,
+  opts: AtomicWriteOptions = HOST_FILE_WRITE,
+): string | null {
+  const file = opts.followLink === true ? linkedFile(path) : path;
+  const present = bytesOf(file);
+  const read = opts.expectBefore;
+  const expectBefore = read === "" && present === null ? null : read;
+  if (expectBefore !== undefined) assertExpectedBefore(file, expectBefore);
+  if (next === null ? present === null : present?.equals(Buffer.from(next, "utf8")) === true) {
+    return null;
+  }
+  return withHostCopy(file, () => {
+    if (next !== null) {
+      atomicWriteFileSync(file, next, { ...opts, expectBefore });
+      return;
+    }
+    if (expectBefore !== undefined) assertExpectedBefore(file, expectBefore);
+    unlinkWithRetry(path);
+  });
+}
+
+/**
+ * Take what stands at `path`, a folder for one, out of the way of a file of
+ * ours: it gets a name of its own beside it, or beside `place` where a host
+ * reads everything in that folder. The name is returned.
+ */
+export function moveAside(path: string, place = path): string {
+  const take = (name: string): boolean => {
+    if (lstatSync(name, { throwIfNoEntry: false }) !== undefined) return false;
+    renameWithRetry(path, name);
+    return true;
+  };
+  return keptBeside(place, take, path);
 }
 
 /** The longest file name common file systems take, in bytes. */

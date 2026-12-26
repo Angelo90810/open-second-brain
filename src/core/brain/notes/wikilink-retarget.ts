@@ -4,7 +4,7 @@
  * note lifecycle, the page merge and the retire paths share it.
  */
 
-import { STORE_VAULT_DIR } from "../../fs/index.ts";
+import { STORE_VAULT_DIR, inCoreFolder } from "../../fs/index.ts";
 import {
   existsSync,
   readFileSync,
@@ -21,6 +21,7 @@ import { formatFrontmatter, parseFrontmatterText } from "../../vault.ts";
 import { requirePolicyOperations } from "../../paths/index.ts";
 import type { VaultScopeRules } from "../policy/index.ts";
 import type { WikilinkRetargetPolicy, WikilinkWalkPolicy } from "./note-walk.ts";
+import { withNoteLock } from "../../store/local-lock.ts";
 import { isStoreOnly } from "../../store/store-only.ts";
 import { BRAIN_ROOT_REL } from "../paths.ts";
 import { codeRegions } from "../wikilink.ts";
@@ -196,8 +197,9 @@ export function requireRetargetOperations(policy: unknown, consumer: string): vo
  * These duplicate entries in `DEFAULT_VAULT_IGNORE_PATHS` on purpose: an
  * operator who declares `vault.ignore_paths` REPLACES that default list
  * rather than extending it, so a vault that excludes `Private` would
- * otherwise start walking `.git`. The vault scope below is the policy;
- * this set is the floor under it.
+ * otherwise start walking `.trash`. The vault scope below is the policy;
+ * this set is the floor under it. The folders of the fixed core are judged
+ * by their real place in the walk below.
  */
 const RETARGET_SKIP_DIRS: ReadonlySet<string> = new Set([
   STORE_VAULT_DIR,
@@ -337,6 +339,10 @@ function markdownFilesUnder(
   const out: WalkedFile[] = [];
   const stack: WalkedFile[] = [{ abs: dir, rel: relOf(vault, dir) }];
   const walkedDirs = new Set<string>();
+  // A page of the fixed core is neither read nor rewritten, by whatever
+  // link or spelling the walk came to it.
+  const vaultReal = realpathOrNull(vault) ?? vault;
+  const liesInCore = (real: string): boolean => inCoreFolder(relOf(vaultReal, real));
   const dirReal = realpathOrNull(dir);
   if (dirReal !== null) walkedDirs.add(dirReal);
   while (stack.length > 0) {
@@ -374,7 +380,7 @@ function markdownFilesUnder(
         if (RETARGET_SKIP_DIRS.has(entry.name)) continue;
         if (!policy.mayDescend(rel, rules)) continue;
         const real = realpathOrNull(abs);
-        if (real === null || walkedDirs.has(real)) continue;
+        if (real === null || liesInCore(real) || walkedDirs.has(real)) continue;
         walkedDirs.add(real);
         stack.push({ abs, rel });
         continue;
@@ -382,6 +388,10 @@ function markdownFilesUnder(
       if (!info.isFile()) continue;
       if (!entry.name.endsWith(".md")) continue;
       if (!policy.matchScope(rel, rules).inScope) continue;
+      if (entry.isSymbolicLink()) {
+        const real = realpathOrNull(abs);
+        if (real === null || liesInCore(real)) continue;
+      }
       out.push({ abs, rel });
     }
   }
@@ -547,9 +557,20 @@ export function retargetWikilinks(
       .join("");
     if (next === raw) continue;
     try {
-      atomicWriteFileSync(file.abs, next);
-      rewritten.push(file.rel);
+      const wrote = withNoteLock(file.abs, () => {
+        // The walk may have read this note long ago; text another writer
+        // gave it since then is kept, and its links are rewritten too.
+        const held = readFileSync(file.abs, "utf8");
+        const text = held === raw ? next : rewriteText(held);
+        if (text === null || text === held) return false;
+        return atomicWriteFileSync(file.abs, text, { expectBefore: held });
+      });
+      if (wrote) rewritten.push(file.rel);
     } catch (err) {
+      // Gone since the walk read it: it links to nothing any more.
+      if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT" && !existsSync(file.abs)) {
+        continue;
+      }
       failed.push({ path: file.rel, reason: err instanceof Error ? err.message : String(err) });
     }
   }

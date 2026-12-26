@@ -36,6 +36,8 @@ import {
   ScaffoldStubError,
   WriteBatchError,
   PENDING_STAGE_CONFLICT_CODE,
+  PRIVATE_PARTS_HELD_CODE,
+  PrivatePartsHeldError,
   DREAM_NOT_OWNER_CODE,
   DREAM_REPLAY_BEHIND_CODE,
   StorageCapacityError,
@@ -152,12 +154,18 @@ export const TOOL_ERROR_CODE = Object.freeze({
   sessionIdRequired: "session_id_required",
   /** An argument the tool's input schema does not declare. */
   unknownArgument: "unknown_argument",
+  /** A call that writes, made with a token that may only read. */
+  tokenReadOnly: "token_read_only",
   /** A Brain artifact file could not be parsed (`BrainParseError`). */
   brainArtifactUnparseable: "brain_artifact_unparseable",
   /** An argument that belongs to another action of the same tool. */
   argumentForbidden: "argument_forbidden",
   /** A strict distillation refused a quoted span it could not verify. */
   quoteUnverified: "quote_unverified",
+  /** An ingest says it read fewer lines than the source has. */
+  sourceReadShort: "source_read_short",
+  /** An ingest gives a count for a source whose lines cannot be counted. */
+  sourceNotCountable: "source_not_countable",
   /**
    * A store-only write did not land (`StoreWriteError`, design D14 item
    * 1); the payload names its reason and remedy ({@link ToolErrorDetail}).
@@ -216,8 +224,10 @@ const WRITE_BATCH_CODES = exhaustiveMembers<WriteBatchErrorCode>()([
   "target_missing",
   "target_unreadable",
   "target_changed",
+  "note_busy",
   "target_frontmatter_lossy",
   "blank_overwrite_refused",
+  PRIVATE_PARTS_HELD_CODE,
   "reserved_frontmatter_key",
   "owner_write_refused",
   "duplicate_target",
@@ -247,6 +257,7 @@ const NOTE_LIFECYCLE_CODES = exhaustiveMembers<NoteLifecycleErrorCode>()([
   "destination_forbidden",
   "reference_scan_incomplete",
   "destination_occupied",
+  "note_busy",
   "destination_unchanged",
   "destination_inside_source",
   "move_set_empty",
@@ -491,6 +502,7 @@ const CLASSIFICATION: ReadonlyArray<ClassificationRule> = Object.freeze([
   carried(SearchError),
   carried(ResponseShapeError),
   carried(ResponseCheckError),
+  carried(PrivatePartsHeldError),
   carried(VaultAdapterRequiredError),
   carried(VaultBindingMismatchError),
   // Carries the mismatch's code on purpose (see its class): the message

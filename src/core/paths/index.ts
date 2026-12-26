@@ -43,6 +43,8 @@ export type { HarnessId } from "./harness.ts";
 export {
   INSTALL_TARGET_ID,
   INSTALL_TARGET_IDS,
+  O2B_KEY_FULL,
+  O2B_KEY_WRITER,
   PLUGIN_HOST_ID,
   PLUGIN_HOST_IDS,
   SETUP_HOST_ID,
@@ -54,9 +56,13 @@ export { FRONTMATTER_KEY_RE, KEY_VALUE_RE, matchFrontmatterBlock } from "./front
 export { normalisePathSegments, pathCovers, resolveNotePath } from "./note-path.ts";
 export type { ResolveNotePathOptions } from "./note-path.ts";
 export {
+  declaresVisibilityUnclearly,
+  judgedFrontmatter,
+  visibilityIsUnclear,
   hasPrivacyDenyMarker,
   hasPrivacyMarkerKey,
   markerDenyTokens,
+  plainVisibilityTokens,
   PRIVACY_DENY_MARKER_VALUES,
   PRIVACY_MARKER_KEYS,
   remoteDenyVisibilityTokens,
@@ -125,11 +131,13 @@ export type {
 } from "./time.ts";
 export {
   APP_DIR_NAME,
+  bunStartFlags,
   cacheBaseDir,
   configBaseDir,
   dataBaseDir,
   decisionModelStateDir,
   describeBaseDir,
+  gitFolderCall,
   isWindows,
   noVaultRootFrom,
   MissingOperationError,
@@ -203,24 +211,48 @@ export type {
   SkillRewriteMode,
 } from "./config-values.ts";
 export {
+  endpointLeavesMachine,
+  isLoopbackAddress,
   isTransportReach,
   MAINTENANCE_LANE_REACH,
   resolvedTransportReach,
   TRANSPORT_REACH,
   TRANSPORT_REACHES,
+  readerRequestRuns,
+  runAsReader,
+  runAsRecorder,
 } from "./transport-reach.ts";
 export type { TransportReach } from "./transport-reach.ts";
 export {
+  BroadRootError,
   VAULT_POINTER_FILE,
   VAULT_POINTER_MAX_BYTES,
+  broadRootOf,
+  broadRootReason,
   findVaultPointer,
+  linkConfigPaths,
+  linkedPointersAbove,
   profilesPath,
+  projectsRegistryPath,
   readProfilesRegistry,
+  readProjectsRegistry,
   readVaultPointer,
+  refuseBroadRoot,
   resolveActiveProfileVault,
   resolvePointerVault,
 } from "./vault-pointer.ts";
-export type { PointerProbe, ProfilesRegistry, VaultPointer } from "./vault-pointer.ts";
+export type {
+  BroadRoot,
+  BroadRootPlace,
+  BroadRootReason,
+  PointerProbe,
+  PointerResolution,
+  ProfilesRegistry,
+  ProjectsRegistry,
+  RootMachine,
+  RootUse,
+  VaultPointer,
+} from "./vault-pointer.ts";
 export { DEVICE_HOOK_AUDIT_DIR, DREAM_OWNER_STATE_DIR, DREAM_PASS_LOCK } from "./device-state.ts";
 export {
   configuredViewTarget,
@@ -288,6 +320,7 @@ export type {
 } from "./board-host.ts";
 
 export {
+  CHECKOUT_FIELDS,
   isRemotelyReadable,
   isVisible,
   normToken,
@@ -518,7 +551,9 @@ export {
   NoteTemplateError,
   NoteTitleResolutionError,
   PENDING_STAGE_CONFLICT_CODE,
+  PRIVATE_PARTS_HELD_CODE,
   PendingStageConflictError,
+  PrivatePartsHeldError,
   ScaffoldStubError,
   WriteBatchError,
 } from "./policy-errors.ts";
@@ -575,7 +610,14 @@ export {
 export {
   AGENT_INSTRUCTION_FILES,
   CANONICAL_WRITEBACK_BLOCK_BODY,
+  CLAUDE_CODE_AGENTS_MIN_VERSION,
+  CLAUDE_CODE_IMPORT_MAX_HOPS,
+  CLAUDE_CODE_INSTRUCTION_FILES,
+  CLAUDE_CODE_INSTRUCTION_PLUGINS,
+  CLAUDE_CODE_MEMORY_FILES,
+  CLAUDE_CODE_MEMORY_MAX_BYTES,
   HOST_INSTRUCTION_PRECEDENCE,
+  claudeCodeImportPaths,
   extractManagedBlock,
   findBlockMarkers,
   hasManagedBlock,
@@ -584,6 +626,8 @@ export {
 } from "./host-memory-facts.ts";
 export type {
   BlockOpts,
+  ClaudeCodeImportBase,
+  ClaudeCodeInstructionFiles,
   HostInstructionName,
   LineMatches,
   ResolvedOpts,
@@ -608,6 +652,7 @@ export {
   DEFAULT_SCAN_IDS,
   ENTITY_QUOTE_VARIANT_COLLISION_CODE,
   GIT_TRACKED_DERIVED_STATE_CODE,
+  STORE_SET_ASIDE_CODE,
   HYGIENE_DETECTOR_IDS,
   LANE_TASKS,
   LINT_CONSOLIDATE_KIND,

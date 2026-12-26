@@ -41,6 +41,9 @@ const WRITE_CALL_RE = new RegExp(
       "atomicCopyFileSync",
       "atomicWriteText",
       "atomicCreateFileSyncExclusive",
+      "replaceHostFile",
+      "withHostCopy",
+      "moveAside",
       "writeFrontmatterAtomic",
       "editPageFrontmatter",
       "writeEditedPage",
@@ -172,6 +175,9 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
   "src/core/brain/notes/inline-rewrite.ts":
     "takes an absolute file path and no vault, so there is no identity to " +
     "assert against. Its only caller, `applyMarkerWritebacks`, is guarded.",
+  "src/core/brain/notes/pending/settlement.ts":
+    "writes no vault file. The small files that name a write an agent staged for review lie in " +
+    "the machine's state root, never synced and never in a vault.",
   "src/core/brain/portability/pointer.ts":
     "writes the project-side pointer that NAMES a vault, outside that vault " +
     "(`assertNotInsideVault`). It cannot be gated on the identity of the store " +
@@ -274,6 +280,8 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "shared managed-block writer over a caller-named instruction file; it builds no vault path and its only writers that can touch a vault, the installer's instruction block and the lessons verb, assert the vault identity before the write or removal.",
   "src/core/integrity/digest.ts":
     "never writes. It opens a file read-only and reads it in chunks to compute its SHA-256 digest.",
+  "src/core/maintenance/dependency-tree.ts":
+    "installs the missing packages of this checkout inside the checkout, a claim file and a staging folder included; no vault is reached.",
   "src/core/maintenance/ensure-current.ts":
     "prepares the automatic migration worker log folder in the device-local folder of all stores outside every vault; the worker log writes stay device-local.",
   "src/core/maintenance/o2b-command.ts":
@@ -446,8 +454,6 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "stamps bundled view definition templates into Brain/bases only from the bootstrap that creates the tree and the vault identity marker; gating it on the marker would refuse the bootstrap.",
   "src/core/vault-adapter/vault-binding.ts":
     "writes the vault binding table in the device-local vault adapter state and renames an unreadable table aside; no vault content is written.",
-  "src/core/view/auto-render.ts":
-    "writes the view pass heartbeat and device hook audit in the store's device state directory, outside every vault.",
   "src/core/view/default-folder.ts":
     "moves or removes the old default view folder pages outside Brain and writes the default folder notice in device state; view pages are generated and the view folder is refused inside Brain.",
   "src/core/view/page-io.ts":
@@ -456,6 +462,8 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "writes the view page statistics file in the store's device state directory, outside every vault.",
   "src/core/view/pulse-page.ts":
     "writes the generated pulse page in the configured view folder outside Brain while this device holds the view writer role, and writes its failure audit to store device state.",
+  "src/core/view/start-pass.ts":
+    "writes the time of the last view pass in the store's device state directory, outside every vault.",
   "src/core/view/view-records.ts":
     "writes and clears render intent records and view state in the store's device state directory, outside every vault.",
 });
@@ -508,6 +516,7 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
     "its only caller resolved the log directory through `brainDirsForWrite`",
   "src/core/upkeep/maintenance/lease.ts": ASKS_THE_GATE,
   "src/core/brain/notes/inline-rewrite.ts": "its only caller, `applyMarkerWritebacks`, is guarded",
+  "src/core/brain/notes/pending/settlement.ts": "writes only the machine's state root, no vault",
   "src/core/brain/portability/pointer.ts": "writes outside the vault it names",
   "src/core/brain/portability/profiles.ts": "writes the machine config directory, no vault",
   "src/core/brain/portability/recall-sources.ts": "writes the machine config directory, no vault",
@@ -556,6 +565,7 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
   "src/core/install/rules-block.ts":
     "helper writes caller-named rule files; its vault callers assert vault identity, which asks the gate",
   "src/core/integrity/digest.ts": "never writes; its open is read-only",
+  "src/core/maintenance/dependency-tree.ts": "writes only the checkout's own packages, no vault",
   "src/core/maintenance/ensure-current.ts":
     "writes only device-local automatic migration state outside the vault",
   "src/core/maintenance/o2b-command.ts":
@@ -680,13 +690,13 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
     "bootstrap path called only by brain init; it creates the tree and its marker",
   "src/core/vault-adapter/vault-binding.ts":
     "writes only device-local vault binding state outside the vault",
-  "src/core/view/auto-render.ts": "writes only store device state outside the vault",
   "src/core/view/default-folder.ts":
     "writes generated view pages outside Brain and store device state",
   "src/core/view/page-io.ts":
     "writes generated view pages outside Brain; view target is refused inside Brain",
   "src/core/view/page-stats.ts": "writes only store device state outside the vault",
   "src/core/view/pulse-page.ts": "writes generated view page outside Brain and store device state",
+  "src/core/view/start-pass.ts": "writes only store device state outside the vault",
   "src/core/view/view-records.ts": "writes only store device state outside the vault",
 });
 

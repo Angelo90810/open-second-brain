@@ -14,6 +14,9 @@ o2b_shared_forward() {
   local root=$1
   shift
   [[ "${OPEN_SECOND_BRAIN_SHARED_SERVER:-}" == "on" ]] || return 0
+  # A server started only to see whether it answers starts and joins no
+  # shared process (CONNECTION_CHECK_ENV in src/core/runtime/connection-context.ts).
+  [[ "${OPEN_SECOND_BRAIN_CONNECTION_CHECK:-}" != "1" ]] || return 0
   # The shared process itself (the watch service's start, or a start by
   # hand) runs with the runtime's repeating heap timer off
   # (SHARED_GC_TIMER_ENV in src/core/serving/shared-socket.ts), then returns to
@@ -31,7 +34,7 @@ o2b_shared_forward() {
   [[ "${1:-}" == "mcp" ]] || return 0
   # Management verbs, HTTP and probes are not shared (the shared process
   # refuses the dream executor itself, and the forwarder then falls back).
-  case "${2:-}" in token | shared) return 0 ;; esac
+  case "${2:-}" in token | shared | http) return 0 ;; esac
   local word previous=""
   for word in "${@:2}"; do
     case "$word" in

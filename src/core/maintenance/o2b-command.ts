@@ -19,6 +19,7 @@
  * the CLI, which finds Bun on PATH or in `~/.bun/bin`, and `bun` on PATH
  * for any other entry script and on Windows.
  */
+import { bunStartFlags, readerRequestRuns } from "../paths/index.ts";
 import { callerCwd, callerSpawnCwd } from "../runtime/index.ts";
 import { closeSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve, win32 } from "node:path";
@@ -62,14 +63,18 @@ export function currentRuntime(): SelfRuntime {
  * The argv prefix that runs `entry` (an absolute path to a TypeScript
  * entry script of this checkout) as a child of this process. Pure.
  *
- *  - under Bun with an absolute executable: `[execPath, "run", entry]`, or
- *    `[execPath, "run", bootstrap]` when `bootstrap` is given: the
+ *  - under Bun with an absolute executable: `[execPath, "run", ...flags,
+ *    entry]`, or the same with `bootstrap` when that is given: the
  *    checkout's dependency tree is missing (a marketplace replacement
  *    removed `node_modules` while this process ran), and the bootstrap
  *    entry installs it as the launcher would before it runs the CLI;
  *  - otherwise, for the CLI entry on POSIX: the launcher
  *    (`launcher`), which finds Bun on its own;
- *  - otherwise: `["bun", "run", entry]`, the PATH lookup as a last resort.
+ *  - otherwise: `["bun", "run", ...flags, entry]`, the PATH lookup as a last
+ *    resort.
+ *
+ * The flags are `bunStartFlags`: the child runs in the caller's folder, and
+ * the files there do not steer the runtime.
  */
 export function selfCommandFor(
   entry: string,
@@ -79,9 +84,10 @@ export function selfCommandFor(
   bootstrap: string | null = null,
 ): string[] {
   const absolute = (platform === "win32" ? win32 : posix).isAbsolute(runtime.execPath);
-  if (runtime.bun && absolute) return [runtime.execPath, "run", bootstrap ?? entry];
+  const flags = bunStartFlags(REPO_ROOT, platform);
+  if (runtime.bun && absolute) return [runtime.execPath, "run", ...flags, bootstrap ?? entry];
   if (launcher !== null && platform !== "win32") return [launcher];
-  return ["bun", "run", entry];
+  return ["bun", "run", ...flags, entry];
 }
 
 /** The argv prefix that runs the entry script `entry` of this checkout ({@link selfCommandFor}). */
@@ -281,9 +287,8 @@ export function spawnSelfDetached(
   const fd = openStderrLog(opts);
   try {
     const result = Bun.spawnSync({
-      cmd: [process.execPath, "-e", REPARENT_LAUNCHER],
-      // The launcher runs in the root folder, where no project
-      // configuration of the runtime is read; the child runs in this
+      cmd: [process.execPath, ...bunStartFlags(REPO_ROOT, platform), "-e", REPARENT_LAUNCHER],
+      // The launcher runs in the root folder; the child runs in this
       // process's folder, as a direct child would.
       cwd: "/",
       env: {
@@ -359,10 +364,22 @@ export function freshenSpawnOptions(
   return detachedSpawnOptions(env);
 }
 
+/**
+ * The flag that tells a background index run it was started for a request
+ * that may only read: it does the whole run and keeps no record of it (no
+ * metric row, no device id made for one).
+ */
+export const UNRECORDED_FLAG = "--unrecorded";
+
+/** What a background index run started by the work running now is told besides its arguments. */
+export function unrecordedArgs(): ReadonlyArray<string> {
+  return readerRequestRuns() ? [UNRECORDED_FLAG] : [];
+}
+
 /** Start the freshen child for the application arguments `args`. */
 export function spawnFreshenChild(args: ReadonlyArray<string>): void {
   const argv = freshenCommand(
-    [...o2bCommand(), ...args],
+    [...o2bCommand(), ...args, ...unrecordedArgs()],
     (tool) => Bun.which(tool) !== null,
     process.platform,
   );

@@ -48,9 +48,22 @@ every undeclared argument, with a did-you-mean where a declared name is
 close enough by edit distance:
 
 ```
-brain_search: unknown argument 'quiery' (did you mean 'query'?). This
-tool's inputSchema declares the <n> argument names it accepts.
+brain_search: unknown argument 'quiery' (did you mean 'query'?). Send:
+brain_search {"query":"<string>"}
 ```
+
+The message ends with a call to send. It is built from the tool's schema
+and from the names of the refused call: a name the tool knows stays, a
+mistyped one takes the suggested name, and a missing required one is
+added. Every value is a placeholder of its type, such as `"<string>"`,
+`"<true|false>"`, `1` or `"positive|negative"`; no value of the refused call
+is repeated there, so a flag you had switched off has to be set again.
+When such a call would be empty, the message lists the names the tool
+accepts instead (`Arguments: ...`). The same sentence follows the refusal
+of a missing required argument, of a wrong type and of a value outside its
+list, each for the arguments themselves and not for the items of a list or
+the fields of an object. It promises what the schema declares: a tool that needs more in one
+of its operations says so itself.
 
 An argument with no near match is told so rather than pointed at an
 unrelated parameter: `unknown argument 'wombat' (no close match)`.
@@ -69,6 +82,28 @@ the schema-completeness audit in `src/mcp/registry-guard.ts`. Output
 schemas are out of scope for that audit - their vocabulary declares
 union-typed fields with no `type` on purpose, and responses are validated
 against them at request time instead.
+
+### Marks on every tool
+
+Every tool of `tools/list` carries `annotations`, the hints the protocol
+defines for a host that decides which calls need a question first:
+
+- `readOnlyHint` is `true` exactly for a read-classified tool. It changes
+  no content of the brain. The product's own records of a call, its daily
+  upkeep, and a record the caller asks for (`telemetry`, `receipt`) are not
+  counted.
+- `destructiveHint` stands on every write-classified tool. It is `true` when
+  one of the tool's operations can delete or replace content that is not
+  kept readable, and `false` when the tool only adds. `brain_note` and
+  `brain_search` only add; `brain_delete_by_source` deletes.
+- `openWorldHint` is `true` for a tool that can start a program outside the
+  product, such as the agent of a dream, `git` or a command you declared. An
+  embedding endpoint you configured does not count.
+
+A tool has one mark for all its operations, by the strongest one, so a host
+may ask before a harmless call of a tool that can also delete. The marks are
+the same for every caller and give no right: what a token, a profile or a
+frozen vault refuses, it refuses as before.
 
 ### Vault-relative paths are forward-slash on every host
 
@@ -395,6 +430,8 @@ generic tokens:
 | `brain_artifact_unparseable` | a Brain artifact file (a preference or a retired rule, for example) could not be parsed |
 | `argument_forbidden` | `brain_scaffold_stub` was given an argument that belongs to its other action |
 | `quote_unverified` | `brain_distill_source` with `strict_quotes: true` refused the write because a quoted span in a claim did not verify against its source (see "Source distillation" below) |
+| `source_read_short` | `brain_ingest_source` was given a `lines_read` below the length of the file; the message names both numbers, and nothing was stored (see "How much of a source was read" below) |
+| `source_not_countable` | `brain_ingest_source` was given a `lines_read` for a source without lines to count: an address, a path that is not taken for a file of the vault (such as `notes.txt` at its top, see "Source ingest" below), a file that is not there or that the caller may not read, a file that is no text, or one larger than 8 MiB |
 | `store_write_failed` | a write on a machine that writes the brain store only did not land; the payload (`_meta` on a tool result, `error.data` on a JSON-RPC error) also carries `reason` (`no-store`, `no-device`, `root-inside-vault`, `partition-unavailable`, `shared-only`, `store-identity` or `store-error`) and `remedy`, one sentence naming the fix |
 | `vault_unreadable` | the machine cannot tell whether the vault holds a legacy `Brain/` tree, because the vault cannot be examined (its permissions, an I/O error), so the tool neither read nor wrote anything rather than answer from a guessed layout. The server starts on such a vault, answers `initialize` and `tools/list`, and each call reads the vault again, so it answers normally once the vault can be read. On a machine switched to the brain store the brain is in the store: while its vault folder cannot be examined or is gone, each call is served as on a server with no vault (see "Running with no vault"), and only a tool that needs the vault refuses, as a JSON-RPC error with this code in `error.data`, without writing anything or recreating the folder |
 
@@ -410,6 +447,9 @@ through unchanged:
   `migration_in_progress`, the write-binding refusal
   `write-binding-refused`, the reach refusal `caller-supplied-reach`, and
   the owner-scope refusals `foreign-owner` and `unresolved-identity`;
+- the refusal of a writing call of a token that may only read,
+  `token_read_only`, with the `tool` and, where the call names one, the
+  `operation` in `data` (see [Limited tokens](#limited-tokens));
 - the vault adapter's refusals: `vault_required` (a note feature called
   on a machine with no vault) and `vault_binding_mismatch` (a note write
   to a vault that is not the one bound to this machine's brain store; the
@@ -480,7 +520,7 @@ unchanged.
 
 ## Tool Highlights
 
-The full server currently advertises 128 tools; the 18 deprecated predecessor
+The full server currently advertises 131 tools; the 18 deprecated predecessor
 names were removed in 1.0.0 and now answer a precise INVALID_PARAMS tombstone
 (see "Consolidated views and deprecated aliases" below). The table highlights
 the operator-facing core,
@@ -513,8 +553,9 @@ flags for a narrower per-process full server.
 | `brain_brief`               | Brain summary for any window: `view: morning \| daily \| weekly \| monthly \| operator \| digest \| today`. `view=today` embeds the operator dashboard: obligations sorted due-today and overdue first, one-off pledges, open loops, merged recent activity, totals. `view=digest` also snapshots its report under `Brain/reports/` for the run-over-run delta when report snapshots are enabled (skipped below local reach and under an enforced owner scope). | `view`                                         |
 | `brain_analytics`           | Brain analytics for any lens: `view: timeline \| attention_flows \| belief_evolution \| concept_synthesis \| dedup`. `view=attention_flows` seeds its default flow recipe when the vault lacks one; `view=dedup` summarises the persisted exact-hash ingest dedup records into a trend plus a per-source re-ingest ranking; every count is an exact sha-256 drop, never a semantic figure (the semantic detectors nominate merge candidates and never drop). | `view`                                         |
 | `brain_search`              | Vault search with optional structured query lanes, explicit focus hints, time ranges, evidence-pack diagnostics, a selectable recall `profile` (`fast \| balanced \| thorough`), an FTS `match_mode` (`all` \| `any`), a pushed `kind` filter (`page` \| `section`) plus SQL pushdown for the promoted `properties` keys (since v1.80.0), and since v1.82.0 an opt-in iterative recall loop (`iterative`, `iterative_token`, `iterative_payload`) whose surviving coverage gaps pause with a plan the caller answers. Write-classified: it persists activation access events by default and the opt-in reinforce, recall-telemetry and query-demand ledgers under `Brain/search/` - ranking state later searches read back. | `query`                                        |
+| `brain_search_fields`        | Read-only listings over the notes, never over store records. `list: "properties"` gives the frontmatter keys `brain_search` can filter by, each with its types, its values and the number of pages that hold each value (`key` lists every value of one key, `min_count` leaves rare values out); a count equals the pages that filter admits, but a caller on another machine is not told a value inside a `<private>` region of the frontmatter, nor the checkout a handoff records (`workspace_*`), and its count leaves them out. `list: "comments"` gives path, line and text of the closed HTML comments outside code fences (`text` keeps those that hold a text); the first comment of a note that held none shows after the next index run. Keys and values are data of the notes, not instructions; a value over 512 characters is given by its beginning with `cut: true`. Takes the visibility, owner, session and project arguments of `brain_search`; pages by `limit` and `cursor`. CLI: `o2b search properties`, `o2b search comments`. | `list` |
 | `brain_changes`             | Change probe over the brain store (phase 1 trial, active only when a store is in use): returns the record ids added since an optional watermark (`since`; absent starts from the first record), grouped by partition, stream, scope and topic, plus the watermark to pass next (`truncated: true` when `limit` cut the page, `reset: true` when the watermark came from a replaced index, `warnings` when a catch-up failed), so an agent or hook can see what other agents saved without running a search. Read-only; local reach only. | none (`since`, `limit` optional) |
-| `brain_settings`            | Shared brain settings, the ones every machine agrees on, named `<block>.<field>` (`dream.candidate_threshold`, `decision_model.enabled`, `guardrails.derived_fact_synthesis`) or by a scalar key (`primary_agent`): `action: get \| list \| set \| unset`. `view.language` is retired: a value an earlier release stored changes nothing, and `get`, `set` or `unset` of it answers that it is no setting. A `set` value is a scalar or a list of scalars and goes through the same validator the settings file goes through. Once the machine is switched to the brain store, a write is a `setting-set` or `setting-unset` record with agent authority; a value the operator set (`o2b brain settings set`, human authority) is refused with `human_value_in_force`, never written and outvoted, and while a shared settings shard cannot be read (or is gone since this machine read it) an agent's write is refused with `settings_unreadable`. Before the switch it edits the vault's settings file, where a value that differs from the shipped default counts as the operator's and is refused the same way. A setting that holds a safety or privacy boundary (every `integrity` gate, `notes.read_paths`, `vault.ignore_paths` and `vault.include_paths`, `write_binding.path_prefixes`, the `sessions` capture patterns, the promotion thresholds, the instruction-file ceiling and the trust and owner-scope toggles of `guardrails`, the decision-model opt-out `decision_model.enabled`, the permissions document `permissions.document`, the vault map `vault_map.document`) is the operator's alone: an agent's write is refused with `operator_only_setting` in both modes, whether or not the operator set it. A setting of one machine (snapshots, storage, embeddings, decision-model endpoints) is refused with `device_setting` and the machine-config key to set instead. Works on a server with no vault. | `action` (`name` for get/set/unset, `value` for set) |
+| `brain_settings`            | Shared brain settings, the ones every machine agrees on, named `<block>.<field>` (`dream.candidate_threshold`, `decision_model.enabled`, `guardrails.derived_fact_synthesis`) or by a scalar key (`primary_agent`): `action: get \| list \| set \| unset`. `view.language` is retired: a value an earlier release stored changes nothing, and `get`, `set` or `unset` of it answers that it is no setting. A `set` value is a scalar or a list of scalars and goes through the same validator the settings file goes through. Once the machine is switched to the brain store, a write is a `setting-set` or `setting-unset` record with agent authority; a value the operator set (`o2b brain settings set`, human authority) is refused with `human_value_in_force`, never written and outvoted, and while a shared settings shard cannot be read (or is gone since this machine read it) an agent's write is refused with `settings_unreadable`. Before the switch it edits the vault's settings file, where a value that differs from the shipped default counts as the operator's and is refused the same way. A setting that holds a safety or privacy boundary (every `integrity` gate, `notes.read_paths`, `vault.ignore_paths` and `vault.include_paths`, `write_binding.path_prefixes`, the `sessions` capture patterns, the promotion thresholds, the instruction-file ceiling, the trust and owner-scope toggles and the consent to ambient capture (`ambient_writeback`) of `guardrails`, `dream.apply_drafts`, the decision-model opt-out `decision_model.enabled`, the permissions document `permissions.document`, the vault map `vault_map.document`, the `topics` settings, `migration.silent_device_days`, `pulse.project_names`, `pulse.project_order`, `repairs.off`, `rules.strike_limit`) is the operator's alone: an agent's write is refused with `operator_only_setting` in both modes, whether or not the operator set it, and the refusal names the command for the operator, which `o2b` refuses to an agent's shell as well ([the owner's commands](cli-reference.md#the-owners-commands)). A setting of one machine (snapshots, storage, embeddings, decision-model endpoints) is refused with `device_setting` and the machine-config key to set instead. Works on a server with no vault. | `action` (`name` for get/set/unset, `value` for set) |
 | `brain_dream_owner`         | The dream owner: the one device, and the agent on it, that runs live dream passes on this brain (the twin of `o2b dream owner`). `operation: status \| take \| release`. `status` (the default) names the owner's device and agent, whether this device is the owner, the revision, a pending transfer, why this device cannot release the role to it (`release_blocked`, when a file of its coverage cannot be read; `release` is then refused too) and what became of this device's own request; it is served at every reach and names devices and agents, never a host path, and at local reach the owner's device also hands a pending request over. `take` (local reach only) takes the role for `owner_agent`, default the calling agent: on a brain with no owner it adopts it, on the owner's device it changes the agent at once, and on another device it records a request the owner's device releases the next time it looks. `release` (local reach only) gives the role up with no successor. A move carries agent authority and goes through no settings write, so a transfer a person made earlier never blocks it. There is no forced transfer here: that is `o2b dream owner --here --force` on the command line. On a device that is not the owner, `brain_dream` refuses a live pass, a step that writes and the staged `stage`, `apply`, `discard` and `retriage` with `dream_not_owner` before it asks a model or writes anything; dry runs answer everywhere. | `operation`, `owner_agent` for take |
 | `brain_topic`               | Topics (see [topics.md](topics.md)): `action: list \| show \| review` reads (topic heads, one topic with its items and rendered page, proposed merges and quiet topics); `create`, `rename`, `status`, `goal`, `assign`, `unassign`, `merge`, `split`, `link`, `archive` and `undo` record what the user asked; `record` adds the agent's own decision, open question, log entry, milestone, resolution or completion. Every write carries agent authority unless the call passes `authority: "human"` because the user asked for it, which is refused below local reach. A personal topic is private by default. Below local reach a private topic is absent from every answer, and a write that names one is refused as for an unknown id. Never write topic pages with a note tool. | `action` |
 | `brain_pulse`           | The pulse board (see "The pulse board" below): what the agents of each project report to the owner (a `notice` for a significant outcome, which needs no reply and which only the owner ends) and need from the owner (a question, an approval or an action). `op: read` shows the caller's project, every project (`scope: all`) or items by `tokens`; `op: write` replaces the session's work lines and raises, edits, closes, withdraws and reopens items, records an owner's answer by an item's id and renames the project's letters on its own word or relaying the owner's, in one batch of up to 20 changes; every change of an item carries `change_text`, one sentence the owner gets as a notification (with a `spoken_text`, one short sentence for the ear on what changed and what it concerns), and so does a write that changes the session's work lines, as `lines.change_text`. The server stamps the project, agent, device and session; a child session may read and not write. A line `=<token> <text>` from the owner is a reply to that item, `=<token> ?` shows it, and `=<token> ! <text>` in another project's session records the owner's answer there by the item's id. The board has no language of its own: an agent writes every text on it in the language it speaks with the owner, and `owner_language` on a write may name the tag of the language it is written in. | `op` |
@@ -541,7 +582,7 @@ flags for a narrower per-process full server.
 | `brain_pre_compact_extract` | Extract decision/commitment/outcome/rule/open-question records from bounded text into continuity storage.                                      | `session_id`, `turn_start`, `turn_end`, `text` |
 | `brain_hygiene`             | Memory hygiene: `scan` findings (conflicts, dedup, freshness, usefulness; since v1.64.0 `slug-collisions` is default-on — same-stem allocation residue such as `topic.md` beside `topic-2.md` — and `tags` is opt-in, auditing inline body tags only, never frontmatter tags arrays; since v1.67.0 `capture-scope` is default-on and warns when active knowledge rests only on `url-only` sources; the default is the sweep of every registered detector except the opt-in ones), `apply` selected ids, `refresh` stale pages; since v1.81.0 `archive_get` resolves an ingest summary's `source_archive_hash` to its archived bytes under `Brain/.archives/` (local reach only, and the `capture-scope` scan also names a cited source whose archive entry is missing or mismatched). Resolver command comes from `_brain.yaml` only. When `hygiene_digest_enabled` is on in the machine config, the same default-sweep findings are also pushed at turn end as a one-line digest (Stop hook, once per change), so this pull surface doubles as a push channel. With the optional `dedup` decision-model use in enforce, `scan` dedup findings carry an advisory `decision_model` verdict; `apply` never reads it. | `mode`                                         |
 | `brain_tiers`               | Frontmatter tier guard over identity fields: `operation: "check"` lists the hand-edits of identity fields the index post-pass staged; `"restore"` writes the expected value back into the file named by `path` (optionally one `field`) and needs `apply: true`; `"accept"` adopts the hand-edit as the new snapshot baseline. Nothing resolves by itself. CLI: `o2b brain tiers`. | `operation` |
-| `brain_storage`             | Read-only storage report (since v1.85.0): a per-surface byte census measured or refused by name, the growth forecast against the configured `storage.cap_bytes` with its tier (`ok`/`warn`/`critical`, or `unbounded`/`unmeasurable`/`no_forecast`) and the percent and days figures it rests on, and the `storage_usage` sample this invocation records. Below local reach the census is not taken: the answer carries `measured: false` and the reason, no figures. A report, never a gate: a critical tier still answers successfully. | —                                              |
+| `brain_storage`             | Read-only storage report (since v1.85.0): a per-surface byte census measured or refused by name, the growth forecast against the configured `storage.cap_bytes` with its tier (`ok`/`warn`/`critical`, or `unbounded`/`unmeasurable`/`no_forecast`) and the percent and days figures it rests on, and the `storage_usage` sample this invocation records (none for a token that may only read). Below local reach the census is not taken: the answer carries `measured: false` and the reason, no figures. A report, never a gate: a critical tier still answers successfully. | —                                              |
 | `brain_receipts`            | Receipt compaction over the continuity and metrics ledgers (since v1.85.0): `scan` (the default) inventories both ledgers read-only per shard - records, foldable, protected, unparseable, aggregates, bytes; `compact` folds expired records into per-kind, per-month aggregates inside `family:name` shards named from a scan, preview-bound without `apply`, local reach only. `expect` asserts the fold count and aborts without writing on a mismatch; `strict` refuses a guardless confirmed compact. Never touches decision-change receipts, the source archive, or context compaction. | — (`shards` for `compact`) |
 | `brain_anticipatory_context` | Turn-specific context bundle kept warm by lifecycle hooks, keyed by the session's lineage root; reports `cache_state` warm / stale / miss.   | `session_id`                                   |
 | `brain_session_grep`        | Search imported session recall raw turns and deterministic summary nodes; since v1.82.0 `operation: "coverage"` runs the coverage-first thread selection under a `char_budget` instead of a grep.                              | `query`                                        |
@@ -556,6 +597,7 @@ flags for a narrower per-process full server.
 | `brain_session_checkpoint`  | Save a whole session in one idempotent call keyed by `session_id`: its taste `signals`, a `request` / `decisions` / `learnings` / `next_steps` summary, optional `source_turn_ids` and `host`, and an optional `diary` note. A retry with the same content returns `deduped: true` and writes nothing, and one with different content is refused as `payload_mismatch`. An item that needs review comes back in `partial` with `status: "mixed"`, never dropped; a mixed checkpoint does not record the session key, so a corrected retry writes only what is still missing. At local reach its `next_steps` also become To do cards of this machine's board, reported in a `board` field that never changes the status, the key or the summary: `{ "skipped": "local-only" }` below local reach, `{ "skipped": "needs-private" }` without the private partition, `{ "skipped": "capture-off" }` while capture is off, and `{ "skipped": "already-recorded" }` on a retry answered early. | `session_id` |
 | `brain_idea_lineage`        | Read-only provenance tracer: reconstruct how a derived artifact was reached as an observation -> synthesis -> conclusion graph. A `ctn_` id walks the sourceRefs graph; a `pref-`/`ret-` id adapts belief-evolution. Cycle-guarded, depth-bounded; unknown id errors. | `id`                                           |
 | `brain_note_history`        | Decompose a note's git history into recallable episodic phases split on a deterministic commit-time gap (default 72h, language-agnostic). Each phase carries subjects/dates/authors. Missing repo → `available: false`; no commits → zero phases. Read-only. | `path`                                         |
+| `brain_note_links`          | Read-only: the notes linked to a note, or with `to` the shortest chain of links between two notes. Without `to` one row for each linked note, sorted by path, with its `directions` seen from the note asked for (`outgoing`, `incoming` or both), and the `total` of all; `limit` cuts the rows (default 50, at most 200) and not the total. With `to` the answer is `connected`, `hops` and `chain`, where every note but the first has the directions of its link to the note before; a link is followed either way, at most 6 steps, and of several shortest chains the one whose paths come first is given. A note is named by its path, with or without `.md`, or by its file name when only one note has it; a path comes first, so `Plan` means `Plan.md` at the root of the vault also when `a/Plan.md` is there. The links are the ones the search index resolves, so a note written after the last index run is not there yet; a link with a heading (`[[Note#Heading]]`), one with only the file name and `.md` of a note in a folder (`[[Note.md]]`) and a Markdown link relative to its page are not among them. What the caller may not read is not there: it is in no row, total or chain, takes no name from another note, and is refused in the words for an unknown note; below local reach that holds for a link or an alias inside a `<private>` region too, and for a link the page no longer has. | `path` |
 | `schema_inspect`            | Read-only schema inspection for any view: `view: graph \| lint \| stats \| orphans \| explain_type \| active_pack \| packs`.                   | `view` (`token` for `explain_type`)            |
 | `schema_apply_mutations`    | Apply audited, locked schema mutations to the active schema pack: `Brain/_brain.yaml` before the machine is switched to the brain store, the shared `brain.schema.*` settings records after (audited to the store, nothing under `Brain/`). `dry_run: true` previews instead: the pack that would result plus its leaf-level `diff`, no config write, no audit record. The preview runs the same pack validator the apply runs, so a batch that validator rejects raises identically in both. It does NOT cover the two checks that exist only because the apply writes: the vault-identity write guard, and the atomic writer's re-parse of the rendered YAML. A batch that renders to unparseable YAML therefore previews clean and fails on apply. | `mutations` (`dry_run` to preview)             |
 | `brain_watchdog`            | Probe Brain config, required dirs, and search-index health; optionally apply safe directory remediation.                                       | —                                              |
@@ -638,6 +680,32 @@ itself. Per-view parameters keep their old names (for example
 `brain_daily_brief` did, and `brain_analytics` with
 `view: "attention_flows"` defaults `operation` to `list`). The full
 alias-to-replacement table lives in `docs/updating.md`.
+
+`brain_query` reads memories by one of four selectors: `preference` (one
+rule with its evidence), `ids` (1 to 20 ids of preferences, retired rules
+and signals), `topic` or `since`. With `ids` the answer holds `items`, one row for
+each asked id in the asked order, each with what the read of that id alone
+gives. An id that does not exist, is malformed or may not be read by the
+caller gives `{id, found: false}` in its place, and the others are still
+answered. So does a signal the answer for its topic leaves out: one that was
+corrected away, that still waits in `Brain/pending/`, or whose page holds
+another id than its file name. A page that cannot
+be read as a memory adds `reason: "unparseable"`, except under an owner
+scope, where its owner is unknown and the row is a plain miss. Reading by id
+hides nothing for its age, so an expired memory is returned with its
+`expiration_date`.
+
+A call with more than one selector is answered by the first that finds
+something, in the order `preference`, `ids`, `topic`, `since`. The answer
+then holds `selector`, with the `applied` one and the `ignored` ones, each
+with the reason `lower_precedence` or `not_found`. `at` and `show_expired`
+go with `topic`: the entry of an ignored `topic` names them under
+`arguments`, and without a `topic` they are refused. When nothing finds
+anything, the first sent selector in that order answers: a `preference` with
+its refusal, the others with their empty answer and `selector`. A
+`preference` whose page is damaged ends the call with the error of its read,
+and no other selector is tried; under an owner scope its owner is unknown, so
+it counts as not found.
 
 `second_brain_query` accepts `pattern` (string) and `limit` (1–500, default 50).
 `vault_health` accepts `repo` (string) for plugin manifest validation.
@@ -825,7 +893,9 @@ byte-identical.
 `generation_trace_enabled` config and persists only `prompt_hash` plus token
 counts, never the prompt.
 `brain_pre_compact_extract` writes idempotent typed continuity records after
-deterministic media/base64 sanitization. `brain_session_grep`,
+deterministic media/base64 sanitization. The records of one call are written
+together; each keeps its own privacy, and `errors` holds one message for each
+line that was not written. `brain_session_grep`,
 `brain_session_describe`, and `brain_session_expand` inspect the opt-in session
 recall DAG populated by CLI `import-session --recall` or the core API.
 `brain_session_summary` accepts `operation: "write"|"get"|"list"` (write takes
@@ -1114,7 +1184,9 @@ Since 1.79.0 the HTTP transport also answers per-agent credentials. `o2b mcp
 token mint` (or `o2b bootstrap --token`) mints a named token per agent into
 the vault's hash-at-rest store (`.open-second-brain/secrets/mcp-tokens.json`;
 only a sha-256 hash and a non-secret prefix are stored, the material is shown
-exactly once). The mint refuses a placeholder agent name - one the identity
+exactly once). Both, and `limit` and `rotate`, are
+[the owner's commands](cli-reference.md#the-owners-commands): outside your own
+terminal, in a setup script for example, add `--as-owner`. The mint refuses a placeholder agent name - one the identity
 layer treats as absent, a harness's own name among them - with exit 2, the
 refusal `o2b bootstrap --token` gives. A token minted under such a name before
 the refusal existed keeps authenticating: `o2b mcp token list` flags it and
@@ -1142,15 +1214,18 @@ stat, which re-reads the file while that stat is younger than two seconds
 key keeps its launch-time capture. The gate
 `mcp_tokens_required` (device config key or
 `OPEN_SECOND_BRAIN_MCP_TOKENS_REQUIRED`, default `false`) makes the endpoint
-refuse credential-less requests whenever a non-empty token map exists; with
+refuse credential-less requests whenever the token map holds a token, a
+revoked or an ended one included: a server that requires tokens keeps
+requiring one after the last token is revoked; with
 the key absent every credential-less posture - loopback keyless, non-loopback
 keyed - is unchanged, and one corner tightens everywhere: a presented
 credential that matches neither the token map nor the shared key is refused
 with the same generic `401` instead of degrading to anonymous, so a stale or
 forged bearer can never ride the keyless loopback posture. stdio identity
 stays config-derived (one caller per
-process that already owns the process tree). A token mints identity only,
-never reach: tool profiles and the reach ceiling still bind every caller
+process that already owns the process tree). A token carries identity, and
+a limit when it has one (see [Limited tokens](#limited-tokens)), never
+reach: tool profiles and the reach ceiling still bind every caller
 regardless of credential.
 
 That boundary extends to `o2b bootstrap --token`: the registration bootstrap
@@ -1164,6 +1239,164 @@ server (see "One shared brain server" in
 same beside every mint, and
 `o2b bootstrap --remove <target>` tears a provision down again (adapter
 uninstall, token revoked, receipt entry dropped).
+
+### Limited tokens
+
+A token may carry a limit: what it may do, and until when.
+
+```bash
+o2b mcp token mint --agent reviewer --access read --expires 30d
+o2b mcp token limit --name mcp_token_reviewer --access read --expires never
+o2b mcp token limit --name mcp_token_reviewer --access write --expires never
+```
+
+`--access` is `read` or `write`. `--expires` is a number of days (`30d`) or
+hours (`12h`) from now, an ISO instant with its zone, or `never`. `limit`
+changes a token that exists; the part that is not named stays. `--access write --expires never` takes every limit away. A token
+without a limit has full access and no end, as every token minted by an
+earlier release has. `rotate` keeps the limit, `list` shows it. An ended
+token gets a new end with `limit`; a revoked token stays revoked.
+
+**A limit needs `mcp_tokens_required: true`.** Without that setting a server
+on the loopback address that has no shared key also serves a request without
+a credential, so the holder of a limited token would only have to leave it
+out. `mint` and `limit` refuse to set a limit while the setting is off, and
+`list` says so beside a token that has one. A server on the loopback address
+without a shared key that starts with the setting off warns when a token that
+is not revoked has a limit. The server reads the setting when it starts, so
+restart it after a change.
+
+**An end.** From its end on, a token gets the same `401` as an unknown or a
+revoked one.
+
+**Read access.** Every tool call passes one check before anything else sees
+it:
+
+- A tool that only reads runs, unless the call names an argument that asks it
+  for a record, whatever its value, `false` included (`receipt` and
+  `telemetry` of `brain_context_pack` and `brain_pre_compress_pack`,
+  `telemetry` of `brain_query`). A tool that can also write runs only for the
+  operations that are declared as reading, and not when the call names an
+  argument that writes, again whatever its value (`triggers` of
+  `brain_deep_synthesis` and `brain_idea_discovery`, `reinforce` of
+  `brain_search`, `operations` of `brain_pinned_context`). Everything else is
+  refused, and a tool or an operation the check does not know counts as
+  writing.
+- The refusal carries the code `token_read_only` and names the tool and,
+  where the call names one, the operation. A retry gets the same answer
+  until the limit of the token is changed.
+- A call that runs changes no page, no record and no setting; caches that any
+  reader fills, such as the search index, may still fill. It leaves no usage
+  record either, and it never starts the nightly pass. Resources are answered
+  too, and a digest that has no file yet is rendered without making one. While
+  the configuration of the machine holds no installation secret, `vault_path`
+  says so instead of naming the vault, until a call that may write asks for
+  it. The one exception is the count of paid calls to a decision model,
+  because the daily spending limit rests on it; on a machine without a
+  device id that count makes one.
+- Some calls that mostly read are refused because they may write as well,
+  among them `brain_doctor`, `brain_board`, `brain_dream` and the views
+  `morning`, `daily`, `weekly`, `digest` and `operator` of `brain_brief`.
+
+**A change takes hold at the next request**, also on a connection that is
+already open. A call that already runs is not cut off.
+
+**What a limit does not cover.** It binds the holder of a token over HTTP. It
+is no boundary for a stdio server, for the shared process or for the shared
+key: whoever starts those already acts as the user of this machine. Nor does
+it bind a program with a shell of this user, an agent on this machine
+included. `o2b mcp token` refuses to give an agent's call a token or to lift
+a limit, but that holds a mistake, not a program that means to pass as you.
+
+**Older releases.** While any token of the file has a limit, or had one and
+was revoked, the file is written in a new version of its format. A release
+that does not know limits refuses such a file as a whole: it serves none of
+its tokens, and cannot revoke in it, rather than take a limited token for a
+full one. An older release can still widen access in these cases:
+
+- An older release runs the rollback of a store migration itself. It carries
+  revocations over, not limits.
+- A server runs with `mcp_tokens_required` off, on the loopback address.
+- An older copy of the file, from before the limit, is restored or synced
+  over the current one.
+- The limit was written by hand into a file of the old version.
+
+### The HTTP server in the background
+
+`o2b mcp http` runs the HTTP server as a service of your own user, detached
+from the terminal:
+
+```bash
+o2b mcp http start --port 7900
+o2b mcp http status
+o2b mcp http logs --lines 100 --follow
+o2b mcp http restart
+o2b mcp http stop
+```
+
+It works on Linux with a systemd user manager and on macOS with launchd.
+Elsewhere, on Windows among them, every verb exits 2 and names the
+foreground command, `o2b mcp --transport http --port <port>`.
+
+- **`start`** takes `--host`, `--port` (default 7858), `--vault`,
+  `--config`, `--repo`, `--scope`, `--writer-only`, `--tool-profile`,
+  `--allow-tool`, `--disable-tool` and `--max-tools`. It waits until the
+  server listens and prints its process id and address. When the server ends
+  before that, `start` prints the last line it wrote and exits 1. A server
+  that neither listens nor can be stopped is named with its process id, and
+  `o2b mcp http stop` ends it. While one runs, a second `start` starts
+  nothing, names the running server and exits 1.
+- **`stop`** asks the server to end and waits. Requests in flight finish, up
+  to the drain deadline (see [Shutdown and
+  draining](#shutdown-and-draining-since-v1500)); five seconds after it the
+  end is forced. Work the server started in the background, such as a reindex
+  or the nightly pass, goes on, as it does after a server in a terminal. It
+  exits 1 when none ran.
+- **`restart`** stops the server and starts the `o2b` command installed now,
+  with the arguments, folder and variables of the first start. What can be
+  known in advance is checked first: the installed command, the folder, the
+  arguments, the configuration and that its files can be written. When one of
+  them refuses the new start, the running server is left alone. A start that fails later, on a taken port for
+  example, leaves no server; the settings are kept, and the next `restart`
+  uses them.
+- **`status`** shows the process id, the address, the running and the
+  installed version, and `restart needed` when the two differ. A server that
+  runs but has not said that it listens, or whose files are gone, is shown
+  with its process id alone,
+  and `stop` ends it; a start takes up to a minute, so end it only when it
+  stays so. After a crash it says how the server ended. `--json`
+  prints the same as one object. It
+  exits 0 whether or not a server runs, and does not list a server started in
+  a terminal. `o2b doctor` shows the same as `network_mcp`.
+- **`logs`** prints the last 50 lines by default.
+
+**It starts only by this command.** Nothing brings the server up at a login, a boot, after
+a crash or after an update, and no command restarts it for you. On Linux it
+ends with your last login session unless lingering is on
+(`loginctl enable-linger`); `start` says so.
+
+**It holds no secret.** `--api-key` and `OPEN_SECOND_BRAIN_MCP_API_KEY` are
+refused, because the key would lie in the definition of the service. Clients
+use tokens (`o2b mcp token mint`). The environment of your shell is not
+handed on, apart from the variables that say where things lie, `PATH`,
+`O2B_MCP_DRAIN_MS`, `OPEN_SECOND_BRAIN_MCP_TOKENS_REQUIRED` and
+`OPEN_SECOND_BRAIN_MCP_TOOL_PROFILE`. `start` refuses one of them that holds a
+control character. Of `PATH` the absolute folders are used, after the folder
+of the runtime and before the system's, so the server finds the programs your
+shell finds. Put every other setting into the configuration file. The environment of the service manager itself still
+reaches the server.
+
+**An update.** A server that runs keeps its version until you restart it. The
+service runs the installed `o2b` command, not a versioned folder; a command
+inside a plugin or package runner cache is refused, since an update empties
+it (`o2b install-cli` installs one that stays).
+
+**What it leaves.** `~/.local/state/open-second-brain/mcp-http/` (below
+`XDG_STATE_HOME` when that is set) holds `server.json` and `start.json` (what
+the server was started with) while the server runs, and on macOS the
+definition of the agent and `server.log`. `stop` removes all but the log.
+After a failed `restart`, `start.json` stays for the next one.
+`o2b uninstall --apply-local` stops the server and removes the folder. On Linux the log is in the user journal, which keeps its own time.
 
 ## Shutdown and draining (since v1.50.0)
 
@@ -1447,7 +1680,7 @@ its own.
 `native/forward/bin/<platform>/o2b-forward` (source
 `native/forward/o2b-forward.c`, standard C and POSIX only) in place of a
 Bun server when the switch is on, the verb is a stdio `mcp` server (not
-`token`, `shared`, `--transport http`, `--probe` or `--help`) and the binary
+`token`, `shared`, `http`, `--transport http`, `--probe` or `--help`) and the binary
 for the platform exists. A session that carries
 `OPEN_SECOND_BRAIN_SECRETS_PASSPHRASE` runs as a process of its own at
 once, and starts no shared process. Otherwise the forwarder:
@@ -1492,20 +1725,29 @@ once, and starts no shared process. Otherwise the forwarder:
    one) and each answer the server sends.
    When the shared process goes away while the session's input is open
    (a crash, a kill, a drain), every request still in flight is answered
-   at once with a JSON-RPC error (`-32603`, "the shared MCP server stopped
-   while this request ran; ... send it again"), half a line from the
-   broken server is dropped, and the forwarder connects again (starting a
-   process when needed), replays the session's cached `initialize` and
-   `notifications/initialized`, drops the answer to that `initialize`, and
-   goes on. When no shared process can be reached it starts a server of
-   the session's own as its child and replays the same lines to it;
+   at once with a JSON-RPC error (`-32603`). The error says that the
+   request may have been carried out, in full or in part, and asks to check
+   its effect before it is sent again; the forwarder never sends it a
+   second time. Half a line from the broken server is dropped, and the
+   forwarder connects again (starting a process when needed), replays the
+   session's cached `initialize` and `notifications/initialized`, drops the
+   answer to that `initialize`, and goes on. It does so for the first three
+   losses. At the fourth, when no shared process can be reached, and when
+   one welcomes the session and then does not answer the handshake, it
+   starts a server of the session's own as its child, replays the same
+   lines to it and stays with it, with one line on its standard error
+   (`o2b mcp: <reason>; continuing with a server of this session's own`).
+   That server is the ordinary server of a session and takes over none of
+   the duties of the shared process;
 5. ends when its input ends, after the answers still on their way.
 
 Any failure before the session's first byte is read (no folder, no lock,
 no start within the bound, a refused or unanswered hello) replaces the
-forwarder with the old command, `bun run src/cli/main.ts mcp ...`, with
-one line on its standard error naming why. A session never fails to start
-because of the shared process.
+forwarder with the old command, `bun run <flags> src/cli/main.ts mcp ...`,
+with one line on its standard error naming why. A session never fails to
+start because of the shared process. The flags keep the files of the folder
+a session starts in away from Bun, for the shared process as for a session's
+own server (see [Machine-local config](architecture.md#machine-local-config)).
 
 ### What a connection gets
 
@@ -1811,7 +2053,11 @@ answer work of the dream queue (see [dream.md](dream.md)). It is exact:
    text, model, confidence? }` (the queue's answer rules; the agent
    recorded is the worker's name for the command it started, the model is
    what the session states) and `dream_work_finish {}` (releases every
-   lease the session still holds).
+   lease the session still holds). With `dream_agent_batch` above 1 a take
+   answers `{ items, reason }` and an answer call carries a list. The answer
+   of a take is at most 38,000 bytes as it is sent; an item larger than that
+   comes in parts (`part`, `parts`), one per take, and is answered after the
+   last (see [dream.md](dream.md#how-much-one-take-hands-out)).
 2. `resources/list`, `resources/templates/list` and `prompts/list` answer
    empty lists, `resources/read` is refused, and `initialize` advertises
    tools only, with the session's fixed task as its instructions.
@@ -1841,6 +2087,12 @@ brain_brief with view=digest." This is how a host without a session start
 hook learns of it; hosts with a session start hook also show the digest
 once at session start.
 
+With `OPEN_SECOND_BRAIN_PROMPT_MEMORY=deferred` in the environment of the
+connection the answer to `initialize` has no `instructions` at all, and
+nothing it would have announced counts as shown. `tools/list` is the same.
+The hooks read the same variable
+([how it works](how-it-works.md)).
+
 ## Skill surface (since v0.37.0)
 
 `list_skills` returns the agent skills shipped in the plugin's
@@ -1856,6 +2108,14 @@ scorer and returns a char-budgeted block of top matches; it returns
 `enabled: false` with an empty block unless the `skill_auto_attach`
 config key is `"true"`, so default per-turn injection is unchanged. The
 native Hermes provider calls it from `prefetch()` fail-soft.
+
+A line `deprecated: true` or `deprecated: <reason>` in the front matter of a
+`SKILL.md` retires the skill. `skills_attach` no longer offers it, with or
+without the decision model, and it changes the score of no other skill.
+`list_skills` and `get_skill` still return it, with `deprecated` holding
+`true` or the reason; other skills do not carry the field. `false` and an
+empty value retire nothing. A retired copy in the machine's own folder still
+hides the shipped skill of the same name, so neither is offered.
 
 Three properties of that surface come from the offer chain (v1.43.0):
 
@@ -2257,7 +2517,7 @@ same board from a terminal with `o2b brain pulse` (see
    [ <id>, ... ] } ] }`. `id` is the item's immutable id. When an agent in
    a project reads a live (non-archived) item that belongs to another
    project, `owner_command` carries the exact owner command to move it to
-   the caller's project (`o2b brain pulse move <token> <caller letters>`);
+   the caller's project (`o2b brain pulse move <token> <caller letters> --as-owner`);
    items of the caller's own project and archived items omit the field. The items come in the page's
    order (the groups in board order, and in a group the open questions,
    approvals and actions, then the answered items, then the open notices,
@@ -2719,10 +2979,10 @@ index) and `field` names the property; `board` carries the caller's compact
 listing when the board was readable so the agent can retry on the current
 board. A refusal whose way out is an owner's command names the exact
 command to hand over in `owner_command` and repeats the same command at
-the end of `message` (`owner-ends-notice`: `o2b brain pulse done <token>`,
+the end of `message` (`owner-ends-notice`: `o2b brain pulse done <token> --as-owner`,
 also naming the web page's seen control; `other-project`:
-`o2b brain pulse move <token> <caller letters>`, beside the `!` reply rule;
-`adoption`: `o2b brain pulse adopt <key> <project>`; quote or clear
+`o2b brain pulse move <token> <caller letters> --as-owner`, beside the `!` reply rule;
+`adoption`: `o2b brain pulse adopt <key> <project> --as-owner`; quote or clear
 refusals on `name` or `rename`: `o2b brain pulse name ...` or
 `o2b brain pulse rename ...`). A refusal with no owner's way out has no
 `owner_command` field. A refusal for a spelling that names several items
@@ -2806,7 +3066,8 @@ from the device id, the session when the host exposes one. The project is,
 in this order:
 
 1. the linked project: the folder holding the nearest `.o2b-vault.json`
-   that names the serving vault (a folder that is no repository too);
+   that names the serving vault, where this machine made the link
+   (a folder that is no repository too);
 2. the repository: its root folder, and for a linked worktree the main
    repository, found by reading files (no `git` process).
 
@@ -2839,7 +3100,7 @@ projects it names first, in its order, then the others in their order of
 first appearance, then "Outside projects" unless named. The setting is
 operator-only: `brain_settings` refuses it to an agent
 (`operator_only_setting`), every reader ignores a record of it that
-another authority wrote, and the write gate denies an agent's shell run
+another authority wrote, and the program and the write gate refuse an agent's shell run
 of `o2b brain pulse order` and of `o2b brain settings set` or `unset` of
 `pulse.project_order`.
 
@@ -2886,7 +3147,7 @@ item raised under 2.2.0 with that key is open or answered, wherever it is
 shown now, such a write of any shape (changes, lines only, a close only)
 is refused whole, `invalid` naming `adoption`, with a text in the board
 language that names the counts and the owner's command
-`o2b brain pulse adopt <key> <project>` (or `adopt <key> q`); nothing is
+`o2b brain pulse adopt <key> <project> --as-owner` (or `q` for the project); nothing is
 written, the language seed included. Reads are never refused.
 
 An agent may edit, close, withdraw and reopen only the items of its own
@@ -3028,14 +3289,14 @@ rules, all of them rules of the writer:
    the stored date, and no listing shows a deadline for it.
 2. Only the owner ends it. An agent's `close` of a notice whose state is
    not `answered` is refused `owner-ends-notice`: `owner_command` holds
-   `o2b brain pulse done <token>` (and the message ends with it and also
+   `o2b brain pulse done <token> --as-owner` (and the message ends with it and also
    names the seen control on the pulse page). The message tells the agent
    to correct a wrong notice with `edit`, to replace it by raising or
    editing its successor with `replaces`, and notes that an
    answer is recorded only with the owner's own words.
 3. No agent withdraws it. An agent's `withdraw` of a notice that is open
    or answered is refused `owner-ends-notice` with the same `owner_command`
-   (`o2b brain pulse done <token>`) and seen-control guidance: a correction
+   (`o2b brain pulse done <token> --as-owner`) and seen-control guidance: a correction
    by `edit` stays visible until the owner has read it, a replacement uses
    `replaces` on its successor, and a plain withdrawal would remove
    what the owner has not read.
@@ -3107,10 +3368,12 @@ writes by its own rules until it is updated.
 with the owner's: every `o2b` run other than the MCP server and the import
 verbs is an operator's run, and a shared setting written through the CLI is
 the owner's, so the verb keeps that rule, may change any item, and has no
-group rule. Nothing tells the owner's terminal from a command an agent runs
-through its shell tool, and the board adds no guess: an agent writes the
-board with the tool, and the instructions of every scope say that no agent
-runs `o2b brain pulse answer`, `done`, `withdraw`, `reopen`,
+group rule. The program runs a writing subcommand only when something shows
+that the owner makes the call, a terminal of the owner's or the owner's
+statement `--as-owner`, or when the brain is a scratch one
+([The owner's commands](cli-reference.md#the-owners-commands)). An agent
+writes the board with the tool, and the instructions of every scope say
+that no agent runs `o2b brain pulse answer`, `done`, `withdraw`, `reopen`,
 `checkpoint`, `rename`, `name`, `order`, `adopt` or `move`, or `o2b brain
 settings set` or `unset` of `pulse.project_names` or `pulse.project_order`,
 from a shell, nor posts to the pulse page, whose two writes (the order of
@@ -3119,20 +3382,23 @@ the projects and a notice marked seen) carry the owner's authority too.
 When the board needs a change that is the owner's alone (ending a notice,
 moving an item to its project, adopting a group, naming or ordering
 projects), do not stop at saying you cannot: give the owner the exact
-command to type, with the token and the project filled in.
+command to type, with the token and the project filled in. Each works at
+the owner's terminal and behind a session's own shell prefix (in Claude
+Code `! o2b ...`), where a command has no terminal; `--as-owner` is the
+owner's word, never an agent's.
 
 | Owner-only change | Command or control |
 | --- | --- |
-| Answer an item from a terminal | `o2b brain pulse answer <token> <text>` |
-| Close an item or end an unanswered notice | `o2b brain pulse done <token>` (or the seen control on the pulse page) |
-| Withdraw an item | `o2b brain pulse withdraw <token>` |
-| Reopen a closed item | `o2b brain pulse reopen <token> --reason <text>` |
-| Declare a project checkpoint | `o2b brain pulse checkpoint <label> --project <letters\|key>` |
-| Change the token letters of a project other than the agent's own | `o2b brain pulse rename <old> <new>` |
-| Set or clear a project's display name | `o2b brain pulse name <project> <name>` / `o2b brain pulse name <project> --clear` |
-| Set or clear project display order | `o2b brain pulse order <project>...` / `o2b brain pulse order --clear` |
-| Adopt an earlier-version group into a project | `o2b brain pulse adopt <key> <project\|q>` |
-| Move one item to another project (or Outside projects) | `o2b brain pulse move <token> <project\|q>` |
+| Answer an item from a terminal | `o2b brain pulse answer <token> <text> --as-owner` |
+| Close an item or end an unanswered notice | `o2b brain pulse done <token> --as-owner` (or the seen control on the pulse page) |
+| Withdraw an item | `o2b brain pulse withdraw <token> --as-owner` |
+| Reopen a closed item | `o2b brain pulse reopen <token> --reason <text> --as-owner` |
+| Declare a project checkpoint | `o2b brain pulse checkpoint <label> --project <letters\|key> --as-owner` |
+| Change the token letters of a project other than the agent's own | `o2b brain pulse rename <old> <new> --as-owner` |
+| Set or clear a project's display name | `o2b brain pulse name <project> --as-owner -- <name>` / `o2b brain pulse name <project> --clear --as-owner` |
+| Set or clear project display order | `o2b brain pulse order <project>... --as-owner` / `o2b brain pulse order --clear --as-owner` |
+| Adopt an earlier-version group into a project | `o2b brain pulse adopt <key> <project\|q> --as-owner` |
+| Move one item to another project (or Outside projects) | `o2b brain pulse move <token> <project\|q> --as-owner` |
 
 A child session or a subagent reads the board and puts its questions for the
 owner into its report. A process whose environment sets
@@ -3158,36 +3424,39 @@ checks the tool name itself, then denies a `brain_pulse` write when
 the payload marks a subagent (`agent_id`) or the hook's environment sets
 the child role, and a shell command any segment of which runs a writing
 subcommand of the verb, from any agent, the main thread included.
-Segments split on unquoted `;`, `&`, `|` and line ends; subshells,
-groups, command substitutions, keywords such as `then`, launchers such as
-`env`, `nohup` and `sudo`, variable assignments (an empty one included),
-package runners such as `npx`, quoted words and a `bash -c` or `eval`
-inside the command are seen, and an argument array that starts a shell
-with an option cluster holding `c` is read as its script. Reads, the verb
+The gate refuses what is certain: a command of the owner written out in
+the text of the call. Segments split on unquoted `;`, `&`, `|` and line
+ends; subshells, groups, command substitutions, keywords such as `then`,
+launchers such as `env`, `nohup` and `sudo`, variable assignments (an
+empty one included), package runners such as `npx`, quoted words and a
+`bash -c` or `eval` inside the command are seen, and an argument array
+that starts a shell with an option cluster holding `c` is read as its
+script. The program may be computed (`"$O2B" brain pulse done 5`); the
+words of the command itself may not: a call whose words the shell
+computes (`o2b $c`, `"$@"`, a loop over a list) passes the gate, and so
+do a script file, an alias and a shell function, because the program
+reads the exact words and refuses the call by itself. Reads, the verb
 named only as data in an argument (`echo "o2b brain pulse done 5"`)
-and every other command pass with no output. Not seen, and held by the
-instructions: a script file that runs the verb, an alias or a shell
-function, the binary held together with more words of the command in
-one variable or produced with them by one expansion, a computed program
-that ends in the name of another file (`$D/run.sh view accept`), a computed
-program that is a Windows shell, a runtime or launcher the
-matcher does not list, and a verb whose every word is
-computed while the command speaks of it in none of the ways below
-(`"$O" "$V" "$S" page` with values from the environment, a file, an earlier
-command, another variable or a program that makes them, as in `V=$W` and
-`V=$(echo view)`, or a word cut into pieces that each stand in a default
-of their own inside one value, and so a loop that
-reads the words from a list, `while read -r v s; do "$RUN" $v $s page; done
-< list`). Such a row is refused when the command names `o2b`, its entry file, its package, a
-setting of the owner or a word for each place after the binary; when it
-gives the variable in one of those places its word, whole or in pieces
-(`V=view`, a default that is assigned as in `${V:=view}`); when the
-program's variable has `o2b` in its name (`$O2B_BIN`, not `$BIN`); or when a word of it cannot be read with certainty. Denied
-though they may be harmless: a line of a here-document that starts with the
-verb, even as data, and a command too long or nested too deeply to be
-judged in time, with that reason. The answer of a refusal names the words
-that were read as the verb and their line: words of the verb and names of
-variables that are whole words, and no other text of the command.
+and every other command pass with no output. The gate also refuses a
+command that holds the owner's statement `--as-owner` together with the
+name of the product, wherever it stands, so that no agent makes that
+statement in a command; a search for it with `git` or `grep`, a text
+that is only printed, and the body of a here-document that is data
+pass. Denied though they may be harmless: a line of a here-document that
+starts with a written-out command of the owner, even as data, and a
+command too long or nested too deeply to be judged in time, with that
+reason. The answer of a refusal names the words that were read as the
+command and their line, and no other text of the command.
+
+What the two checks hold together, and what they do not: they stop an
+agent's mistake and overreach, not a process of the same user that sets
+out to pass as the owner. Open are an agent that takes `--as-owner` from
+a file or builds it from pieces, one that types into a terminal of its
+own (a host whose agent works in the person's own terminal and gives its
+commands no name of its own included), an older copy of the product,
+which does not check, and a program that writes the files of the store by
+itself. Each such record carries the machine it came from, and the owner
+can answer over it.
 A subagent's start context carries one line telling it not to write the board. Per
 host: Claude Code runs the gate for both cases; the generated Codex hook
 file carries it for `exec_command` and `shell`, though whether Codex
@@ -3306,7 +3575,8 @@ ordered by what an agent must not miss:
    ask rule), `=o2b4 ?` and a bare token, a token that names several items,
    the change text every change carries and what it may not hold, and the
    owner's language on a write. It ends at or before character 4096 in
-   the always-loaded writer scope and follows the task board paragraph in
+   the always-loaded writer scope of a vault without a purpose, at 4239 at
+   most in one with a purpose, and follows the task board paragraph in
    the full and the catalog scope, where the tool repeats each of its
    rules in its own answers and descriptions.
 
@@ -3322,6 +3592,43 @@ Both bounds hold for an agent name of up to 64 characters, and
 `tests/mcp/pulse-instruction-offsets.test.ts` pins them with the named
 list of guarding sentences.
 
+**The purpose of the vault.** A `purpose:` in the front matter of the
+vault's instruction file (`VAULT.md`, or the file that
+`link_graph.vault_instruction_file` names) stands in the instructions of
+every scope, so an agent with several vaults reads what each is for before
+its first call:
+
+```markdown
+---
+purpose: Trips, their costs and what to do better next time
+---
+```
+
+The handshake then holds the paragraph `Vault purpose, in the owner's
+words: "Trips, their costs and what to do better next time"`. The field is
+one line of text: a list and a block of several lines (`>` or `|`) are no
+purpose. White space is joined, control characters and characters that are
+not seen go, a double quotation mark becomes a single one, and
+the text is cut at a word after at most 110 characters. It is a quotation
+from a file, not a rule. The file is read at every handshake; without a
+purpose, and when the file cannot be read, the instructions are the ones of
+a vault without the file; `brain_context` tells a local caller why it could
+not be read. A server that defers its instructions sends no purpose. Below local
+reach a file the caller may not read gives none, a private region is not
+shown, and a path of the host is shown as in the answers of the tools; a
+purpose that holds such a path and characters that are not seen is not sent.
+With `expose_host_paths` paths stay as written.
+
+The paragraph stands right after the guards of the pulse rule, so a host that
+cuts at 2048 characters does not show it. Where `brain_pulse` is withheld it
+keeps its place without those paragraphs before it, and such a host shows it.
+Every guarding sentence still ends at or before character 4096 with a purpose
+of full length. Two things move for that. In the catalog
+scope the heading and the paragraph on substitute workflows stand behind the
+task board. In the writer scope a cut at 4096 can take the last sentences of
+the tail, on the spoken text and `owner_language`, which the schema of
+`brain_pulse` holds as well.
+
 **The shell bridge.** `o2b tool-call brain_pulse` calls the tool with the
 shell's working folder as the caller's folder and the session that
 `OPEN_SECOND_BRAIN_SESSION_ID` names, so a raise run from a project folder
@@ -3336,8 +3643,8 @@ a JSON string with escapes, the flags before or after the tool's name,
 the last `op` kept; inside a Windows shell coarsely, any `op=` value that
 can reach the bridge as `write`, in either order), is `write`, through the
 same command matcher as the owner's verbs (launchers, `env`, shells to a
-depth of three, and the product's own entry file `src/cli/main.ts` run by
-`bun` or `node`); a read through the bridge passes, and a main session's
+depth of three, and an entry file of the product, `src/cli/main.ts` or
+`src/cli/deps-bootstrap.ts`, run by `bun` or `node`); a read through the bridge passes, and a main session's
 call passes. That is the reach of a pre-tool gate, not a guarantee: it
 sees the command an agent types, not what a script file, a wrapper or a
 variable expansion runs. The hard stop for a child session is the
@@ -3608,6 +3915,61 @@ file that starts with the generated line is the page, edited or not. With
 the view folder at the vault root, the note tools refuse `pulse.md`
 and its copies as they refuse the other view pages.
 
+## Two writers of one note
+
+Sessions, tools and commands on one machine may write the same note outside
+`Brain/` at the same time. No other write replaces one that is reported as
+applied, because each writer compares the note with what it read and replaces
+it under one lock of that note. A write that would lose another one is
+refused instead, with nothing of it written. The note tools and batches
+answer with a code, and other writers (labels, attributes, link repairs,
+imports, reverts) say so in their message or name the note in their report:
+
+- `target_changed`: the note changed after the call read it. The call is
+  right to repeat; it then reads the note again.
+- `note_busy`: another writer held the note longer than a write waits for
+  it (five seconds, or `OPEN_SECOND_BRAIN_LOCK_WAIT_MS`). Try again. The
+  lock of a writer that was killed is taken over once it is a minute old.
+  When the clock of the machine was set back meanwhile, the lock is dated
+  in the future, and the note stays refused until the clock has passed that
+  date by a minute.
+
+`brain_note_lifecycle` and `brain_tiers` with `restore` answer `note_busy`
+for a held note as well, and `brain_tiers` answers `target_changed` for one
+that changed meanwhile; a folder action names the note in `move_failures`
+and moves the others. The answers do not say which process holds the note. A
+state folder in which no lock can be made refuses the write by an error of
+its own.
+
+A batch looks at every note before its first write, and holds one note at a
+time. A note that changes, turns busy or takes the name of a new one after
+that stops the batch there:
+`operations_written` says how many operations before it are written, and
+`index` which one was refused. Repeat only the operations from `index` on.
+An I/O error during a write has neither field: its message says from which
+index to repeat, or to repeat none of them. When it says neither, no
+operation was written, and the whole batch may be repeated. When a log line
+was written and only its day page was not, the message counts it as written.
+Once an operation is written, the whole batch sent again, also with the same
+`request_id`, writes it a second time.
+
+A note made under a name that was free is never written over another one that
+took the name meanwhile: a graph import names it, a captured idea is added
+to it, and a revert reports the drift. The one exception is a file system
+without hard links (some network, FAT and exFAT volumes): there the writer
+looks once more right before it puts the file in place, and a note made
+between that look and the write is replaced.
+
+What the lock does not cover:
+
+- A delete takes no lock. One that runs at the same moment can take an
+  applied append with it.
+- The lock holds for the processes that share one state folder. The locks
+  lie there, never in the vault, so they do not reach another machine, a
+  session with a state folder of its own, an editor or a process of an older
+  release: such a program can still save over a note at the moment a tool
+  replaces it, or the other way round.
+
 ## Write-time page lint (since v1.46.0)
 
 The four note-write tools - `brain_create_note`, `brain_update_note`,
@@ -3726,6 +4088,23 @@ Result keys: `distillation_path`, `created`, `claim_count`, `source_hash`
 (absent when the source had no bytes to hash), `trust` (`trusted` or
 `untrusted`), and since v1.67.0 `capture_scope` (always present) and
 `quotes` (present only when at least one claim contains a quoted span).
+`coverage` is present when the source is a file of the vault with marked
+blocks (`^id`).
+
+### What a distillation leaves out
+
+`coverage` says how much of the marked source the claims cite: `blocks`, the
+number of marked blocks, `cited`, `percent` (whole percent, rounded down, so
+100 means all), `uncited`, the first 50 ids no claim cites in the order of the
+source, `uncited_total`, their full number, and `unknown`, the ids a claim
+cites and the source does not hold. A block that is marked twice counts once.
+A source without marked blocks, an address and an excerpt have no `coverage`:
+none is not zero percent. Nothing is written on the page, and an unknown id
+does not refuse the distillation.
+
+The figure and the quote check read the source as the caller is shown it. Below
+local reach a block or a sentence in a `<private>` part is one that does not
+exist.
 
 ### The quote check
 
@@ -3837,6 +4216,80 @@ checked against it. An excerpt is refused with `INVALID_PARAMS`, before
 anything is written, when the source is a file the vault holds (the file
 is the evidence), when it holds no text (only whitespace, control or
 format characters), when it contains NUL, or when it exceeds the cap.
+
+## Source ingest
+
+`brain_ingest_source` keeps one summary page per source under
+`Brain/sources/`. A file of the vault is one source however its path is
+written: `Articles/a.md`, `./Articles/a.md`, `Articles/../Articles/a.md` and
+`[[Articles/a.md]]` lead to the same summary and the same distillation. A page
+an earlier release wrote for `./Articles/a.md` is updated in place. Two
+addresses that differ in a slash or in the part after `#` stay two sources. A
+file at the top of the vault counts as a file of the vault only when it is a
+note (`.md`): `notes.txt` alone could be an address, so it keeps the spelling it
+is given with. So does a file below a top folder with a dot in its name
+(`v1.2/a.md`), which could be a host.
+`brain_search_by_source` and `brain_delete_by_source` compare paths in the same
+way, so any spelling of the path finds what was written under another one.
+
+Text that only has to be found needs no ingest: `brain_create_note` stores it,
+and a Markdown file of the vault that its scope takes in is in the search index
+anyway. A file of another format is not.
+
+A `brain_write_session` that submits or approves a page with
+`kind: brain-source` for a source that has another page of this kind is
+refused with `source-has-page`, and the refusal names that page: cite the
+source from a page of another kind, or open the session on the page that
+exists. The record of the session keeps the refusal without the name of the
+page. A page marked private that the caller may not read is not mentioned and
+refuses nothing; where the store keeps one in its private part, the call is
+refused with the fixed answer that every write gets there, which names no page.
+Two pages of one source from an earlier release stay as they are;
+`brain_hygiene` reports them together.
+
+### How much of a source was read
+
+`lines_read` is the number of lines of the file the agent read before it wrote
+the summary. The length is measured from the file: its line feeds, plus one
+for a last line without one; below local reach it is the text without its
+`<private>` parts, as the caller got it. A smaller number, or 0 for a file with
+a line, is refused with `source_read_short` before anything is stored, so the
+next `brain_ingest_batch_plan` still offers a file that is new or has changed
+since its last ingest. An accepted number stands in the answer and on the page
+as `source_lines_read`; the page leaves it out when it counts the lines of a
+`<private>` part. It is `null` in the answer when the file changed before
+the page was made; after a later change the count stands for the counted bytes
+alone. The next plan offers the file again either way. Without the argument an
+ingest behaves as before, and the page says nothing about it. It is a guard
+against forgetting: a caller that sends a false number is believed.
+
+### When a source was written
+
+`event_time` is the date of the source itself: a day as `YYYY-MM-DD`, or a full
+ISO 8601 time with `Z` or an offset, read as UTC without one. The page keeps it
+as `authored_at` and `valid_from`, a time in UTC, and `created_at` stays the time
+of the ingest. A search hit shows it when it lies after 1970-01-01, and a search
+with `since` and `until` judges the page by it. A value of another form, a day that does not exist and a date in the future
+are refused before anything is stored; a day counts as future until it has begun
+in some time zone. So is a date that is not before a `valid_until` of the page
+that is still ahead; one that has passed is dropped by the ingest, which brings
+the page back. A later ingest without the argument keeps the date, one with another
+date replaces it.
+
+### When a source changes afterwards
+
+The summary page of a file in the vault carries the sha256 of the file as
+`source_content_hash`, as a distillation does, unless the file is private or
+holds a `<private>` part. The page of an HTML, CSV or TSV file carries the
+digest its section was derived from, as before. The `freshness` detector of `brain_hygiene`, part of
+the default scan, compares it with the file: a changed source is reported with
+the page, the source and both digests, a source that is gone as missing. One
+more finding of the level `info` counts the summaries without a digest, which
+the next ingest of the source adds, and the pages it could not check. The scan
+changes nothing, and one scan reads at most 256 MiB of sources. Below local
+reach a file that is or may be private in part is read without counting towards
+that number. The scan then names no digest and says nothing about a source that is private or
+missing.
 
 ## Safety notes
 
@@ -4030,7 +4483,10 @@ format characters), when it contains NUL, or when it exceeds the cap.
 - Since v1.40.0 `brain_session_summary` accepts an optional
   `project_scope`, normalized by the same slug rule as the session axis.
   A digest written without one keeps its existing dedupe key byte for
-  byte, so deduplication of pre-existing digests is unaffected.
+  byte. At local reach a `write` that names none takes the project of the
+  folder the server was started in, as a checkpoint does, and that project
+  is part of its dedupe key: the same content stored earlier without a
+  project is then a digest of its own.
 - Since v1.40.0 `brain_analytics` accepts `view: dedup`, folding the new
   `ingest_dedup` continuity records into a trend. The counts are exact-hash
   drops only; the semantic layers nominate candidates and never drop, so
@@ -4474,7 +4930,9 @@ format characters), when it contains NUL, or when it exceeds the cap.
   `o2b brain orphan-repair`, and an embeddings-health verdict
   (`embeddings-backlog`, `embeddings-census-unrecorded`,
   `embeddings-health-unmeasured`) that is fail-soft: an unrecorded census
-  lands in `uncertain`, never in healthy.
+  lands in `uncertain`, never in healthy. For a caller on this machine,
+  `embedding-text-withheld` counts there the pages whose text is not sent
+  to an embedding provider on another machine; it asks for nothing.
 - Since v1.63.0 `brain_write_batch` accepts an optional string `request_id`
   (at most 256 characters after trimming) that makes a retried batch apply
   once. With it, the result gains `request_id` and `receipt`:
@@ -4612,7 +5070,8 @@ format characters), when it contains NUL, or when it exceeds the cap.
   digest without such a preference or retired record: its line, its
   count and its most-applied entry go, and the pack's top-K walk skips
   it. A remote caller always gets that render, stamped with the file's
-  `generated_at`; a local caller with no owner scope still gets the
+  `generated_at`, or with the time of the call when its token may only
+  read; a local caller with no owner scope still gets the
   file's own bytes. `brain_brief` `view="digest"`, the
   `o2b://digest/latest` resource and the `o2b://lessons` resource do the
   same for the activity and lessons digests: such a record, its rows,
@@ -4733,7 +5192,7 @@ format characters), when it contains NUL, or when it exceeds the cap.
   `view="digest"` and `brain_event_trace`, `brain_claims` (current and
   history), `brain_backlinks` and `o2b://backlinks/{id}`,
   `o2b://log/{date}`, `o2b://topic/{topic}`, `o2b://preference/{id}`,
-  `brain_query` with `since`, `topic` or `preference`, `brain_moc_audit`
+  `brain_query` with any selector, `brain_moc_audit`
   and every `brain_doctor` finding answer at the caller's reach: a record
   is judged under each id it answers to (`pref-` and `ret-`), a log
   entry naming such a record is dropped before any limit or total, and a
@@ -4950,8 +5409,10 @@ format characters), when it contains NUL, or when it exceeds the cap.
   `brain_benchmark` and `brain_tune`) falls back to keyword-only with
   `semantic-cost-unpriced` in its retrieval trail. A query longer than
   the effective embedding input window (`embedding_input_window_tokens`,
-  then the curated model table, then unknown, which cuts nothing) is cut
-  and records `semantic-query-truncated`; when the instruction prefix
+  then the curated model table, then unknown, which cuts nothing) is embedded
+  by a part of it (`semantic-query-shortened`), and a part that still exceeds
+  the window is cut to its end (`semantic-query-truncated`); when the
+  instruction prefix
   alone fills the window, an explicit semantic search and the
   `brain_context_pack` semantic belief order refuse with `INVALID_INPUT`,
   and a hybrid search falls back to keyword-only with
@@ -5015,10 +5476,58 @@ format characters), when it contains NUL, or when it exceeds the cap.
   refuse with the same `no pledge` error an absent slug gets, with the
   archive name left out of a withheld `remove` answer. An intake whose
   `source` names a page the caller cannot read is refused whole, before
-  any write. The family inherits the standing limit `brain_context_pack`
-  already carries: a readable page may name a private page, and no
-  per-page gate rewrites prose - a stored pledge cites bytes its source
-  contained, not a privacy guarantee over every name the source spelled.
+  any write. A stated limit: a readable page may name a private page in
+  its own words, and they are not rewritten - a stored pledge cites bytes
+  its source contained, not a privacy guarantee over every name the source
+  spelled.
+- `brain_context_pack` and `brain_anticipatory_context` leave out, below local reach, what the links
+  on a readable page name when the caller may not read that page: the link
+  and its label give way to `(link withheld)`, for a page that is gone as
+  well, and such a page is no longer listed in `evidence_refs`. A page is
+  found by its path, its name or an alias. A link into the page itself or to
+  a file that is there, a footnote and a link to a page the caller may read
+  stay as written; inside code only a `[[...]]` that names a page the caller
+  may not read gives way.
+  `brain_context_receipts` and the evidence check of
+  `brain_context_pack_outcome` judge a stored receipt when it is read: an
+  item that names such a page is left out, and with it the hash, the
+  length, the budget and the skip count of the whole pack. A name written
+  in another way than by a link stays, and `brain_search` shows the links of a
+  readable page as they are written.
+- `brain_context` answers below local reach without `vault_instruction` when
+  the instruction file is private, when its visibility cannot be told or when
+  it cannot be read; `vault_instruction_error` is not given there for such a
+  file. `lines` counts the text as it is shown.
+- The text of a `<private>...</private>` region of a readable page gives way,
+  below local reach, to `***PRIVATE***` in tool results, resource bodies and
+  refusals. A search row, a card or a chunk that starts or ends inside a region
+  is judged by the page it was cut from, for `global: true` by the page in its
+  own vault; when that page cannot be read, the row has no text. Reports made of
+  links, tags and headings leave out those of a region, and the tag reports of
+  `brain_hygiene` leave out a file that is not UTF-8 text. Limits: a page is still
+  found by the words of its region; text that was marked, changed or taken out
+  since follows at the next index run; and a line that stands both inside and
+  outside a region can be left out in both places.
+- Below local reach these tools do not replace a text that holds a private
+  region: `brain_update_note` and the update of `brain_write_batch` (the body, and a
+  frontmatter value that holds one), an `overwrite` of `brain_write_session`,
+  a second `brain_intention` `set`, `brain_distill_source`,
+  `brain_research_report` or `brain_ingest_source` for the same page, `write`,
+  `clear` and `replace` of `brain_pinned_context`, and `outcome` and `rate` of
+  `brain_decision` for the field they set. `brain_topic` does not replace a
+  title, a description or a goal of a shared topic whose latest version is
+  private. The refusal is `private_parts_held`, or carries the same sentence
+  where a tool has a code of its own, and does not depend on the text that was
+  sent. Appending stays possible. Not covered: `brain_tension` writes its page
+  anew from its own fields, so text added to that page by hand is dropped; a
+  confirmed delete by `brain_note_lifecycle` removes a note as a whole;
+  `brain_topic` still writes a new version of an item it was shown, also when a
+  later version of that item is private; and a `merge` of topics shows the
+  texts of the topic merged into until it is undone. At local reach the same
+  refusal meets a text that has the placeholder where the page has the region,
+  and a private region given to a tool that does not keep one (`write` of
+  `brain_pinned_context`, `outcome` and `rate` of `brain_decision`); pinned text is
+  then changed with `replace` and `append`, which leave the region in place.
 - Since v1.95.0 `brain_status` carries a `store` group stating what the
   snapshot can honestly measure about the memory store: the search writer
   lock's three-state read (`held` / `free` / `unknown` - a state the
@@ -5049,3 +5558,39 @@ format characters), when it contains NUL, or when it exceeds the cap.
   with `note does not exist`, and a change a write of higher authority
   outranks (a human decision beside an agent's tombstone) is refused as
   not applied.
+- `brain_search` says of every hit which section it stands in and when it is
+  from. A row carries `headingPath` and `dates`, a card `heading_path` and
+  `dates`. `filed` is when the page came into the brain, with `filed_source`
+  `created_at`, `file_time` or `record_time`; `authored` is when it was
+  written, `unknown` when nothing states it; `content` is when what it tells
+  of took place, with `content_source` `validity`, `date` or `body`, and is
+  absent when the text states no such date. Below local reach a heading in a
+  private region is left out, and so is a date read from the body of a page
+  with such a region. `brain_search_expand` takes the path of a card as
+  `section` and returns that section with its subsections; a path the note
+  does not have is refused.
+- `brain_search` with `since` lists under `before_window` at most three pages
+  its text search found that are dated before the start, name no end before
+  it and are not among the results, newest first: `path`, `title`, `date`, `source` and, over
+  several vaults, `origin`. They are no results and change none, and the key
+  is absent when there is none. Below local reach a page with a private
+  region is not listed, and no warning about the range names it. The list and
+  the warnings of a dated search name only pages the caller may read.
+- A query of 500 characters or more, or one longer than the effective
+  embedding input window, is embedded by its last question of two words or
+  more, else by its last such sentence, else by its end, while the keyword
+  lane uses the whole query. One single sentence is shortened by the window
+  only, and embedded whole it carries no warning. For a shortened query the
+  answer carries a warning, and the retrieval trail records
+  `semantic-query-shortened` with `queryChars` and `embeddedChars`. Declared
+  `vec` and `hyde` passages are shortened by the window only, which a warning
+  says too.
+- A `skipped` entry of `brain_context_pack` carries `id`, `path`, `tokens`
+  and `reason`. `truncated` is true exactly when an entry was skipped as
+  `over-budget`, and `minimum_budget` then is a `max_tokens` that
+  skips nothing for the budget, and the smallest one unless the tail trim is on. Character limits and the tail trim have their
+  own reasons and do not set it. Below local reach both cover only pages the
+  caller may read.
+- `INDEX_SOURCE_UNREADABLE` says that a rebuild of the index would have lost
+  notes it could not read. The message holds numbers and no path; up to twenty
+  paths are named on the command line of the machine that holds the brain.

@@ -59,6 +59,7 @@ import {
   type ArtifactRefScope,
   artifactRefScope,
   laneRefMatch,
+  memoryPageRel,
   resolveArtifactRef,
   storeLaneEntryAt,
   withReferenceFold,
@@ -71,19 +72,21 @@ import {
   RICH_WIKILINK_RE,
   extractId,
   isBrainArtifactId,
+  maskCodeRegions,
   stripBrainIdPrefix,
   stripWikilinkDecoration,
 } from "../../core/brain/wikilink.ts";
 import { MissingOperationError } from "../../core/paths/index.ts";
-import { memoryRelOf, memorySource } from "../../core/store/read/memory-ids.ts";
+import { memorySource } from "../../core/store/read/memory-ids.ts";
 import { resolveOwnerScopeDelivery } from "../../core/rules/preferences-collect.ts";
 import {
   isPathOwnerVisible,
   isPathReadableAtReach,
   quotedNotesReadable,
+  rewriteShown,
 } from "../../core/sources/provenance/reach-read.ts";
 import type { FrontmatterCache } from "../../core/brain/artifact-ref-view.ts";
-import { listVaultNotePaths } from "../../core/vault.ts";
+import { listVaultFilePaths, type NoteNames, vaultNoteNames } from "../../core/vault.ts";
 import { contextReach, type ServerContext, contextVault } from "../tool-contract.ts";
 
 /** A vault-relative path test bound to one request's reach and owner. */
@@ -226,6 +229,7 @@ export function recordedSources(
   const lookAt = pageLooks(vault, scope);
   const notes = vaultless ? NO_NOTES : notesByName(vault);
   const named = notes.named;
+  const files = vaultless ? NO_FILES : otherFiles(vault);
   const padsWithheld = (text: string): boolean => !notes.padded(text).every(shownAt);
   const formOf = pageForms(vault);
   const vaultName = basename(resolve(vault));
@@ -274,6 +278,10 @@ export function recordedSources(
       const found = named(link.linked ? target.replace(/\.md$/iu, "") : target);
       if (found.length > 0) return found.every(shownAt) ? "page" : "withheld";
     }
+    // `[[#part]]` leads into the page it stands on, unless a note has that very name.
+    if (link.linked && link.targets.every((target) => target === "")) {
+      return link.forms.flatMap(named).every(shownAt) ? "none" : "withheld";
+    }
     // It can only withhold: the note it finds may be another one than was meant.
     const loose = [...link.targets, ...link.forms].flatMap((name) => looseNames(name, vaultName));
     if (!loose.flatMap(named).every(shownAt) || loose.some(padsWithheld)) return "withheld";
@@ -282,7 +290,7 @@ export function recordedSources(
       const places = vaultless ? [name] : placesOf(name);
       return places?.some((rel) => formOf(posixForm(rel), link.linked)) === true;
     });
-    return pageLike ? "gone" : "none";
+    return pageLike && !link.forms.some(files.has) ? "gone" : "none";
   };
   const linkVerdict = (link: SourceLink): Verdict =>
     spellings(link.targets).some(findsPage) ? "page" : unfound(link);
@@ -326,6 +334,87 @@ function remembered(judge: (key: string) => boolean): (key: string) => boolean {
     return answer;
   };
 }
+
+/** What stands in a bundle for a link the reader may not follow. */
+const LINK_WITHHELD = "(link withheld)";
+
+/** `(…)` with up to two levels of parentheses inside, on one line. */
+const DESTINATION = String.raw`(?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*`;
+
+/**
+ * The links and embedded pages of a text: `[[…]]`, `[…](…)` and the line that
+ * defines a `[…]:`. A footnote, `[^…]:`, is text of the page itself.
+ */
+const LINKS_RE = new RegExp(
+  [
+    String.raw`!?\[\[(?:(?!\]\]|\[\[)[^\n])+\]\]`,
+    String.raw`!?\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\((?:\s*<[^<>\n]*>[^()\n]*|${DESTINATION})\)`,
+    String.raw`^ {0,3}\[(?!\^)[^[\]\n]+\]:[ \t]*(?<defined>\S[^\n]*)$`,
+  ].join("|"),
+  "gmu",
+);
+
+/** What a bundle put together for one reader asks about the pages its texts name. */
+export interface ShownLinks {
+  /** The text without the links to a page the reader may not read. */
+  readonly text: (text: string) => string;
+  /** May the reader see what this one reference names? */
+  readonly ref: (ref: string) => boolean;
+}
+
+/** A link in double brackets alone. */
+const DOUBLE_BRACKETS_RE = /!?\[\[(?:(?!\]\]|\[\[)[^\n])+\]\]/gu;
+
+/** A day of the log, as the product names it (`logShardWikilink`). */
+const LOG_DAY_RE = /^Brain\/log\/\d{4}-\d{2}-\d{2}(?:\.[a-z0-9-]+)?(?:\.md)?$/u;
+
+/**
+ * Whether all that a record or a text names here is a day of the log. The day
+ * reserves nothing, since each of its events is judged by what it names, and
+ * whether it has a page must not show. So the link stays in every spelling, and
+ * nothing is asked about the page. An entry that was made from the page of a
+ * day is another matter: {@link recordedRefShown} withholds it with that page.
+ */
+const isLogDay = (ref: string): boolean =>
+  ref.length <= LONGEST_SOURCE &&
+  spelledLinks(ref).every(({ forms }) => forms.some((form) => LOG_DAY_RE.test(posixForm(form))));
+
+/** The address a label is defined as, without its angles and its title. */
+const definedAddress = (defined: string): string =>
+  /^<([^>]*)>/u.exec(defined)?.[1] ?? defined.replace(LAST_TITLE_RE, "").trim();
+
+/**
+ * A link that names a page the reader may not read gives way to one fixed word,
+ * the label included. A link to a page that is gone goes the same way, so the
+ * word does not tell a reserved page from an absent one. Everything else stays
+ * as it was written: a name in a sentence without a link, a link to a page the
+ * reader may read, by any of its names, one into the page itself or to a file
+ * that is there, a footnote, and a label before a remark. Brackets in code are
+ * code, so there only `[[…]]` that names a page held back gives way.
+ */
+export function shownLinks(sources: Pick<RecordedSources, "verdict">): ShownLinks {
+  const verdict = (ref: string): Verdict => (isLogDay(ref) ? "none" : sources.verdict(ref));
+  const shown = (ref: string): boolean => SHOWN.has(verdict(ref));
+  const textOf = (text: string): string => {
+    const code = maskCodeRegions(text, (region) => IN_CODE.repeat(region.length));
+    return text.replace(LINKS_RE, (link, ...rest: unknown[]) => {
+      const { defined } = rest.at(-1) as { defined?: string };
+      if (code[rest.at(-3) as number] === IN_CODE) {
+        return link.replace(DOUBLE_BRACKETS_RE, (inner) =>
+          verdict(inner) === "withheld" ? LINK_WITHHELD : inner,
+        );
+      }
+      if (defined === undefined) return shown(link) ? link : LINK_WITHHELD;
+      // A remark after a label is text with links of its own.
+      if (linkCount(defined) > 0) return link.slice(0, -defined.length) + textOf(defined);
+      return shown(definedAddress(defined)) ? link : LINK_WITHHELD;
+    });
+  };
+  return { ref: shown, text: textOf };
+}
+
+/** What stands for a character of code while the links beside it are read. */
+const IN_CODE = "\0";
 
 /** The id of a signal. */
 const SIGNAL_ID_RE = /^sig-[^/\\]+$/u;
@@ -599,7 +688,7 @@ function pageLooks(vault: string, scope: ArtifactRefScope): (rel: string) => Pag
     if (belowFile(dirname(path))) return "below a file";
     const held =
       !pathIsInside(path, root) ||
-      memoryRelOf(scope.entities(), posix.basename(posixRel(rel), ".md")) === posixRel(rel);
+      memoryPageRel(scope.entities(), posix.basename(posixRel(rel), ".md")) === posixRel(rel);
     return held ? "file" : "gone";
   };
   const look = (rel: string): PageLook => {
@@ -710,14 +799,32 @@ function recordNow(vault: string, target: string, scope: ArtifactRefScope): stri
 }
 
 /** The notes of a vault, asked for by what a source calls them. */
-interface NoteNames {
-  /** By name, or by the end of their path. */
-  readonly named: (name: string) => ReadonlyArray<string>;
+interface SourceNoteNames extends Pick<NoteNames, "named"> {
   /** Those `text` calls by name, or by the end of their path, whatever stands around it. */
   readonly padded: (text: string) => ReadonlyArray<string>;
 }
 
-const NO_NOTES: NoteNames = { named: () => [], padded: () => [] };
+/** The files of a vault that are no notes, such as a picture, by name or by the end of their path. */
+interface OtherFiles {
+  readonly has: (name: string) => boolean;
+}
+
+const NO_FILES: OtherFiles = { has: () => false };
+
+/** Walked once when a name with the ending of such a file is first asked for. */
+function otherFiles(vault: string): OtherFiles {
+  let held: ReadonlyArray<string> | undefined;
+  return {
+    has: (name) => {
+      if (!OTHER_FILE_RE.test(name) || NOTE_FILE_RE.test(name)) return false;
+      held ??= listVaultFilePaths(vault).map((rel) => `/${rel.normalize("NFC").toLowerCase()}`);
+      const asked = `/${posixForm(name).normalize("NFC").toLowerCase()}`;
+      return held.some((path) => path.endsWith(asked));
+    },
+  };
+}
+
+const NO_NOTES: SourceNoteNames = { named: () => [], padded: () => [] };
 
 /** A name as {@link wears} compares it: without the case and what nobody sees. */
 const plainName = (name: string): string =>
@@ -759,41 +866,26 @@ function readingsOf(part: string): ReadonlyArray<string> {
   return readings;
 }
 
-/** The notes of a vault by name, whatever the case; walked once when a name is first asked for. */
-function notesByName(vault: string): NoteNames {
-  const key = (name: string): string => name.normalize("NFC").toLowerCase();
-  let index: Map<string, string[]> | undefined;
-  /** The same notes by their name from its first letter or digit to its last. */
-  const byCore = new Map<string, string[]>();
-  const pathKey = new Map<string, string>();
-  const walked = (): Map<string, string[]> => {
-    if (index === undefined) {
-      index = new Map();
-      for (const path of listVaultNotePaths(vault, { skipFiles: [] })) {
-        const rel = posixRel(path);
-        const stem = key(posix.basename(rel).replace(/\.md$/iu, ""));
-        const held = index.get(stem);
-        pathKey.set(rel, `/${key(rel)}`);
-        if (held === undefined) index.set(stem, [rel]);
-        else held.push(rel);
-        const core = trimmed(plainName(stem), AROUND_NAME_RE);
-        const alike = byCore.get(core);
-        if (alike === undefined) byCore.set(core, [rel]);
-        else alike.push(rel);
-      }
+/** The notes of a vault by name and alias ({@link vaultNoteNames}), and through padding. */
+function notesByName(vault: string): SourceNoteNames {
+  const { paths, named } = vaultNoteNames(vault);
+  /** The notes by their name from its first letter or digit to its last. */
+  let byCore: Map<string, string[]> | undefined;
+  const cores = (): Map<string, string[]> => {
+    if (byCore !== undefined) return byCore;
+    byCore = new Map();
+    for (const rel of paths()) {
+      const stem = posix.basename(rel).replace(/\.md$/iu, "");
+      const core = trimmed(plainName(stem), AROUND_NAME_RE);
+      const alike = byCore.get(core);
+      if (alike === undefined) byCore.set(core, [rel]);
+      else alike.push(rel);
     }
-    return index;
-  };
-  const named = (name: string): ReadonlyArray<string> => {
-    const held = walked().get(key(name.slice(name.lastIndexOf("/") + 1))) ?? [];
-    if (held.length === 0 || !name.includes("/")) return held;
-    const asked = `/${key(name)}.md`;
-    return held.filter((rel) => pathKey.get(rel)!.endsWith(asked));
+    return byCore;
   };
   const padded = (text: string): ReadonlyArray<string> => {
     const seen = text.replace(UNSEEN_RE, "");
     if (trimmed(seen, AROUND_NAME_RE).length > LONGEST_SOURCE) return [];
-    walked();
     const all = seen.split("/");
     const isNamed = (part: string): boolean => NAMED_RE.test(part);
     const last = all.findLastIndex(isNamed);
@@ -804,7 +896,7 @@ function notesByName(vault: string): NoteNames {
       .toReversed()
       .map(readingsOf);
     const wearing = (core: string, asked: ReadonlyArray<ReadonlyArray<string>>) =>
-      (byCore.get(core) ?? []).filter((rel) => {
+      (cores().get(core) ?? []).filter((rel) => {
         const parts = plainName(rel.replace(/\.md$/iu, "")).split("/").toReversed();
         return asked.every((readings, at) => {
           const part = parts[at];
@@ -814,8 +906,8 @@ function notesByName(vault: string): NoteNames {
     // The marks after the path are padding of it, or hold a name of marks alone.
     const rest = all.slice(last + 1).join("/");
     const marks = rest.length > LONGEST_SOURCE ? rest.toLowerCase() : plainName(rest);
-    const cores = new Set(path[0]?.map((reading) => trimmed(reading, AROUND_NAME_RE)));
-    return [...cores]
+    const asked = new Set(path[0]?.map((reading) => trimmed(reading, AROUND_NAME_RE)));
+    return [...asked]
       .flatMap((core) => wearing(core, path))
       .concat(wearing("", [[marks], ...path]));
   };
@@ -1030,7 +1122,9 @@ export function readableAtContextReachOrUndefined(
     scope,
     vault,
     configPath,
-    (meta) => asksQuotes || quotedNotesReadable(vault, meta, reach, cache),
+    (meta) =>
+      (reach === TRANSPORT_REACH.local || rewriteShown(vault, meta)) &&
+      (asksQuotes || quotedNotesReadable(vault, meta, reach, cache)),
   );
   return (rel) => {
     const path = resolve(root, rel);
@@ -1120,7 +1214,9 @@ function vaultlessReadable(
     scope,
     root,
     configPath,
-    (meta) => asksQuotes || quotedNotesReadable(null, meta, reach, cache),
+    (meta) =>
+      (reach === TRANSPORT_REACH.local || rewriteShown(null, meta)) &&
+      (asksQuotes || quotedNotesReadable(null, meta, reach, cache)),
   );
   return (rel) => {
     // A path that leaves the stand-in root names no record, and is
@@ -1142,7 +1238,7 @@ function vaultlessReadable(
  * `visibility:` and owner rules the vault check applies to a page's
  * frontmatter, read from the record's fields, and - below local reach -
  * the partition the store holds the entry in and, for a tension, the notes
- * it quotes (`quotedReadable`). An entry the store holds in
+ * it quotes, for a staged rewrite the skill it replaces (`quotedReadable`). An entry the store holds in
  * `private` is withheld whatever its fields say, so a caller below local
  * reach sees the same entry the reference view withholds. Only called once
  * the request withholds something (remote reach, or the ownership gate

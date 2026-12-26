@@ -53,13 +53,15 @@ import { MCP_PREVIEW_BUDGET } from "../preview-budget.ts";
 import { COUNT_GUARD_WIRE_CODE, TOOL_ERROR_CODE } from "../tool-error-codes.ts";
 import type { ServerContext, ToolDefinition } from "../tool-contract.ts";
 import { coerceBoolOptional, coerceStr, unknownOperationError } from "../coerce.ts";
+import { rpcCodeFor } from "./notes-shared.ts";
 import { coerceNonNegativeInteger, readCountGuardArgs } from "./shared.ts";
+import { refWithheld } from "./reach-events.ts";
 import { readableAtContextReachOrUndefined } from "./reach-readable.ts";
 import { cursorOffsetArg, CURSOR_SCHEMA } from "./pagination.ts";
 import { restrictToOwner } from "../../core/runtime/index.ts";
 import { processDirsEnv } from "../../core/runtime/index.ts";
 import { withDestructiveSnapshot } from "../../core/snapshots/snapshot-gate.ts";
-import { traceNoteDerivations } from "../../core/sources/source-cleanup.ts";
+import { removeDerivedPage, traceNoteDerivations } from "../../core/sources/source-cleanup.ts";
 
 const TOOL = "brain_note_lifecycle";
 
@@ -285,6 +287,7 @@ async function toolBrainNoteLifecycle(
             configPath: ctx.configPath ?? defaultConfigPath(),
           }),
         traceNoteDerivations,
+        removeDerived: removeDerivedPage,
       },
     );
     return renderResult(res);
@@ -294,7 +297,10 @@ async function toolBrainNoteLifecycle(
     // carries the number it measured, because "you said 5, it is 1" is
     // the whole of the remedy.
     if (err instanceof NoteLifecycleError) {
-      throw new MCPError(INVALID_PARAMS, `${TOOL}: ${err.message}`, { code: err.code });
+      // A busy note is answered as the note tools answer it.
+      const busy = err.code === "note_busy" ? { path: err.path, operations_written: 0 } : {};
+      const data = { code: err.code, ...busy };
+      throw new MCPError(rpcCodeFor(err.code), `${TOOL}: ${err.message}`, data);
     }
     if (err instanceof CreateNoteError) {
       throw new MCPError(INVALID_PARAMS, `${TOOL}: ${err.message}`, { code: err.code });
@@ -464,6 +470,10 @@ async function toolBrainScaffoldStub(
       },
       defaultConfigPath(),
     );
+    // A link the index could not resolve may still name a page that is there.
+    const withheld = refWithheld(ctx);
+    const targets =
+      withheld === undefined ? scan.targets : scan.targets.filter((t) => !withheld(t.target));
     // The schema admits `limit: 0` and the pre-cursor surface answered it
     // with an empty list, so a schema-valid zero keeps that meaning: an
     // empty page with the walk already exhausted. `pageSlice` only takes
@@ -475,8 +485,8 @@ async function toolBrainScaffoldStub(
     // not every dangling target in one unbounded answer.
     const page =
       limit === 0
-        ? { items: [], total: scan.targets.length, next_cursor: null as string | null }
-        : pageSlice(scan.targets, offset, limit ?? DANGLING_SCAN_DEFAULT_LIMIT);
+        ? { items: [], total: targets.length, next_cursor: null as string | null }
+        : pageSlice(targets, offset, limit ?? DANGLING_SCAN_DEFAULT_LIMIT);
     return {
       action,
       state: scan.state,
@@ -524,6 +534,7 @@ async function toolBrainScaffoldStub(
       ...(ifExists !== undefined ? { ifExists: ifExists as CreateNoteIfExists } : {}),
       ...(apply !== undefined ? { apply } : {}),
       configPath: ctx.configPath ?? defaultConfigPath(),
+      ...(await (await import("../rule-claims-operations.ts")).stagedWriteInterest(ctx)),
     });
     return {
       action,

@@ -51,8 +51,7 @@ import { join, posix, relative } from "node:path";
 import { atomicWriteFileSync, isViewPageText } from "../../fs-atomic.ts";
 import { EXCLUDED_DIRS, parseFrontmatterText } from "../../vault.ts";
 import type { FrontmatterMap } from "../../text/index.ts";
-import { pageVisibility } from "../../paths/index.ts";
-import { hasPrivacyDenyMarker } from "../../paths/index.ts";
+import { remoteDenyVisibilityTokens } from "../../paths/index.ts";
 import {
   omittedPageReferenceMatcher,
   readContentClass,
@@ -86,7 +85,7 @@ import type { RecoverabilityVerdict } from "../../paths/index.ts";
 import { classifyRecoverability } from "../../paths/index.ts";
 import { BRAIN_PREFERENCES_REL, preferencePath, retiredPath } from "../paths.ts";
 import { BRAIN_ROOT_REL } from "../../fs/index.ts";
-import { ensureInsideVault } from "../../path-safety.ts";
+import { closedToWriters, ensureInsideVault } from "../../path-safety.ts";
 import type { ViewFolderGuardPort } from "./graph.ts";
 import type { DestructiveSnapshotGate } from "../types.ts";
 import { BRAIN_SNAPSHOT_REASON } from "../types.ts";
@@ -114,6 +113,7 @@ import {
 } from "./pack-stamp.ts";
 import {
   PREFERENCE_RESTORE_MEMBERS,
+  preferenceSlugOfId,
   restorePreferences,
   type PreferenceRestoreFailureRecord,
   type PreferenceRestorePolicy,
@@ -519,13 +519,10 @@ function preferenceOwner(vault: string, id: string, policy: PackReadPort): strin
 }
 
 function pageBlockReason(page: OkfPage): KnowledgePackBlockReason | null {
-  if (pageVisibility(page.frontmatter).length > 0) return "visibility";
-  // An informal privacy marker (`access: private` and its siblings) denies
-  // a remote read just as the reserved token does
-  // (paths/privacy-markers.ts), so a marker-only page - which declares no
-  // `visibility:` at all - is blocked under the same reason rather than
-  // shipped with its body.
-  if (hasPrivacyDenyMarker(page.frontmatter)) return "visibility";
+  // Any declared token, an informal privacy marker (`access: private` and its
+  // siblings), and a declaration that cannot be read for certain: the same
+  // verdict a remote read is denied by (paths/privacy-markers.ts).
+  if (remoteDenyVisibilityTokens(page.frontmatter).length > 0) return "visibility";
   const owner = page.frontmatter["owner"];
   if (typeof owner === "string" && owner.trim() !== "") return "owner";
   // The reserved class joins the operator-set scopes: a page stamped
@@ -917,16 +914,14 @@ function rowText(row: unknown): {
   text: string;
 } {
   const r = asRecord(row) ?? {};
-  const id = typeof r["id"] === "string" ? r["id"] : "(no id)";
+  const rawId = typeof r["id"] === "string" ? r["id"] : "(no id)";
+  const slug = preferenceSlugOfId(rawId);
+  const id = slug === null ? rawId : `pref-${slug}`;
   const topic = typeof r["topic"] === "string" ? r["topic"] : null;
   const status = typeof r["status"] === "string" ? r["status"] : null;
   const principle = typeof r["principle"] === "string" ? r["principle"] : "";
   const body = typeof r["body"] === "string" ? r["body"] : "";
   return { id, topic, status, text: body === "" ? principle : `${principle}\n${body}` };
-}
-
-function slugOf(id: string): string | null {
-  return id.startsWith("pref-") && id.length > 5 ? id.slice(5) : null;
 }
 
 function safePreferencePath(vault: string, slug: string): string | null {
@@ -950,7 +945,7 @@ function preferenceConflicts(
   id: string,
   policy: PackReadPort,
 ): KnowledgePackConflict[] {
-  const slug = slugOf(id);
+  const slug = preferenceSlugOfId(id);
   if (slug === null) return [];
   const live = safePreferencePath(vault, slug);
   if (live !== null && policy.memoryPageNamed(vault, "preferences", `${id}.md`) !== null) {
@@ -1535,6 +1530,12 @@ export function uninstallKnowledgePack(
     BRAIN_SNAPSHOT_REASON.knowledgePackUninstall,
     () => {
       for (const entry of remove) {
+        // A rule of the store is no file, so its place on disk is not asked.
+        const stored = entry.kind === "preference" && fold !== null;
+        if (!stored && closedToWriters(vault, join(vault, entry.path))) {
+          refused.push(entry.path);
+          continue;
+        }
         if (entry.kind === "preference") {
           if (foldStale) {
             refused.push(entry.path);

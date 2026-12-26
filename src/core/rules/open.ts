@@ -106,7 +106,12 @@ export interface RulesPreferencesGroup
     >,
     Pick<
       typeof import("./preference-txn.ts"),
-      "BRAIN_COLLISION_KIND" | "BrainCollisionError" | "noRevisionRewind" | "writePreferenceTxn"
+      | "BRAIN_COLLISION_KIND"
+      | "BrainCollisionError"
+      | "noForgottenReturn"
+      | "noRevisionRewind"
+      | "noUntrustedReplace"
+      | "writePreferenceTxn"
     >,
     Pick<
       typeof import("./preferences-collect.ts"),
@@ -181,8 +186,14 @@ export interface RulesChecksGroup
     Pick<typeof import("./commitment.ts"), "readCommitmentTier" | "validateCommitmentTier">,
     Pick<
       typeof import("./confidence.ts"),
-      "BAND_RANK" | "computeConfidence" | "rebandConfidence"
+      "BAND_RANK" | "computeConfidence" | "evidenceShown" | "rebandConfidence"
     > {}
+
+/** The evidence figures operation group: what a reader that serves a rule needs of the checks. */
+export interface RulesEvidenceFiguresGroup extends Pick<
+  typeof import("./confidence.ts"),
+  "evidenceShown"
+> {}
 
 /** The vault map operation group. */
 export interface RulesVaultMapGroup extends Pick<
@@ -632,6 +643,7 @@ export interface RulesGroups {
   readonly gates: RulesGatesGroup;
   readonly documentDeny: RulesDocumentDenyGroup;
   readonly checks: RulesChecksGroup;
+  readonly evidenceFigures: RulesEvidenceFiguresGroup;
   readonly vaultMap: RulesVaultMapGroup;
   readonly subjects: RulesSubjectsGroup;
   readonly evidence: RulesEvidenceGroup;
@@ -681,6 +693,7 @@ export interface RulesHandle {
   gates(): Promise<RulesGatesGroup>;
   documentDeny(): Promise<RulesDocumentDenyGroup>;
   checks(): Promise<RulesChecksGroup>;
+  evidenceFigures(): Promise<RulesEvidenceFiguresGroup>;
   vaultMap(): Promise<RulesVaultMapGroup>;
   subjects(): Promise<RulesSubjectsGroup>;
   evidence(): Promise<RulesEvidenceGroup>;
@@ -831,6 +844,8 @@ export function openRules(): RulesHandle {
         BRAIN_COLLISION_KIND: preferenceTxn.BRAIN_COLLISION_KIND,
         BrainCollisionError: preferenceTxn.BrainCollisionError,
         noRevisionRewind: preferenceTxn.noRevisionRewind,
+        noForgottenReturn: preferenceTxn.noForgottenReturn,
+        noUntrustedReplace: preferenceTxn.noUntrustedReplace,
         writePreferenceTxn: preferenceTxn.writePreferenceTxn,
         PREFERENCE_ID_PREFIX: preferencesCollect.PREFERENCE_ID_PREFIX,
         collectPreferencePages: preferencesCollect.collectPreferencePages,
@@ -914,7 +929,14 @@ export function openRules(): RulesHandle {
         validateCommitmentTier: commitment.validateCommitmentTier,
         BAND_RANK: confidence.BAND_RANK,
         computeConfidence: confidence.computeConfidence,
+        evidenceShown: confidence.evidenceShown,
         rebandConfidence: confidence.rebandConfidence,
+      };
+    },
+    async evidenceFigures(): Promise<RulesEvidenceFiguresGroup> {
+      const confidence = await import("./confidence.ts");
+      return {
+        evidenceShown: confidence.evidenceShown,
       };
     },
     async vaultMap(): Promise<RulesVaultMapGroup> {

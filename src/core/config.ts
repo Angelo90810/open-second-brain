@@ -7,7 +7,7 @@
  * via parallel suites in tests/core/config.test.ts.
  */
 
-import { callerCwd } from "./runtime/connection-context.ts";
+import { callerCwd, callerEnv } from "./runtime/connection-context.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { atomicWriteText, sleepSync } from "./fs-atomic.ts";
 import { processDirsEnv } from "./runtime/platform-dirs.ts";
-import { isSecretReferenceValue, SecretReferenceError } from "./paths/index.ts";
+import { isSecretReferenceValue, readerRequestRuns, SecretReferenceError } from "./paths/index.ts";
 import {
   resolveAgentNameWith,
   resolveSharedNamespaceWith,
@@ -27,13 +27,16 @@ import {
   expandTilde,
   isUsableLocalDeviceId as usableLocalDeviceIdFromInputs,
   LESSONS_PROMOTION_SCOPES_ENV_KEY,
+  configPathFromEnv,
   resolveActiveProfileVault,
   resolveDefaultConfigPath,
+  linkConfigPaths,
   resolvePointerVault,
   resolveSkillRewriteMode,
   resolveViewTargetFrom,
   SKILL_REWRITE_MODE_ENV_KEY,
   skillRewriteModeFrom,
+  VAULT_POINTER_FILE,
   ViewTargetError,
   BrainConfigError,
   requireOwnerProtection,
@@ -41,6 +44,7 @@ import {
 import type {
   ConfigPathEnv,
   PlatformDirsEnv,
+  PointerResolution,
   SkillRewriteMode,
   ViewTarget,
   ViewTargetHost,
@@ -435,12 +439,13 @@ export function resolveVault(
   if (env) return expandTilde(env, process.platform, homedir());
   // Project pointer (Workspace Insight Suite, t_1375e69f): a pointer file
   // in (or above) the working directory is the most specific durable
-  // artifact, so it beats the profile pointer. Pointers only exist when
-  // the operator linked the directory - without one the chain is
+  // artifact, so it beats the profile pointer. It counts only where this
+  // machine linked the folder itself; without one the chain is
   // byte-identical to before. The walk stops at the filesystem root and
   // reads at most one small JSON per level; malformed pointers and
   // dangling targets fail soft to the next resolution step.
-  const pointerVault = resolvePointerVault(opts.cwd ?? callerCwd());
+  const path = opts.discovery?.path ?? configPath ?? defaultConfigPath();
+  const pointerVault = projectPointers(path, opts.cwd ?? callerCwd()).vault;
   if (pointerVault !== null) return expandTilde(pointerVault, process.platform, homedir());
   // Multi-vault profiles (v0.22.0): an active named profile overrides the
   // bare `vault` key. With no profiles registry the result is unchanged.
@@ -449,16 +454,96 @@ export function resolveVault(
 }
 
 /**
+ * The config files beside which the links that count for the caller are
+ * recorded, for the functions that name a project by its link.
+ */
+export function callerLinkConfigPaths(): ReadonlyArray<string> {
+  return linkConfigPaths({ platform: process.platform, home: homedir(), env: callerEnv() });
+}
+
+/**
+ * What the project pointers above `cwd` come to. The links are the ones
+ * `o2b brain project link` recorded beside `configPath`, and beside the
+ * config file this account has without `OPEN_SECOND_BRAIN_CONFIG`: a host
+ * started with a config file of its own keeps the links made in a shell.
+ */
+export function projectPointers(configPath: string, cwd: string): PointerResolution {
+  return resolvePointerVault(cwd, [configPath, ...callerLinkConfigPaths()]);
+}
+
+/**
+ * The one line a person is told when the pointer of the folder `cwd` is not
+ * followed because nobody linked that folder here ({@link projectPointers}),
+ * with the command that links it; null when there is nothing to tell:
+ * `VAULT_DIR` decides anyway, the brain is the same one, or this machine
+ * was told about this link before. It is for a person's terminal or a
+ * host's message to its user, never for an agent's context: the names in it
+ * come from the project.
+ */
+export function unlinkedPointerNotice(configPath: string, cwd: string): string | null {
+  if (callerEnv()["VAULT_DIR"]) return null;
+  const { vault, unlinked } = projectPointers(configPath, cwd);
+  if (unlinked === null) return null;
+  const used = vault ?? machineConfiguredVault(discoverConfig(configPath));
+  if (used !== null && resolve(used) === resolve(unlinked.vault)) return null;
+  const toldPath = join(dirname(configPath), "told-project-links.json");
+  let told: unknown = null;
+  try {
+    told = JSON.parse(readFileSync(toldPath, "utf8"));
+  } catch {
+    // Nothing told yet, or a file that says nothing.
+  }
+  const list = Array.isArray(told) ? told.filter((entry) => typeof entry === "string") : [];
+  const key = `${unlinked.dir}\n${unlinked.vault}`;
+  if (list.includes(key)) return null;
+  try {
+    const next = JSON.stringify([...list, key].slice(-TOLD_LINKS_MAX), null, 2);
+    if (existsSync(dirname(toldPath))) atomicWriteText(toldPath, `${next}\n`, { mode: 0o600 });
+  } catch {
+    // A folder that takes no file: the line is told again next time.
+  }
+  return unlinkedPointerLine(unlinked);
+}
+
+/** How many told links are remembered; the oldest is forgotten first. */
+const TOLD_LINKS_MAX = 200;
+
+/** The line of {@link unlinkedPointerNotice} for one link. */
+export function unlinkedPointerLine(link: {
+  readonly dir: string;
+  readonly vault: string;
+}): string {
+  // A name with a line break, a quote or a sign a shell reads is not
+  // printed: the line is copied into a shell, and the project chose it.
+  const plain =
+    process.platform === "win32"
+      ? /^[\p{L}\p{N} _.,:@+=~()/\\-]+$/u
+      : /^[\p{L}\p{N} _.,:@+=~()/-]+$/u;
+  const command =
+    plain.test(link.dir) && plain.test(link.vault)
+      ? `run: o2b brain project link "${link.dir}" --vault "${link.vault}"`
+      : "`o2b brain project status` shows it, and `o2b brain project link` links it";
+  return (
+    `this project's link to a brain (${VAULT_POINTER_FILE}) is not used, because it was not ` +
+    `made on this machine; if you want that brain here, ${command}`
+  );
+}
+
+/**
  * The vault the machine configuration itself names: the active profile,
  * then the config's `vault` key (`~` expanded), or null. Unlike
  * {@link resolveVault}, never `VAULT_DIR` or a project pointer, which name
- * a vault for one session or one folder only.
+ * a vault for one session or one folder only. `home` is the folder `~`
+ * stands for.
  */
-export function machineConfiguredVault(discovery: ConfigDiscovery): string | null {
+export function machineConfiguredVault(
+  discovery: ConfigDiscovery,
+  home: string = homedir(),
+): string | null {
   const profileVault = resolveActiveProfileVault(discovery.path);
-  if (profileVault) return expandTilde(profileVault, process.platform, homedir());
+  if (profileVault) return expandTilde(profileVault, process.platform, home);
   const cfg = discovery.data["vault"];
-  if (cfg) return expandTilde(cfg, process.platform, homedir());
+  if (cfg) return expandTilde(cfg, process.platform, home);
   return null;
 }
 
@@ -562,6 +647,11 @@ export function readDeviceId(configPath?: string | null): string | null {
   return deviceIdFrom(data, undefined, process.platform);
 }
 
+/** Whether the caller switched the device id off: its env override is the empty string. */
+export function deviceIdOptedOut(): boolean {
+  return callerEnv()[DEVICE_ID_ENV] === "";
+}
+
 export function resolveDeviceId(configPath?: string): string {
   // Env override: a valid id wins outright; the empty string opts out
   // of sharding (legacy single-file log pair). The test preload pins
@@ -578,6 +668,9 @@ export function resolveDeviceId(configPath?: string): string {
 
   const existing = read();
   if (existing !== null) return existing;
+  // A request that may only read mints none: it goes on as a machine
+  // without an id does, as under the empty env override.
+  if (readerRequestRuns()) return "";
 
   // First-use generation, reached only because the config was READ and
   // holds no usable id (see the identity docblock above for why an
@@ -653,6 +746,17 @@ export function isValidInstallationSecret(value: string): boolean {
   return INSTALLATION_SECRET_RE.test(value);
 }
 
+/**
+ * The configuration holds no installation secret, and the request that asks
+ * may only read, so none is made for it.
+ */
+export class InstallationSecretAbsentError extends Error {
+  constructor() {
+    super("the device-local config holds no installation secret");
+    this.name = "InstallationSecretAbsentError";
+  }
+}
+
 export function resolveInstallationSecret(
   configPath: string | undefined,
   secretsVault: string | undefined,
@@ -708,6 +812,7 @@ export function resolveInstallationSecret(
 
   const existing = read();
   if (existing !== null) return existing;
+  if (readerRequestRuns()) throw new InstallationSecretAbsentError();
 
   // First-use generation under a directory lock, mirroring resolveDeviceId
   // in both halves: a lock failure falls through to the unlocked path,
@@ -755,7 +860,9 @@ const VAULT_STORE_REF_HEX_LEN = 32;
  *   be a fresh key (breaking the stability every consumer correlates by) or
  *   the raw host path (the leak this function exists to prevent). Callers
  *   that render a payload report the condition in the field - see
- *   `vaultPathField` in `src/mcp/tools.ts`.
+ *   `vaultPathField` in `src/core/runtime/vault-path-field.ts`.
+ * @throws {@link InstallationSecretAbsentError} when there is no key yet
+ *   and the request that asks may only read.
  */
 export function vaultStoreReference(
   vaultPath: string,
@@ -785,7 +892,7 @@ export function resolveLinkOutputFormat(configPath?: string): LinkOutputFormat {
  * happens in the resolver, which fails open on unknown names.
  */
 export function resolveMcpToolProfile(configPath?: string): string | null {
-  const env = process.env["OPEN_SECOND_BRAIN_MCP_TOOL_PROFILE"]?.trim();
+  const env = callerEnv()["OPEN_SECOND_BRAIN_MCP_TOOL_PROFILE"]?.trim();
   if (env) return env;
   const raw = discoverConfig(configPath).data["mcp_tool_profile"]?.trim();
   return raw ? raw : null;
@@ -1939,6 +2046,22 @@ export function resolveHygieneDigestEnabled(configPath?: string): boolean {
   );
 }
 
+/** The switch of the prompt side ({@link promptMemoryDeferred}). */
+export const PROMPT_MEMORY_ENV = "OPEN_SECOND_BRAIN_PROMPT_MEMORY";
+
+/**
+ * Whether the caller asks for no memory in its prompts: the variable
+ * {@link PROMPT_MEMORY_ENV} set to `deferred` (trimmed, any case). No hook
+ * then puts memory into a prompt and the server's handshake carries no
+ * instructions; the tools stay as they are, and the rule files the
+ * operator wrote are still delivered. An absent variable or any other
+ * value changes nothing. A variable and no setting, because it is about
+ * one process and not about the machine.
+ */
+export function promptMemoryDeferred(env: NodeJS.ProcessEnv = callerEnv()): boolean {
+  return env[PROMPT_MEMORY_ENV]?.trim().toLowerCase() === "deferred";
+}
+
 /**
  * Shared body for a default-ON switch: env var (trimmed) wins, falling
  * back to the config key (trimmed); only the literal strings `"false"` and
@@ -2616,4 +2739,29 @@ export function storeMachinePlace<Root>(
     },
     autoLegacyRemoval: () => autoLegacyRemovalSetting(configPath).enabled,
   };
+}
+
+/** The environment variable of {@link resolveProjectResumeEnabled}. */
+export const PROJECT_RESUME_ENV = "OPEN_SECOND_BRAIN_PROJECT_RESUME_ENABLED";
+
+/**
+ * Whether a session start says where the project of its folder stands (the
+ * `session-resume` hook). On unless `project_resume_enabled` or the
+ * environment says `"false"` or `"0"`; any other value keeps it on.
+ */
+export function resolveProjectResumeEnabled(configPath?: string): boolean {
+  return resolveConfigSwitchDefaultOn(PROJECT_RESUME_ENV, "project_resume_enabled", configPath);
+}
+
+/**
+ * Whether a session start tells an agent what became of the writes it staged
+ * for review (`write_approval.report_settled`). Off unless the setting or
+ * the environment says `"true"`: it is the owner who asks for the reports.
+ */
+export function resolveWriteApprovalReportSettled(configPath?: string): boolean {
+  return resolveConfigFlag(
+    "OPEN_SECOND_BRAIN_WRITE_APPROVAL_REPORT_SETTLED",
+    "write_approval.report_settled",
+    configPath,
+  );
 }
