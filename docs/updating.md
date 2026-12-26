@@ -7,16 +7,18 @@ the agent.** This document is the contract that guarantees it, for both
 operators and any agent that edits the plugin.
 
 Some commands named here are the owner's alone, `o2b brain repair undo` and
-`withdraw`, `o2b brain rules classify` and `o2b brain settings set` of
+`withdraw`, `o2b brain rules classify`, `o2b install --allow-writes --apply` and `o2b brain settings set` of
 `repairs.off` or `migration.silent_device_days` among them. They run at your terminal as they stand. In a
 script, or behind the shell prefix of an agent's session, add `--as-owner`
 ([the owner's commands](cli-reference.md#the-owners-commands)).
 
 ## The shared MCP process across an update
 
-With `OPEN_SECOND_BRAIN_SHARED_SERVER=on` (off by default; `docs/mcp.md`
-"Shared server") the sessions of a machine config share one MCP process,
-and the pulse watch service runs inside it. An update hands that process
+With `OPEN_SECOND_BRAIN_SHARED_SERVER=on` (off by default on every system;
+`docs/mcp.md` "Shared server") the pulse watch service runs inside a shared
+MCP process, and with a forwarder in the install the sessions of a machine
+config share that process. Without the variable both stay apart, whatever `mcp_shared_server`
+in the machine config says. An update hands that process
 over without ending a session:
 
 1. New sessions go to the new version's process at once: the installed
@@ -35,14 +37,17 @@ over without ending a session:
    run hands nothing over; a process of another install or of the current
    version is left alone.
 3. When one of them ran the watch module, the watch service starts again
-   at once for the new version, as a session start would start it, so the
+   at once for the new version, as a session start would start it (shared or by itself, by the switch of the
+   shell that runs the update and the machine setting; always shared where the
+   installer's unit is on the machine), so the
    board is watched again within a second, and a change is delivered once:
    the new service's first check finds what the old one already wrote.
    Where the installer's unit held the old process, the old process exits
    with 75 after its last session and the unit starts the new version,
    which takes over from the one the update started.
 4. The same step removes what no process holds in the socket folder: a
-   socket nothing answers on, and the lock, start lock and log of a key
+   socket nothing answers on, and the lock, start lock, log and, on Windows, an
+   address that was never put in place (`s-<digest>.sock.<pid>.tmp`) of a key
    whose lock and start lock no process holds (a forwarder starting a
    process holds the start lock) and no handed-over process still serves;
    it removes them while it holds both locks. `o2b doctor` names a socket
@@ -58,7 +63,21 @@ removes the machine-local config.
 An update from 2.6.2 or earlier has no shared process to hand over: those
 releases have none, so this step reports nothing to do.
 
+On Windows, close every session that shares a process before you update the
+package. The system does not let a running program be replaced, so the package
+manager may stop at `o2b-forward.exe` or leave the old one, and an update
+beneath an open session has not been tried there.
+
 ## Upgrading from 2.6.4
+
+**The pulse watch service gets a new unit.** On Linux, `o2b update` or
+`o2b install --target <host> --apply` writes it with `KillMode=process` and
+restarts the service, so that a restart of it no longer ends background work of the
+sessions. The update leaves a unit with settings of your own (a drop-in
+folder, a setting this product does not write) as it is: add the line there
+yourself. It also leaves the unit while its earlier process still serves
+sessions, which only an install that had sharing switched on before can have:
+run `o2b update` again once they have ended.
 
 **A remote embedding provider no longer gets private pages.** This concerns
 you only when semantic search is on and its provider is on another machine.
@@ -96,7 +115,7 @@ cannot be called back. The page itself stays open, and a search for a word of
 the part still finds it. Run `o2b search index` after you mark a part, so that
 the search follows. An agent on another machine can no longer replace the text
 of a page that holds such a part; it can add to a note, and the rest is changed
-on the machine that keeps the page. It can still delete a whole note. If such an
+on the machine that keeps the page. Nor can it delete such a page. If such an
 agent edited your notes before, look for `***PRIVATE***` in them: there it wrote
 over a part it could not see, and `o2b brain writes` shows the write. On this
 machine you see what you saw.
@@ -314,8 +333,8 @@ writing machine. The finding ends once both run this release
 and their older digests age out (seven days). Quit and start every host
 process so its sessions write the new way.
 
-Five more actions, with the detail under "After the update" in the entry
-of this release in [`CHANGELOG.md`](../CHANGELOG.md):
+Six more actions, the first five with the detail under "After the update"
+in the entry of this release in [`CHANGELOG.md`](../CHANGELOG.md):
 
 1. Restart a shared MCP server and the pulse watch service too, unless
    `o2b update` has done it: source files moved.
@@ -330,6 +349,33 @@ of this release in [`CHANGELOG.md`](../CHANGELOG.md):
 5. Add `--as-owner` to your own scripts and timers that run one of
    [the owner's commands](cli-reference.md#the-owners-commands). Without a
    terminal such a command now exits 1 with `owner-only`.
+6. Where an administrator froze a brain with an earlier release
+   (`sudo o2b brain freeze`) and your writes fail with a permission error
+   since, let the administrator freeze and unfreeze it once more: the clock
+   of the store is yours again after that. Where the error names a folder of
+   the log, the folder `clock`, a folder below `locks` or a file in them,
+   that freeze was the first write of the brain: give the folder back with `sudo chown -R
+   "$(id -un)" <folder>`.
+
+**A misspelled `visibility` key.** A page with `visiblity: private` in its head
+was open to every reader and still is: a key that is spelled wrongly closes
+nothing. New notes with such a key are refused from now on. Pages that exist stay as they
+are, and the page lint reports them as `misspelled-visibility-key`. To look at
+pages by name, run `o2b brain validate --paths <path>`, and correct the key in
+the note.
+
+**A host that may only read.** `o2b install --target <host> --read-only
+--apply` gives a host one server that refuses every call that writes, and
+`o2b update` keeps that choice. A version from before the flag does not: when
+an older `o2b` on the same machine runs its own update or install, it writes
+both entries again, and its server refuses to start on the new entry. Update
+every copy of `o2b` first
+([what it does and does not do](cli-reference.md#a-host-that-may-only-read)).
+
+**Words you declare.** With `o2b brain redaction add` you name words that
+exports and stored activity rows hide. Rows and results that were stored
+before you added a word keep it
+([which places](cli-reference.md#words-you-declare-to-be-hidden)).
 
 ## Upgrading to 2.6.4
 

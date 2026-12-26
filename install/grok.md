@@ -63,7 +63,9 @@ open-second-brain`.
   `hooks/post-write-reminder.ts` appends the logging nudge.
 - **Session capture and the stop-log guardrail** - the `Stop` / `SessionEnd`
   hooks capture the session and check that an artifact turn logged a Brain
-  event, mirroring the Claude Code behavior.
+  event, mirroring the Claude Code behavior. The capture hook writes the event
+  down and returns; a background worker captures it, and after a session's end
+  ends its lines on the pulse board and promotes recurring gaps when that is on.
 
 Every hook is fail-soft: a missing vault or runtime error never breaks the grok
 session.
@@ -117,6 +119,18 @@ o2b install --check
 This block is asserted against the adapter's real `verify()` output
 by `tests/docs/install-verify-conformance.test.ts`, so it cannot
 drift from the code.
+
+## A host that may only read
+
+```bash
+o2b install --target grok --read-only --apply --yes
+```
+
+This registers `open-second-brain` alone, started with `--read-only`, and takes
+the writer entry away: searches and reads are answered, a call that writes is
+refused. Later installs and updates keep the choice, and `--allow-writes
+--apply`, at your own terminal, takes it back. What it does not stop:
+[CLI reference](../docs/cli-reference.md#a-host-that-may-only-read).
 
 ## Uninstall
 

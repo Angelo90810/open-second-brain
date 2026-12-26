@@ -332,6 +332,35 @@ for (const platform of PLATFORMS) {
       expect(machine.manager.pid).toBe(1002);
     });
 
+    test("a server started to read only reads only after a restart too, by the flag or the variable", async () => {
+      const VARIABLE = "OPEN_SECOND_BRAIN_MCP_READ_ONLY";
+      for (const [flag, env] of [
+        [["--read-only"], {}],
+        [[], { [VARIABLE]: "1" }],
+      ] as const) {
+        machine = fakeMachine(temp("o2b-mcp-http-"), platform, { version, env });
+        const started: Array<[ReadonlyArray<string>, string | undefined]> = [];
+        const record = listens(() => machine);
+        machine.manager.onStart = (service, manager) => {
+          started.push([service.arguments, service.environment[VARIABLE]]);
+          record(service, manager);
+        };
+        // oxlint-disable-next-line no-await-in-loop -- one machine after the other
+        expect(await http("start", ...flag)).toBe(0);
+        // The shell of the restart knows nothing of either.
+        const dirs = { ...machine.host.dirs, env: { XDG_STATE_HOME: join(machine.root, "state") } };
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        expect(await cmdMcpHttp(["restart"], ops, { ...machine.host, dirs })).toBe(0);
+        const args = ["mcp", "http", "serve", "--port=7858", ...flag];
+        const variable = flag.length > 0 ? undefined : "1";
+        const expected = [args.toSorted(), variable];
+        expect(started.map(([given, value]) => [given.toSorted(), value])).toEqual([
+          expected,
+          expected,
+        ]);
+      }
+    });
+
     test("restart brings back a server that crashed", async () => {
       expect(await http("start", "--port", "7900")).toBe(0);
       machine.manager.end({ signal: 9 });
@@ -1029,5 +1058,41 @@ describe.skipIf(IS_WINDOWS)("the command the service runs", () => {
     expect(await serviceCommand(dirs)).toMatchObject({
       refused: expect.stringContaining("o2b install-cli"),
     });
+  });
+});
+
+describe("the server the service runs", () => {
+  test("says off to whatever it starts, whatever the machine and the manager say, and takes no session's variable", async () => {
+    const names = ["O2B_MCP_HTTP_SERVICE", "OPEN_SECOND_BRAIN_SHARED_SERVER"];
+    const before = [...names, ...SHARED_SESSION_ONLY_ENV].map(
+      (name) => [name, process.env[name]] as const,
+    );
+    machine = fakeMachine(temp("o2b-mcp-http-"), "linux", { version });
+    try {
+      for (const planted of ["on", undefined]) {
+        process.env["O2B_MCP_HTTP_SERVICE"] = "1";
+        if (planted === undefined) delete process.env["OPEN_SECOND_BRAIN_SHARED_SERVER"];
+        else process.env["OPEN_SECOND_BRAIN_SHARED_SERVER"] = planted;
+        for (const name of SHARED_SESSION_ONLY_ENV) process.env[name] = "planted";
+        let seen: Record<string, string | undefined> = {};
+        const refused = 9;
+        const looking = {
+          ...ops,
+          resolveMcpLaunch: () => {
+            seen = { ...process.env };
+            return Promise.resolve(refused);
+          },
+        };
+        // oxlint-disable-next-line no-await-in-loop -- both write this process's environment
+        expect(await cmdMcpHttp(["serve"], looking, machine.host)).toBe(refused);
+        expect([planted, seen["OPEN_SECOND_BRAIN_SHARED_SERVER"]]).toEqual([planted, "off"]);
+        expect(SHARED_SESSION_ONLY_ENV.filter((name) => seen[name] !== undefined)).toEqual([]);
+      }
+    } finally {
+      for (const [name, value] of before) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 });

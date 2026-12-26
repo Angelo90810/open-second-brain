@@ -59,6 +59,7 @@ import type { PlatformDirsEnv } from "../paths/index.ts";
 import { join } from "node:path";
 
 import { parseFrontmatter } from "../vault.ts";
+import { assertPageNotLocked } from "../fs-atomic.ts";
 import { ensureInsideVault } from "../path-safety.ts";
 import { isPrivatePageFile } from "../store/private-page.ts";
 import { isoSecond } from "../paths/index.ts";
@@ -168,6 +169,24 @@ export interface RetireDocumentsOptions {
    * is a no-op.
    */
   readonly subject?: WriteSubject;
+  /** May the caller read the page at this path? A refusal names no other. Everything when absent. */
+  readonly readable?: ((rel: string) => boolean) | undefined;
+}
+
+/** What stands for the pages a refusal is about and the caller may not read. */
+const PAGE_NOT_NAMED = "a page that is not named here";
+
+/** The pages of `rows` a refusal names, each as `line` puts it, joined by `separator`. */
+function namedPages<T extends { readonly path: string }>(
+  rows: ReadonlyArray<T>,
+  readable: RetireDocumentsOptions["readable"],
+  separator: string,
+  line: (row: T) => string,
+): string {
+  const named = rows.filter(({ path }) => readable?.(path) ?? true);
+  return [...named.map(line), ...(named.length < rows.length ? [PAGE_NOT_NAMED] : [])].join(
+    separator,
+  );
 }
 
 /** One copy that retired cleanly, with everything the run did to it. */
@@ -379,6 +398,7 @@ function retireOneCopy(
   if (!existsSync(abs)) {
     throw new Error(`retired copy not found on disk: ${copy.path}`);
   }
+  assertPageNotLocked(abs);
   // Measured before anything acts: the freed half of the run's disk
   // accounting (review M6).
   const pageBytes = statSync(abs).size;
@@ -422,15 +442,31 @@ function retireOneCopy(
       `retirement refused, the copy stays in place: ${RETIRE_BASENAME_COLLISION_REFUSAL}: ${copy.path}`,
     );
   }
+  const retargets = [{ from: linkTarget(copy.path), to: linkTarget(copy.canonical) }];
+  // A page its owner locked keeps its link, so the copy it names has to stay.
+  // Asked of the counting pass, before the first link is rewritten.
+  const { lockedPages } = opts.policy.retargetWikilinks(vault, opts.configPath, retargets, {
+    policy: opts.policy,
+    apply: false,
+  });
+  if (lockedPages.length > 0) {
+    throw new Error(
+      `retirement refused, the copy stays in place, because its owner locked (PAGE_LOCKED) ` +
+        `what links to it: ` +
+        namedPages(
+          lockedPages.map((path) => ({ path })),
+          opts.readable,
+          ", ",
+          ({ path }) => path,
+        ),
+    );
+  }
   // Failure to write a file is collected in the report, not thrown - the
   // pass has already rewritten the files before it (the retargetWikilinks
   // argument, verbatim).
-  const wikilinks = opts.policy.retargetWikilinks(
-    vault,
-    opts.configPath,
-    [{ from: linkTarget(copy.path), to: linkTarget(copy.canonical) }],
-    { policy: opts.policy },
-  );
+  const wikilinks = opts.policy.retargetWikilinks(vault, opts.configPath, retargets, {
+    policy: opts.policy,
+  });
   // A retarget write that failed refuses the copy (review M7): retiring
   // the page over an unreplicable link would strand exactly the inbound
   // reference the pass could not repoint - the design's "a copy whose
@@ -439,10 +475,11 @@ function retireOneCopy(
   // the pass DID rewrite now point at the canonical, which exists, so no
   // link is stranded by the partial rewrite either.
   if (wikilinks.failed.length > 0) {
+    const every = wikilinks.failed.every(({ path }) => opts.readable?.(path) ?? true);
     throw new Error(
-      `inbound wikilink retarget left ${wikilinks.failed.length} file(s) unwritten; ` +
-        `the copy stays in place: ` +
-        wikilinks.failed.map((f) => `${f.path} (${f.reason})`).join("; "),
+      `inbound wikilink retarget left ${every ? wikilinks.failed.length : "some"} file(s) ` +
+        `unwritten; the copy stays in place: ` +
+        namedPages(wikilinks.failed, opts.readable, "; ", (f) => `${f.path} (${f.reason})`),
     );
   }
 

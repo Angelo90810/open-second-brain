@@ -91,6 +91,7 @@ const CONFIG_ENV = "OPEN_SECOND_BRAIN_CONFIG";
 const ACCESS_RULE_ENV = [
   "OPEN_SECOND_BRAIN_MCP_TOKENS_REQUIRED",
   "OPEN_SECOND_BRAIN_MCP_TOOL_PROFILE",
+  "OPEN_SECOND_BRAIN_MCP_READ_ONLY",
 ] as const;
 
 /** The flags of the foreground server that a background one takes. */
@@ -102,6 +103,7 @@ const SERVER_FLAGS = Object.freeze({
   repo: { type: "string" },
   scope: { type: "string" },
   "writer-only": { type: "boolean" },
+  "read-only": { type: "boolean" },
   "tool-profile": { type: "string" },
   "allow-tool": { type: "string-array" },
   "disable-tool": { type: "string-array" },
@@ -521,7 +523,8 @@ function serverArguments(argv: ReadonlyArray<string>): string[] {
 /** The variables handed to the server: where things lie, and its own rules of access. */
 function handedOn(dirs: PlatformDirsEnv): Record<string, string> {
   const out: Record<string, string> = { ...pulseWatchUnitEnvironment(dirs) };
-  // The two switches of the watch service's unit say nothing about this server.
+  // The two switches of the watch service's unit say nothing about this server:
+  // `serve` below sets the shared one for itself, whatever the service holds.
   delete out[PULSE_WATCH_AUTO_ENV];
   delete out[SHARED_SERVER_SWITCH_ENV];
   for (const name of ACCESS_RULE_ENV) {
@@ -962,15 +965,13 @@ async function serve(argv: string[], ops: McpHttpOps): Promise<number> {
     return 2;
   }
   // Whatever the manager's own environment holds: this server is no
-  // session's, takes no shared key and is no shared process.
-  for (const name of [
-    NETWORK_SERVICE_ENV,
-    API_KEY_ENV,
-    SHARED_SERVER_SWITCH_ENV,
-    ...SHARED_SESSION_ONLY_ENV,
-  ]) {
+  // session's, takes no shared key and is no shared process. The switch is
+  // said and not removed, since an absent one leaves the answer to the
+  // machine setting and the default, here and in what this server starts.
+  for (const name of [NETWORK_SERVICE_ENV, API_KEY_ENV, ...SHARED_SESSION_ONLY_ENV]) {
     delete process.env[name];
   }
+  process.env[SHARED_SERVER_SWITCH_ENV] = "off";
   const args = serverArguments(argv);
   const launch = await ops.resolveMcpLaunch(["--transport", "http", ...args]);
   if (typeof launch === "number") return launch;

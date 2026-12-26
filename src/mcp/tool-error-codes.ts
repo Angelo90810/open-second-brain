@@ -31,6 +31,7 @@ import {
   NoteLifecycleError,
   NoteTemplateError,
   NoteTitleResolutionError,
+  ReadNoteError,
   NOTE_REVERT_ERROR,
   NoteRevertError,
   ScaffoldStubError,
@@ -56,6 +57,7 @@ import {
   InvalidExpirationTargetError,
 } from "../core/rules/expiration-set.ts";
 import { VaultFrozenError } from "../core/store/freeze-gate.ts";
+import { LockedPageError, UnreadablePageError } from "../core/fs-atomic.ts";
 import { MigrationInProgressError } from "../core/migration-gate.ts";
 import type { HostMemoryWriteErrorCode } from "../core/brain/host-memory-write.ts";
 import { HostMemoryWriteError } from "../core/brain/host-memory-write.ts";
@@ -64,6 +66,7 @@ import type {
   NoteLifecycleErrorCode,
   NoteTemplateErrorCode,
   NoteTitleResolutionErrorCode,
+  ReadNoteErrorCode,
   ScaffoldStubErrorCode,
   WriteBatchErrorCode,
   StorageErrorCode,
@@ -156,6 +159,8 @@ export const TOOL_ERROR_CODE = Object.freeze({
   unknownArgument: "unknown_argument",
   /** A call that writes, made with a token that may only read. */
   tokenReadOnly: "token_read_only",
+  /** A call that writes, made to a server started to read only. */
+  serverReadOnly: "server_read_only",
   /** A Brain artifact file could not be parsed (`BrainParseError`). */
   brainArtifactUnparseable: "brain_artifact_unparseable",
   /** An argument that belongs to another action of the same tool. */
@@ -216,6 +221,10 @@ function exhaustiveMembers<Union extends string>() {
 }
 
 const WRITE_BATCH_CODES = exhaustiveMembers<WriteBatchErrorCode>()([
+  "section_not_found",
+  "section_ambiguous",
+  "section_heading_missing",
+  "count_mismatch",
   "invalid_operation",
   "invalid_path",
   "excluded",
@@ -224,11 +233,14 @@ const WRITE_BATCH_CODES = exhaustiveMembers<WriteBatchErrorCode>()([
   "target_missing",
   "target_unreadable",
   "target_changed",
+  "checksum_mismatch",
+  "PAGE_LOCKED",
   "note_busy",
   "target_frontmatter_lossy",
   "blank_overwrite_refused",
   PRIVATE_PARTS_HELD_CODE,
   "reserved_frontmatter_key",
+  "misspelled_visibility_key",
   "owner_write_refused",
   "duplicate_target",
   "too_many_operations",
@@ -240,15 +252,25 @@ const WRITE_BATCH_CODES = exhaustiveMembers<WriteBatchErrorCode>()([
 ]);
 
 const CREATE_NOTE_CODES = exhaustiveMembers<CreateNoteErrorCode>()([
+  "reserved_frontmatter_key",
   "invalid_path",
   "excluded",
   "exists",
   "outside_vault",
   "invalid_document",
+  "misspelled_visibility_key",
   "invalid_template",
   "write_binding",
   "config_invalid",
   "owner_write_refused",
+]);
+
+const READ_NOTE_CODES = exhaustiveMembers<ReadNoteErrorCode>()([
+  "target_missing",
+  "target_unreadable",
+  "line_past_end",
+  "section_not_found",
+  "section_ambiguous",
 ]);
 
 const NOTE_LIFECYCLE_CODES = exhaustiveMembers<NoteLifecycleErrorCode>()([
@@ -376,9 +398,12 @@ export const TOOL_ERROR_CODES = Object.freeze([
     REACH_REFUSAL,
     // A server older than the install or the machine's layout writes nothing.
     STALE_SERVER_REFUSAL,
+    // A page its owner locked, whichever writer met it.
+    "PAGE_LOCKED",
     ...OWNER_SCOPE_REFUSALS,
     ...WRITE_BATCH_CODES,
     ...CREATE_NOTE_CODES,
+    ...READ_NOTE_CODES,
     ...NOTE_LIFECYCLE_CODES,
     ...Object.values(NOTE_REVERT_ERROR),
     ...SCAFFOLD_STUB_CODES,
@@ -487,8 +512,11 @@ function carried<E extends Error & { readonly code: string }>(
  * {@link isToolErrorCode} before it reaches the wire.
  */
 const CLASSIFICATION: ReadonlyArray<ClassificationRule> = Object.freeze([
+  carried(LockedPageError),
+  fixed(UnreadablePageError, "target_unreadable"),
   carried(WriteBatchError),
   carried(CreateNoteError),
+  carried(ReadNoteError),
   carried(NoteLifecycleError),
   carried(NoteRevertError),
   carried(ScaffoldStubError),

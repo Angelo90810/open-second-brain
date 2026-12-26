@@ -48,7 +48,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, type Dirent } from "node:fs";
 import { join, posix, relative } from "node:path";
 
-import { atomicWriteFileSync, isViewPageText } from "../../fs-atomic.ts";
+import { assertPageNotLocked, atomicWriteFileSync, isViewPageText } from "../../fs-atomic.ts";
 import { EXCLUDED_DIRS, parseFrontmatterText } from "../../vault.ts";
 import type { FrontmatterMap } from "../../text/index.ts";
 import { remoteDenyVisibilityTokens } from "../../paths/index.ts";
@@ -94,6 +94,8 @@ import {
   buildOkfSubsetBundle,
   collectOkfPages,
   importOkfBundle,
+  KNOWLEDGE_PACK_MANIFEST_FILENAME,
+  KNOWLEDGE_PACK_PREFERENCES_FILENAME,
   OKF_MANIFEST_FILENAME,
   OKF_PRODUCER,
   OKF_REVIEW_REL,
@@ -168,10 +170,6 @@ const KNOWLEDGE_PACK_KINDS: ReadonlyArray<string> = spellingsOf("knowledgePackKi
  * and one uninstall key, and a pack built before it still verifies.
  */
 const KNOWLEDGE_PACK_DIGEST_KIND = SHORT_NAME_SPELLINGS.knowledgePackKind.released;
-/** Bundle-relative filename of the pack manifest. Not itself hashed: it holds the hashes. */
-export const KNOWLEDGE_PACK_MANIFEST_FILENAME = "knowledge-pack.json";
-/** Bundle-relative filename of the carried preference rows. */
-export const KNOWLEDGE_PACK_PREFERENCES_FILENAME = "preferences.json";
 /** Agent recorded on the audit line when the caller supplies none. */
 export const KNOWLEDGE_PACK_DEFAULT_AGENT = "knowledge-pack";
 
@@ -451,7 +449,7 @@ export function selectKnowledgePack(
     }
     const codes = exportWarnings(page.body, page.path);
     if (codes.length > 0) warnings.push({ kind: "page", id: page.path, reasons: codes });
-    pages.push({ ...page, frontmatter: stripOkfMachinery(page.frontmatter) });
+    pages.push({ ...page, frontmatter: stripOkfMachinery(page.frontmatter), locked: false });
   }
 
   const unmatched = selection.filter((raw) => !matched.has(raw));
@@ -1395,7 +1393,9 @@ export type KnowledgePackKeptReason =
    * changes, or the machine config that names the folder cannot be read;
    * `detail` of the entry says which.
    */
-  | "view_page";
+  | "view_page"
+  /** The page is locked by its owner, or cannot be read; `detail` says which. */
+  | "locked";
 
 export interface KnowledgePackUninstallPlan {
   readonly name: string;
@@ -1406,15 +1406,16 @@ export interface KnowledgePackUninstallPlan {
   readonly kept: ReadonlyArray<{
     readonly entry: KnowledgePackInstalledEntry;
     readonly reason: KnowledgePackKeptReason;
-    /** The refusal of a `view_page` entry, in words. */
+    /** The refusal of a `view_page` or `locked` entry, in words. */
     readonly detail?: string;
   }>;
   /** Paths actually removed this run (empty on a dry run). */
   readonly deleted: ReadonlyArray<string>;
   /**
-   * Preferences a confirmed run found but could not remove (the removal
-   * refused the path, for example a link leaving the vault, or the entry
-   * was already gone). Left in place and not counted as removed.
+   * Entries a confirmed run found but could not remove (the removal
+   * refused the path, for example a link leaving the vault, the owner locked
+   * the page since the plan, or the entry was already gone). Left in place
+   * and not counted as removed.
    */
   readonly refused: ReadonlyArray<string>;
   readonly snapshotRunId: string | null;
@@ -1479,6 +1480,14 @@ export function uninstallKnowledgePack(
     opts.policy.viewFolderRefusalWith(vault, path, "a pack uninstall", opts.platformDirsEnv, {
       configPath: opts.configPath,
     });
+  const lockRefusal = (path: string): string | null => {
+    try {
+      assertPageNotLocked(join(vault, path));
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
   const remove: KnowledgePackInstalledEntry[] = [];
   const kept: {
     entry: KnowledgePackInstalledEntry;
@@ -1495,8 +1504,10 @@ export function uninstallKnowledgePack(
       kept.push({ entry, reason: "edited" });
     } else {
       const detail = entry.kind === "page" ? viewRefusal(entry.path) : null;
-      if (detail === null) remove.push(entry);
-      else kept.push({ entry, reason: "view_page", detail });
+      const locked = entry.kind === "page" ? lockRefusal(entry.path) : null;
+      if (detail !== null) kept.push({ entry, reason: "view_page", detail });
+      else if (locked !== null) kept.push({ entry, reason: "locked", detail: locked });
+      else remove.push(entry);
     }
   }
 
@@ -1550,6 +1561,10 @@ export function uninstallKnowledgePack(
             continue;
           }
         } else {
+          if (lockRefusal(entry.path) !== null) {
+            refused.push(entry.path);
+            continue;
+          }
           rmSync(ensureInsideVault(join(vault, entry.path), vault), { force: true });
         }
         deleted.push(entry.path);

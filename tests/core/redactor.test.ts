@@ -8,6 +8,7 @@ import {
   normaliseTextField,
   privateRegionTexts,
   redactRawOutput,
+  redactSpecifierCredentials,
   sanitiseTextField,
   stripPrivateRegions,
   wasScanTruncated,
@@ -106,6 +107,60 @@ describe("redactRawOutput (cross-module backward compat)", () => {
   test("preserves `Bearer ` prefix while masking the token", () => {
     const out = redactRawOutput("Authorization: Bearer eyJhbGci...");
     expect(out).toContain("Bearer ***REDACTED***");
+  });
+
+  // The scheme of an address reads as the token, and no pass over addresses
+  // finds one without a scheme afterwards.
+  const secret = fakeCredential("hunter", "Two");
+  const hidden = `${REDACTION_PLACEHOLDER}://${REDACTION_PLACEHOLDER}@host`;
+  test.each([
+    [`https://user:${secret}@host/x`, `${hidden}/x`],
+    [`https://:${secret}@host`, hidden],
+    [`https://${secret}@host/x?y=1`, `${hidden}/x?y=1`],
+    [`postgres://user:${secret}/a@host`, hidden],
+    [`https://user:a@${secret}@host`, hidden],
+    [`https://user:a"${secret}@host`, hidden],
+    [`https://o'user:${secret}@host`, hidden],
+    [`https://o'${secret}@host`, hidden],
+    [`https://o':${secret}@host`, hidden],
+    [`https://user:a@b'${secret}@host`, hidden],
+    [`git+ssh://user:${secret}@host`, hidden],
+  ])("an address in the place of a Bearer token keeps no credential (%#)", (address, shown) => {
+    for (const [before, after] of [
+      ["Authorization: Bearer ", ""],
+      ['curl -H "Authorization: Bearer ', '" next'],
+      ["AUTH=Bearer ", "\nnext"],
+    ] as const) {
+      const text = `${before}${address}${after}`;
+      for (const opts of [{}, { redactUrlCredentials: true }, { redactInfra: true }]) {
+        const out = redactRawOutput(text, opts);
+        expect(out).not.toContain(secret);
+        expect(redactRawOutput(out, opts)).toBe(out);
+        expect(redactSpecifierCredentials(out)).not.toContain(secret);
+      }
+      expect(redactRawOutput(text)).toBe(`${before}${shown}${after}`);
+    }
+  });
+
+  test("a hidden address that runs into share links leaves the key of none", () => {
+    const share = `share.1password.com/s#${secret}`;
+    const text = `${REDACTION_PLACEHOLDER}://https://${share}@a:b${share}`;
+    expect(redactRawOutput(text)).not.toContain(secret);
+  });
+
+  test("an address without a credential in the place of a Bearer token stays as it was", () => {
+    for (const rest of [
+      "host/a",
+      "host:5173/@vite/client",
+      'host:5173","mail":"a@b',
+      'host":"a@b',
+      'host":true,"mail":"a@b',
+      "host/a:b@c",
+    ]) {
+      expect(redactRawOutput(`Authorization: Bearer https://${rest}`)).toBe(
+        `Authorization: Bearer ${REDACTION_PLACEHOLDER}://${rest}`,
+      );
+    }
   });
 });
 
@@ -279,7 +334,11 @@ describe("URL credentials whose password carries a slash", () => {
   const SLASH_PASSWORD_URL = "postgres://admin:s3cr3t/Tr4p@db.internal:5432/prod";
 
   test("the export-boundary default options redact user and password, keeping scheme and host", () => {
-    const verdict = redactForEgress("brain-bank-export", { dsn: SLASH_PASSWORD_URL });
+    const verdict = redactForEgress(
+      "brain-bank-export",
+      { dsn: SLASH_PASSWORD_URL },
+      { declared: "not-applied" },
+    );
     expect(verdict.outcome).toBe(EGRESS_OUTCOME.released);
     if (verdict.outcome !== EGRESS_OUTCOME.released) throw new Error("unreachable");
     expect(verdict.payload.dsn).toBe("postgres://***REDACTED***@db.internal:5432/prod");
@@ -312,7 +371,11 @@ describe("URL credentials with an empty username", () => {
   const EMPTY_USER_SLASH_PASSWORD_URL = "redis://:s3cr3t/Tr4p@cache.internal:6379/0";
 
   test("the export-boundary default options redact a password-only userinfo section", () => {
-    const verdict = redactForEgress("brain-bank-export", { dsn: EMPTY_USER_URL });
+    const verdict = redactForEgress(
+      "brain-bank-export",
+      { dsn: EMPTY_USER_URL },
+      { declared: "not-applied" },
+    );
     expect(verdict.outcome).toBe(EGRESS_OUTCOME.released);
     if (verdict.outcome !== EGRESS_OUTCOME.released) throw new Error("unreachable");
     expect(verdict.payload.dsn).toBe("postgres://***REDACTED***@db.internal:5432/prod");
@@ -406,7 +469,11 @@ describe("bare JWT (three base64url segments)", () => {
   });
 
   test("a JWT leaf is redacted at the export boundary by default", () => {
-    const verdict = redactForEgress("brain-bank-export", { pasted: JWT });
+    const verdict = redactForEgress(
+      "brain-bank-export",
+      { pasted: JWT },
+      { declared: "not-applied" },
+    );
     expect(verdict.outcome).toBe(EGRESS_OUTCOME.released);
     if (verdict.outcome !== EGRESS_OUTCOME.released) throw new Error("unreachable");
     expect(verdict.payload.pasted).toBe(REDACTION_PLACEHOLDER);

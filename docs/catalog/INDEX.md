@@ -82,7 +82,7 @@ The area file named in each heading holds a feature's capabilities, limits, surf
 - `mcp-server` — Serves the tools over stdio or HTTP with tool profiles, a two-pass catalog, parked large results and latency metrics. | kw: mcp server, model context protocol, tool filtering, lazy tool loading, result truncation
 - `mcp-access-tokens` [optional] — Named per-agent tokens for the HTTP transport, and one-command provisioning of a host, optionally with its token. | kw: api tokens, bearer authentication, per-agent credentials, token rotation, credential provisioning
 - `background-mcp-server` [optional] — Runs the HTTP server as a background service of the user. | kw: systemd, launchd, background service, restart
-- `shared-mcp-process` [experimental] — One MCP process per user, code root, version and config serves every session through a native forwarder. | kw: daemon, shared server, stdio forwarder, unix socket, memory footprint
+- `shared-mcp-process` [experimental] — One MCP process per user, code root, version and config serves every session through a native forwarder. | kw: daemon, shared server, stdio forwarder, unix socket, named pipe
 - `install-health` — Reports configuration, vault and plugin health, the installed version and a redacted config snapshot. | kw: health check, diagnostics, doctor command, self-test, readiness probe
 - `mcp-server-safeguards` — The MCP server refuses unknown arguments, survives stray faults, drains on shutdown and stops writing once outdated. | kw: graceful shutdown, input validation, fault tolerance, crash resilience, version skew
 
@@ -128,7 +128,7 @@ The area file named in each heading holds a feature's capabilities, limits, surf
 
 ## vault - Vault notes and the human view (vault.json)
 
-- `vault-notes` — Creates, updates, appends, renames, moves and archives vault notes atomically, alone or in validated batches. | kw: note crud, markdown notes, atomic writes, link-preserving rename, batch writes
+- `vault-notes` — Reads parts of vault notes; creates, changes, moves and archives notes atomically, alone or in batches. | kw: note crud, markdown notes, atomic writes, link-preserving rename, batch writes
 - `write-sessions` — A prompt, validate and approve cycle for model-written artifacts and decision panels, for any provider. | kw: structured output validation, self-correction loop, provider-agnostic generation, multi-perspective review, decision panel
 - `human-view` — Renders Markdown pages of rules, history, decisions and topics; editing a page records a correction. | kw: human-readable export, two-way sync, markdown rendering, editable memory, user corrections
 - `vault-scope` — Which vault paths are read, ignored or indexed, the folder role map, one-path inspection and a page listing. | kw: ignore rules, include paths, indexing scope, folder roles, path filtering

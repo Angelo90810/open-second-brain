@@ -33,6 +33,15 @@ export const STORE_RELOCATING_FILE = "relocating.json";
 /** Directory under the tool's state root that holds one device-local directory per store id. */
 export const STORE_STATE_DIR = "stores";
 
+/**
+ * Directory beside those of the stores that holds the captured events
+ * waiting for their capture (`core/delivery/anticipatory-queue.ts`).
+ */
+export const CAPTURE_OUTBOX_DIR = "capture-outbox";
+
+/** Directory inside {@link CAPTURE_OUTBOX_DIR} of the events whose capture was given up. */
+export const CAPTURE_PARKED_DIR = "parked";
+
 // ---------------------------------------------------------------------------
 // Folds of mutable entities and state digests (tasks 1.6 and 1.7, design D4
 // and D6). One block, so it merges cleanly beside other additions.
@@ -350,6 +359,8 @@ export interface OwnerVerb {
   readonly onlyWith?: string;
   /** The flag without which the command writes nothing: a preview. */
   readonly writesWith?: string;
+  /** Set when {@link writesWith} takes no value here, though it does in another of these commands. */
+  readonly writesWithSwitch?: true;
   /** Set when the command writes nothing with `--dry-run`. The others refuse the flag. */
   readonly dryRun?: true;
   /** What an agent does instead, where it can do something itself. */
@@ -384,10 +395,25 @@ export const OWNER_VERBS: ReadonlyArray<OwnerVerb> = Object.freeze([
     flagsBeforeLast: true,
     agent: "classifies rules with brain_rules",
   },
+  {
+    words: [["brain"], ["rules"], ["restore"]],
+    flagsBeforeLast: true,
+    writesWith: "--apply",
+    writesWithSwitch: true,
+    agent: "shows the plan without --apply",
+  },
+  {
+    words: [["brain"], ["forget-source"]],
+    onlyWith: "--folder",
+    writesWith: "--confirm",
+    agent: "shows the plan without --confirm",
+  },
   // Before `undo`: a call that holds both words is judged as the one with no form that writes nothing.
   { words: [["brain"], ["repair"], ["withdraw"]], flagsBeforeLast: true },
   { words: [["brain"], ["repair"], ["undo"]], flagsBeforeLast: true, dryRun: true },
   { words: [["brain"], ["standing-rules"], ["set", "clear"]] },
+  // What is hidden is the owner's to say, and what is shown again too.
+  { words: [["brain"], ["redaction"], ["add", "remove"]] },
   { words: [["dream"], ["queue"], ["approve", "reject"]], flagsBeforeLast: true },
   { words: [["brain"], ["schema"], ["apply"]], onlyWith: "--adopt-unattested", dryRun: true },
   {
@@ -399,6 +425,22 @@ export const OWNER_VERBS: ReadonlyArray<OwnerVerb> = Object.freeze([
   { words: [["mcp"], ["token"], ["mint", "limit", "rotate"]] },
   { words: [["bootstrap"]], onlyWith: "--token" },
   { words: [["bootstrap"]], onlyWith: "--rotate" },
+  // Each gives a program that only reads the brain the tools that write it.
+  {
+    words: [["install"]],
+    onlyWith: "--allow-writes",
+    writesWith: "--apply",
+    writesWithSwitch: true,
+    dryRun: true,
+    agent: "installs with --read-only or without either flag",
+  },
+  {
+    words: [["setup"]],
+    onlyWith: "--allow-writes",
+    writesWith: "--apply",
+    writesWithSwitch: true,
+    agent: "sets up with --read-only or without either flag",
+  },
 ]);
 
 /**
@@ -420,6 +462,15 @@ export const OWNER_VERB_SWITCHES: ReadonlySet<string> = Object.freeze(
     "--token",
     "--rotate",
     "--check",
+    "--folder",
+    "--confirm",
+    "--include-originals",
+    "--strict",
+    "--yes",
+    "--friction",
+    "--no-vault",
+    "--read-only",
+    "--allow-writes",
     OWNER_STATEMENT_FLAG,
   ]),
 );
@@ -437,13 +488,14 @@ export interface OwnerVerbFound {
   readonly statedAt: ReadonlyArray<number>;
 }
 
-/** Whether a word is a flag that takes the word behind it as its value. */
-const takesNextWord = (word: string | null | undefined): boolean =>
+/** Whether a word is a flag of `entry` that takes the word behind it as its value. */
+const takesNextWord = (entry: OwnerVerb, word: string | null | undefined): boolean =>
   typeof word === "string" &&
   word.startsWith("--") &&
   word !== "--" &&
   !word.includes("=") &&
-  !OWNER_VERB_SWITCHES.has(word);
+  !OWNER_VERB_SWITCHES.has(word) &&
+  !(entry.writesWithSwitch && word === entry.writesWith);
 
 /**
  * The places of `words` where the command reads the flag `name` as a flag:
@@ -451,19 +503,23 @@ const takesNextWord = (word: string | null | undefined): boolean =>
  * reader does not know, behind such a flag, may be empty and leave the flag
  * this one.
  */
-function placesOfFlag(words: ReadonlyArray<string | null>, name: string): number[] {
+function placesOfFlag(
+  entry: OwnerVerb,
+  words: ReadonlyArray<string | null>,
+  name: string,
+): number[] {
   const end = words.indexOf("--");
   return words.flatMap((word, at) => {
     if (word !== name || (end !== -1 && at > end)) return [];
-    return takesNextWord(words[at - 1] === null ? words[at - 2] : words[at - 1]) ? [] : [at];
+    return takesNextWord(entry, words[at - 1] === null ? words[at - 2] : words[at - 1]) ? [] : [at];
   });
 }
 
 /** Whether the command `entry` with these words may write. */
 function mayWrite(entry: OwnerVerb, words: ReadonlyArray<string | null>): boolean {
   // No command of the table knows `--help` among its flags: each refuses the call.
-  if (placesOfFlag(words, "--help").length > 0) return false;
-  if (entry.dryRun && placesOfFlag(words, "--dry-run").length > 0) return false;
+  if (placesOfFlag(entry, words, "--help").length > 0) return false;
+  if (entry.dryRun && placesOfFlag(entry, words, "--dry-run").length > 0) return false;
   const { writesWith } = entry;
   return (
     writesWith === undefined ||
@@ -477,6 +533,7 @@ function mayWrite(entry: OwnerVerb, words: ReadonlyArray<string | null>): boolea
  * does not know, which may be any number of words, a later one may be it.
  */
 function operandIs(
+  entry: OwnerVerb,
   words: ReadonlyArray<string | null>,
   from: number,
   test: (word: string) => boolean,
@@ -485,9 +542,9 @@ function operandIs(
   while (at < words.length) {
     const word = words[at] ?? null;
     if (word === null) return words.slice(at).some((later) => later !== null && test(later));
-    if (word === "--") return operandIs(words, at + 1, test);
+    if (word === "--") return operandIs(entry, words, at + 1, test);
     if (!word.startsWith("--")) return test(word);
-    at += takesNextWord(word) ? 2 : 1;
+    at += takesNextWord(entry, word) ? 2 : 1;
   }
   return false;
 }
@@ -513,7 +570,7 @@ export function ownerVerbIn(
     // it can be. Behind a word its reader does not know, a flag's value too, any later one may be.
     let place = last;
     while (entry.flagsBeforeLast && words[place]?.startsWith("--")) {
-      const valued = takesNextWord(words[place]);
+      const valued = takesNextWord(entry, words[place]);
       if (valued && (valuesMaySplit || words[place + 1] === null)) break;
       place += valued ? 2 : 1;
     }
@@ -524,13 +581,13 @@ export function ownerVerbIn(
     if (end === -1) continue;
     const { onlyWith, operand } = entry;
     if (onlyWith !== undefined && !words.includes(onlyWith)) continue;
-    if (operand && !operandIs(words, end + 1, operand)) continue;
+    if (operand && !operandIs(entry, words, end + 1, operand)) continue;
     return {
       entry,
       name: [...words.slice(0, last), words[end], ...(onlyWith ? [onlyWith] : [])].join(" "),
       length: end + 1,
       writes: mayWrite(entry, words),
-      statedAt: placesOfFlag(words, OWNER_STATEMENT_FLAG),
+      statedAt: placesOfFlag(entry, words, OWNER_STATEMENT_FLAG),
     };
   }
   return null;

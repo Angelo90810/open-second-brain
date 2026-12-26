@@ -54,6 +54,12 @@ const WRITE_CALL_RE = new RegExp(
       "writeSync",
       "utimesSync",
       "chmodSync",
+      "ensureFolderForOwner",
+      "makeFolderForOwner",
+      "makeFoldersForOwner",
+      "openForOwner",
+      "publishText",
+      "publishTextMode",
     ].join("|") +
     ")\\s*\\(",
 );
@@ -157,8 +163,7 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "still returns something; a refusal here would turn a cache miss into a " +
     "broken SessionStart.",
   "src/core/delivery/anticipatory-queue.ts":
-    "writes only outside the vault (the device-local anticipatory refresh " +
-    "queue under the store state, keyed by a hash of the vault path)",
+    "writes only outside the vault (the device-local capture outbox under the store state)",
   "src/core/delivery/anticipatory-prune.ts":
     "retention of a derived cache. Its only caller, `refreshAnticipatoryCache`, " +
     "runs it right after its own guarded write, and a prune refused for want " +
@@ -221,6 +226,8 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "the vault identity directory from its caller, and the guarded vault-level " +
     "entry points in `secrets/store.ts` that reach it assert the identity ahead " +
     "of the first copy.",
+  "src/core/brain/sessions/read-lines.ts":
+    "never writes. It opens a session transcript read-only to read it on from a place.",
   "src/core/brain/sync-lockfile.ts":
     "lock primitive over a caller-supplied path; the writers that acquire it " +
     "are guarded at their own entry points.",
@@ -248,6 +255,10 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "writes the board HTML page, its stamp and its lock mark in the store's device state directory, never in the vault or the store records.",
   "src/core/pages/opener.ts":
     "never writes a file. Its only write call writes a message to standard output in the launcher script it generates.",
+  "src/core/brain/lifecycle/capture-event.ts":
+    "makes the folder of one lock, that of the index of transcript paths in the store's device state directory, outside every vault. The capture it wraps asks its own guard.",
+  "src/core/board/observed-record.ts":
+    "writes and removes the records of observed work in the store's device state directory, outside every vault.",
   "src/core/board/project-resolver.ts":
     "never writes. It opens a project manifest read-only with a size bound to resolve the project a board card names.",
   "src/core/board/quiet-notice-day.ts":
@@ -270,6 +281,8 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "shared atomic write and exclusive-create primitive over a caller-supplied target; it builds no vault path. Its callers that write vault content or records assert the vault identity ahead of the write, including the install manifest, the install lock, the instruction block, the install aider sidecar and every Brain page writer; the bootstrap writers create the tree and its marker, the preview artifact scratch keeps its migration gate, and the CLI Aider wrapper writes only its session sidecar.",
   "src/core/fs-lock.ts":
     "lock primitive over caller-supplied lock names; it creates and removes probe, claim and lock entries and never writes or removes file content.",
+  "src/core/fs/fs-identity.ts":
+    "creates folders and opens files a caller names, for the owner of the folder they lie in; it builds no vault path. Its callers are the writers of the store and of its machine state, outside the Brain tree.",
   "src/core/fs/regular-file.ts":
     "never writes. It opens regular files read-only with no-follow and non-block flags to read bounded content.",
   "src/core/fs/repository-root.ts":
@@ -338,10 +351,12 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "writes and clears the search index park marker and opens the derived index beside the configured index path, machine state outside the Brain tree.",
   "src/core/search/store/writer-lock.ts":
     "lock primitive over the search index writer lock directory beside the configured index path; it holds no vault content and releases only its own lock.",
+  "src/core/serving/shared/address.ts":
+    "creates the runtime folder of the shared server outside every vault, and renames and unlinks its address there, its socket or on Windows the file that names its pipe, after proving it is its own; at its start it writes the new one beside it and moves it over what an ended process left.",
   "src/core/serving/shared/lock.ts":
-    "lock primitive over a lock file in the serving process runtime folder, opened only to hold an OS flock and never written with content.",
-  "src/core/serving/shared/server.ts":
-    "binds, renames and unlinks the shared server socket path in the runtime folder outside every vault, after matching the socket inode it created.",
+    "lock primitive over a lock file in the serving process runtime folder, opened only to hold an OS lock and never written with content; it also makes and removes an empty file there to ask whether files can be locked.",
+  "src/core/serving/shared/win32.ts":
+    "calls the Windows functions that lock a file and create the runtime folder of the shared server, outside every vault.",
   "src/core/state/machine-state.ts":
     "writes the backup restored marker and restores backed-up files into the device-local machine state root; it never writes into a vault.",
   "src/core/state/state-moves.ts":
@@ -358,6 +373,8 @@ const UNGUARDED_WITH_REASON: Readonly<Record<string, string>> = Object.freeze({
     "publishes content-addressed store blobs through exclusive temp files and removes its own temp or repair file; store data is outside the Brain tree.",
   "src/core/store-engine/clock.ts":
     "replaces the store engine clock file by temp file and rename and unlinks its own failed temp; store machine state is outside the Brain tree.",
+  "src/core/store-engine/format.ts":
+    "publishes the format document of a store through the shared atomic writer; store data is outside the Brain tree.",
   "src/core/store-engine/identity.ts":
     "writes held-partition markers for a store root in the device-local stores state directory; store data is outside the Brain tree and its identity guards it.",
   "src/core/store-engine/init.ts":
@@ -509,7 +526,7 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
     "called by the bootstrap, after `bootstrapBrain` asked the gate for the vault",
   "src/core/delivery/inject-failopen.ts": ASKS_THE_GATE,
   "src/core/delivery/anticipatory-queue.ts":
-    "writes only outside the vault (device-local queue, no vault path is built)",
+    "writes only outside the vault (device-local capture outbox, no vault path is built)",
   "src/core/delivery/anticipatory-prune.ts":
     "runs only right after its caller's guarded write, which asked the gate",
   "src/core/brain/log-append-io.ts":
@@ -529,6 +546,7 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
   "src/core/brain/secrets/envelope.ts": "reached only through the guarded `secrets/store.ts`",
   "src/core/brain/secrets/owner-copy.ts":
     "reached only through the guarded `secrets/store.ts` and the store migration's own copy step",
+  "src/core/brain/sessions/read-lines.ts": "never writes; its filesystem open is read-only",
   "src/core/brain/sync-lockfile.ts":
     "lock primitive; the writers that take it are guarded, and the guard asks the gate",
   "src/core/snapshots/tar-extract.ts":
@@ -547,6 +565,9 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
   "src/core/search/bench/run-store.ts": "writes only benchmark records in the bench runs directory",
   "src/core/pages/html-state.ts": "writes only store device state outside the vault",
   "src/core/pages/opener.ts": "writes nothing on disk",
+  "src/core/brain/lifecycle/capture-event.ts":
+    "makes only the folder of a lock in the store device state outside the vault",
+  "src/core/board/observed-record.ts": "writes only store device state outside the vault",
   "src/core/board/project-resolver.ts": "never writes; its filesystem open is read-only",
   "src/core/board/quiet-notice-day.ts": "writes only store device state outside the vault",
   "src/core/board/scan-ledger.ts": "writes only store device state outside the vault",
@@ -559,6 +580,8 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
   "src/core/fs-atomic.ts":
     "helper writes caller-supplied targets; its vault content callers assert vault identity, which asks the gate, the preview artifact scratch asks the gate itself and bootstrap passes the bootstrap path",
   "src/core/fs-lock.ts": "lock primitive; its callers guard the guarded work",
+  "src/core/fs/fs-identity.ts":
+    "helper creates caller-named folders and files; its callers write store data and store machine state outside the Brain tree",
   "src/core/fs/regular-file.ts": "never writes; its opens are read-only",
   "src/core/fs/repository-root.ts": "never writes; its open is read-only",
   "src/core/install/installed-version.ts": "never writes; its open is read-only",
@@ -599,9 +622,11 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
   "src/core/search/session-focus.ts": "writes search index machine state outside the Brain tree",
   "src/core/search/store/lifecycle.ts": "writes search index machine state outside the Brain tree",
   "src/core/search/store/writer-lock.ts": "lock primitive over the search index lock directory",
+  "src/core/serving/shared/address.ts":
+    "writes only the serving address in the runtime folder outside the vault",
   "src/core/serving/shared/lock.ts": "lock primitive over the serving runtime lock file",
-  "src/core/serving/shared/server.ts":
-    "writes only the serving socket in the runtime folder outside the vault",
+  "src/core/serving/shared/win32.ts":
+    "creates and locks only in the serving runtime folder outside the vault",
   "src/core/state/machine-state.ts": "writes only device-local machine state outside the vault",
   "src/core/state/state-moves.ts": "writes only device-local machine state outside the vault",
   "src/core/store/clock-store.ts": "writes store clock state outside the Brain tree",
@@ -612,6 +637,7 @@ const MIGRATION_GATE_FOR_UNGUARDED: Readonly<Record<string, string>> = Object.fr
   "src/core/store-engine/blob-write.ts":
     "writes store blobs outside the Brain tree; store identity guards it",
   "src/core/store-engine/clock.ts": "writes store clock state outside the Brain tree",
+  "src/core/store-engine/format.ts": "writes store format state outside the Brain tree",
   "src/core/store-engine/identity.ts":
     "writes only device-local store identity state outside the vault",
   "src/core/store-engine/init.ts":

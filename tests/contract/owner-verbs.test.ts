@@ -55,9 +55,18 @@ const COMMANDS: ReadonlyArray<ReadonlyArray<string>> = OWNER_VERBS.flatMap((verb
     (rows, place) => rows.flatMap((row) => place.map((word) => [...row, word])),
     [[]],
   );
-  const { onlyWith, operand, writesWith } = verb;
-  if (onlyWith !== undefined) return heads.map((head) => [...head, onlyWith]);
-  if (writesWith !== undefined) return heads.map((head) => [...head, "x", writesWith, "x"]);
+  const { onlyWith, operand, writesWith, writesWithSwitch } = verb;
+  if (onlyWith !== undefined || writesWith !== undefined) {
+    // A switch every command shares takes no word, and the operand stands before it.
+    const shared = !writesWithSwitch && OWNER_VERB_SWITCHES.has(writesWith!);
+    const written = writesWithSwitch || shared ? [writesWith!] : ["x", writesWith!, "x"];
+    const flags = [
+      ...(shared ? ["x"] : []),
+      ...(onlyWith === undefined ? [] : [onlyWith]),
+      ...(writesWith === undefined ? [] : written),
+    ];
+    return heads.map((head) => [...head, ...flags]);
+  }
   const operands = operand === undefined ? ["x"] : OPERANDS.filter(operand);
   if (operands.length === 0) throw new Error(`no operand in OPERANDS for ${verb.words.join(" ")}`);
   return heads.flatMap((head) => operands.map((word) => [...head, word]));
@@ -153,6 +162,8 @@ describe("a call that nothing shows to be the owner's", () => {
   test("flags in front of the last word, a setting's other spelling and the words behind -- change nothing", async () => {
     for (const words of [
       ["brain", "rules", "--json", "classify", "x"],
+      ["brain", "rules", "--apply", "--expect-hash", "x", "restore", "x"],
+      ["brain", "forget-source", "--confirm", "--folder", "--expect-hash", "x", "x"],
       ["brain", "repair", "--rule", "x", "undo"],
       ["brain", "settings", "set", "--json", "brain.repairs.off", "all"],
       ["brain", "settings", "unset", "--vault", folder, "repairs.off"],
@@ -206,6 +217,8 @@ describe("a call that is the owner's by its statement, or meets a scratch brain"
       // Behind a flag that takes no value it is the statement.
       ["brain", "pulse", "name", "web", "--clear", OWNER_STATEMENT_FLAG],
       ["bootstrap", "--token", OWNER_STATEMENT_FLAG],
+      ["install", "--allow-writes", "--apply", OWNER_STATEMENT_FLAG, "--yes"],
+      ["setup", "--apply", OWNER_STATEMENT_FLAG, "--allow-writes"],
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one run at a time
       passes(await runCli(words, { env: stated }), words.join(" "));
@@ -253,11 +266,16 @@ describe("a call that is the owner's by its statement, or meets a scratch brain"
       ["brain", "repair", "status"],
       ["brain", "standing-rules", "show"],
       ["brain", "schema", "apply"],
+      ["brain", "rules", "list"],
+      ["brain", "forget-source", "x", "--confirm"],
       ["dream", "queue"],
       ["dream", "queue", "retry", "x"],
       ["mcp", "token", "list"],
       ["mcp", "token", "revoke", "--name", "mcp_token_x"],
       ["bootstrap", "--target", "codex", "--check"],
+      ["install", "--target", "codex", "--read-only", "--apply"],
+      ["install", "--target", "codex", "--apply"],
+      ["setup", "--target", "codex", "--read-only", "--apply"],
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one run at a time
       const run = await runCli([...words, OWNER_STATEMENT_FLAG], { env });
@@ -322,6 +340,7 @@ describe("a form that writes nothing, against its handler", () => {
     for (const words of [
       ["brain", "repair", "withdraw", "leaked-test-samples"],
       ["brain", "rules", "classify", "pref-x", "--about", "environment"],
+      ["brain", "rules", "restore", "pref-x", "--apply", "--expect-hash", "x"],
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one run at a time
       const dry = await runCli([...words, "--dry-run"], { env: live });
@@ -358,6 +377,32 @@ describe("the table", () => {
     const listed = /^usage: o2b brain pulse \[([^\]]+)\]/.exec(VERB_HELP["pulse"]!)![1]!.split("|");
     const mine = listed.filter((sub) => ownerVerbIn(["brain", "pulse", sub]) === null);
     expect(mine).toEqual(["list", "show", "trigger", "watch", "open"]);
+  });
+
+  test("a preview and the forget of one source are nobody's alone", () => {
+    for (const [line, writes] of [
+      ["rules restore", false],
+      ["rules restore pref-x --json", false],
+      ["rules restore pref-x --apply", true],
+      ["rules --json restore --apply=x pref-x", true],
+      ["forget-source Notes --folder", false],
+      ["forget-source --folder Notes --include-originals --json", false],
+      ["forget-source --folder Notes --confirm --expect x", true],
+    ] as const) {
+      expect(ownerVerbIn(["brain", ...line.split(" ")]), line).toMatchObject({ writes });
+    }
+    for (const line of [
+      "forget-source Notes/a.md --confirm",
+      "forget-source --confirm --strict x",
+    ]) {
+      expect(ownerVerbIn(["brain", ...line.split(" ")]), line).toBeNull();
+    }
+  });
+
+  test("a flag that takes a value of one command alone is read by the command", () => {
+    const stated = (line: string) => ownerVerbIn(line.split(" "))?.statedAt;
+    expect(stated(`brain rules restore pref-x --apply ${OWNER_STATEMENT_FLAG}`)).toEqual([5]);
+    expect(stated(`view accept page.md --apply ${OWNER_STATEMENT_FLAG}`)).toEqual([]);
   });
 
   test("a call that holds the words of two verbs is judged by the one that writes", () => {
@@ -407,6 +452,35 @@ describe("the table", () => {
     expect(ownerVerbIn("brain repair --worker run --rule undo".split(" "))).toBeNull();
   });
 
+  test("a program gets its writer back by the owner alone, in every form that writes", () => {
+    const words = ["--target", "codex", "--allow-writes", "--apply"];
+    // Every order of the flags, for each reads the two wherever they stand.
+    const orders = words.map((_, at) => [...words.slice(at), ...words.slice(0, at)]);
+    const asking = [
+      ["--allow-writes", "--yes", "--apply"],
+      ["--apply", "--json", "--allow-writes"],
+      ["--allow-writes", "--apply", "--vault", "--dry-run"],
+    ];
+    for (const verb of ["install", "setup"]) {
+      for (const flags of [...orders, ...asking]) {
+        const name = `${verb} --allow-writes`;
+        expect(ownerVerbIn([verb, ...flags]), flags.join(" ")).toMatchObject({
+          name,
+          writes: true,
+        });
+      }
+      const flags = ["--target", "codex", "--allow-writes"];
+      expect(ownerVerbIn([verb, ...flags])).toMatchObject({ writes: false });
+      expect(ownerVerbIn([verb, ...flags, "--apply", "--help"])).toMatchObject({ writes: false });
+      expect(ownerVerbIn([verb, "--target", "codex", "--read-only", "--apply"])).toBeNull();
+      expect(ownerVerbIn([verb, "--target", "codex", "--apply"])).toBeNull();
+    }
+    const dry = ["--allow-writes", "--apply", "--dry-run"];
+    expect(ownerVerbIn(["install", ...dry])).toMatchObject({ writes: false });
+    // Setup has no dry run, and refuses the flag itself.
+    expect(ownerVerbIn(["setup", ...dry])).toMatchObject({ writes: true });
+  });
+
   // The words of a flag's declaration, in the parser's schema of a command.
   const DECLARED_RE = /"?([a-z][a-z-]*)"?: \{ type: "(boolean|string|string-array)"/g;
   test("the list of flags that take no value is the one of the commands", () => {
@@ -415,8 +489,10 @@ describe("the table", () => {
     for (const file of [
       ...[
         "bank-import",
+        "forget-source",
         "pulse",
         "pulse-owner",
+        "redaction",
         "repair",
         "rules",
         "settings",
@@ -424,6 +500,7 @@ describe("the table", () => {
       ].map((name) => `brain/verbs/${name}.ts`),
       ...["brain/verbs/schema.ts", "view.ts", "dream/queue.ts"],
       ...["bootstrap/run.ts", "bootstrap/token-cli.ts"],
+      ...["install/install.ts", "setup.ts"],
     ]) {
       const source = readFileSync(join(ROOT, "src", "cli", file), "utf8");
       const found = [...source.matchAll(DECLARED_RE)];
@@ -431,9 +508,15 @@ describe("the table", () => {
       for (const [, name, type] of found)
         (type === "boolean" ? switches : valued).add(`--${name!}`);
     }
-    expect([...switches, OWNER_STATEMENT_FLAG].toSorted()).toEqual(
-      [...OWNER_VERB_SWITCHES].toSorted(),
+    // A flag that takes a value in one command and none in another is marked in the entry of the other.
+    const marked = OWNER_VERBS.flatMap(({ writesWith, writesWithSwitch }) =>
+      writesWithSwitch ? [writesWith!] : [],
     );
+    const both = [...switches].filter((name) => valued.has(name));
+    expect(both).toEqual([...new Set(marked)]);
+    expect(
+      [...switches, OWNER_STATEMENT_FLAG].filter((name) => !both.includes(name)).toSorted(),
+    ).toEqual([...OWNER_VERB_SWITCHES].toSorted());
     expect([...valued].filter((name) => OWNER_VERB_SWITCHES.has(name))).toEqual([]);
   });
 

@@ -232,6 +232,18 @@ against the adapter's real `verify()` output by
 `tests/docs/install-verify-conformance.test.ts`, so it cannot drift
 from the code.
 
+## A host that may only read
+
+```bash
+o2b install --target opencode --read-only --apply --yes
+```
+
+This registers `open-second-brain` alone, started with `--read-only`, and takes
+the writer entry away: searches and reads are answered, a call that writes is
+refused. Later installs and updates keep the choice, and `--allow-writes
+--apply`, at your own terminal, takes it back. What it does not stop:
+[CLI reference](../docs/cli-reference.md#a-host-that-may-only-read).
+
 ## Uninstall
 
 ```bash
@@ -266,8 +278,7 @@ when a declared divergence outlives the gap it excuses.
 | `SessionStart:log-catchup`              | opencode exposes no session-start hook to a loaded plugin; the opt-in log catch-up shim has no carrier outside Claude Code / Codex                                                                                         |
 | `SessionStart:session-resume`           | opencode exposes no session-start hook to a loaded plugin; the project block of a session start has no carrier outside Claude Code / Codex                                                                                 |
 | `SessionStart:view-render`              | opencode exposes no session-start hook to a loaded plugin; the human view render runs there at the end of every dream pass instead                                                                                         |
-| `SessionEnd:gap-promote`                | opencode exposes no session-end hook; gap promotion runs only where the Claude Code lane fires it                                                                                                                          |
-| `SessionEnd:pulse-session-end`          | opencode exposes no session-end hook; a session's block of pulse work lines leaves the board after four hours of silence instead                                                                                           |
+| `SessionEnd:end-parts`                  | opencode exposes no session-end hook, so the capture worker receives no end: recurring gaps are not promoted there, and a session's block of pulse work lines leaves the board after four hours of silence instead         |
 | `SubagentStop:session-capture`          | opencode has no subagent lifecycle events, so a delegated sub-agent's turns never enter a capturable session                                                                                                               |
 
 - **V1 context inject rides an experimental hook**

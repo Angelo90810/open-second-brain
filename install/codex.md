@@ -194,7 +194,8 @@ through `cmd.exe` reports every Open Second Brain hook as failed without
 blocking the session; update Codex to 0.172.0 or later. In the Codex plugin
 every hook but `SessionEnd` has a 30 s timeout, because a cold `o2b-hook`
 start took 5 to 12 s on a Windows machine; Codex caps `SessionEnd` hooks at
-3 s. [`windows.md`](windows.md) has the rest of the Windows setup.
+3 s. One hook runs there: it writes the event down and returns, and a background
+worker does the rest of the session's end after Codex has moved on. [`windows.md`](windows.md) has the rest of the Windows setup.
 
 Codex runs a hook only after you have trusted it. Its hooks documentation
 says that non-managed hooks (the plugin's, and a `hooks.json` in
@@ -274,6 +275,18 @@ A process that must get no memory text in its prompts is started with
 `OPEN_SECOND_BRAIN_PROMPT_MEMORY=deferred`. Name that variable in the same
 `env_vars` list: without it the hooks are silent and the instructions of
 the servers still arrive.
+
+## A host that may only read
+
+```bash
+o2b install --target codex --read-only --apply --yes
+```
+
+This registers `open-second-brain` alone, started with `--read-only`, and takes
+the writer entry away: searches and reads are answered, a call that writes is
+refused. Later installs and updates keep the choice, and `--allow-writes
+--apply`, at your own terminal, takes it back. What it does not stop:
+[CLI reference](../docs/cli-reference.md#a-host-that-may-only-read).
 
 ## Machine-enforce write protection (optional)
 

@@ -49,14 +49,15 @@
         "`uninstall --target` removes only what install locks record; with no record it needs `--force-from-snippet`",
         "`o2b update` repairs stale entries, keeps edited ones and a copy of each file, and migrates the store",
         "`aider wrap` passes a live context sidecar via `--read`, then saves the new chat-history tail as a capture",
-        "`brain mcp-landscape` lists MCP servers declared in vault config files: packages and env names, never values",
-        "Reports linked projects or each host's verify state (`second_brain_wiring`)",
+        "`--read-only` registers one server that refuses writes, and updates keep it; `--allow-writes` undoes it",
+        "`second_brain_wiring` reports linked projects or host verify state; `mcp-landscape` the vault's MCP servers",
         "`install-cli` links the CLI, hook and MCP launchers and `vault-log` into `~/.local/bin`",
         "`completions <shell>` prints a completion script for bash, zsh, fish, elvish, nushell or powershell"
       ],
       "limits": [
         "Claude Code, Hermes, OpenClaw and ZCode install through their own plugin systems, not `o2b install`",
         "`mcp-landscape` reads only `.mcp.json`, `mcp.json`, `mcp_servers.json`, `claude_desktop_config.json` there",
+        "`mcp-landscape` lists the packages and names of variables, never values",
         "`aider wrap` requires a configured vault"
       ],
       "surfaces": {
@@ -166,7 +167,7 @@
       "status": "stable",
       "capabilities": [
         "Serves MCP over stdio by default or Streamable HTTP on 127.0.0.1 with a Host/Origin DNS-rebinding guard",
-        "Refuses to serve HTTP beyond loopback without `--api-key` or a minted token",
+        "`--read-only` or its variable refuses every writing call and lists only the tools that can read",
         "Tool profiles full, writer (5 always-loaded tools), catalog, recall, minimal; an unknown profile exits 2",
         "Returns the compact tool catalog or the full schemas of named tools (`tool_hydrate`)",
         "Narrows the served tools with `--allow-tool`, `--disable-tool` and `--max-tools`",
@@ -179,7 +180,8 @@
       "limits": [
         "HTTP answers each request with one JSON or single-event SSE response; progress tokens are refused there",
         "A server with no vault starts, but tools that need vault files refuse with `vault_required`",
-        "Route metrics store tool, scope, status, duration and argument names, never argument values"
+        "Route metrics store tool, scope, status, duration and argument names, never argument values",
+        "HTTP beyond loopback is refused without `--api-key` or a minted token"
       ],
       "surfaces": {
         "cli": ["mcp", "tool-call"],
@@ -295,21 +297,22 @@
       "summary": "One MCP process per user, code root, version and config serves every session through a native forwarder.",
       "status": "experimental",
       "capabilities": [
-        "`OPEN_SECOND_BRAIN_SHARED_SERVER=on` makes `scripts/o2b mcp` run the C forwarder instead of a Bun server",
-        "The forwarder starts `mcp shared serve` on a 0700 Unix socket when none answers, and falls back on failure",
+        "`OPEN_SECOND_BRAIN_SHARED_SERVER` on, 1, true or yes: `o2b mcp`, npm install too, runs the native forwarder",
+        "The forwarder starts `mcp shared serve` on a private socket or pipe when none answers, or falls back",
         "Each connection gets its own scope, tool table, folder and environment, resolved as `o2b mcp` would",
-        "One write gate and eight read slots for all sessions; refuses another version, root, config or wide variable",
-        "A `flock` keeps one process per socket; it exits after `mcp_shared_idle_exit_s` (600 s) with no connection",
+        "One write gate and eight read slots for all sessions; refuses another version, root, config, variable or right",
+        "A file lock keeps one process per address; it exits after `mcp_shared_idle_exit_s` (600 s) with no connection",
         "`mcp shared status`, `drain` and `handover`; `o2b update` hands older versions over to their sessions' end",
-        "After a crash the forwarder reconnects and replays `initialize`; at the fourth it runs a server of its own",
+        "After a crash the forwarder reconnects; at the fourth, or after 25 s of silence, it runs a server of its own",
         "Sessions are served as plain descriptors and the runtime's heap timer is off: an idle process barely wakes",
         "With the switch on, `brain pulse watch` runs the pulse watch as a module of the process and holds it",
         "`o2b doctor` and the session start name an older process still serving a session, with the restart"
       ],
       "limits": [
-        "Off by default; Linux and macOS only, Windows keeps one process per session",
+        "Off by default; Windows on arm64 keeps one process per session",
         "A request in flight when the shared process ends gets an error; it may still have been carried out",
-        "The package carries a forwarder binary only for the four platforms the release builds"
+        "The package carries a forwarder binary only for the five platforms the release builds",
+        "The setting `mcp_shared_server` only turns sharing off; the variable goes before it"
       ],
       "surfaces": {
         "cli": ["mcp shared serve", "mcp shared status", "mcp shared drain", "mcp shared handover"]
@@ -328,6 +331,7 @@
         "shared server",
         "stdio forwarder",
         "unix socket",
+        "named pipe",
         "memory footprint",
         "idle exit"
       ]

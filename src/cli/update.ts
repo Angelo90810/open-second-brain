@@ -73,19 +73,21 @@ import {
   chmodSync,
   constants,
   closeSync,
+  existsSync,
   fchmodSync,
   fstatSync,
   lstatSync,
   openSync,
   type Stats,
 } from "node:fs";
+import { join } from "node:path";
 import {
   cliLinksReportOf,
   describeCliLinks,
   keepLauncher,
   type CliLinksReport,
 } from "./launcher.ts";
-import { defaultConfigPath, resolveVault } from "../core/config.ts";
+import { defaultConfigPath, resolveMcpSharedServer, resolveVault } from "../core/config.ts";
 import { defaultRegistry } from "../core/install/registry.ts";
 import "../core/install/adapters/aider.ts";
 import "../core/install/adapters/codex.ts";
@@ -98,7 +100,7 @@ import "../core/install/adapters/kiro.ts";
 import "../core/install/adapters/opencode.ts";
 import "../core/install/adapters/pi.ts";
 
-import { runUpdate } from "../core/install/update.ts";
+import { InstallRecordError, runUpdate } from "../core/install/update.ts";
 import type { UpdateResult, UpdateTargetResult } from "../core/install/index.ts";
 import { storeMigrationHost, storeMigrationSite } from "./store-migration-host.ts";
 import { buildInstallEnv, openInstallBlockReader } from "../core/install/env.ts";
@@ -122,9 +124,11 @@ import {
   sharedUpdateStep,
   type SharedUpdateReport,
 } from "./shared-update.ts";
-import { isWindows } from "../core/runtime/index.ts";
+import { isWindows, processDirsEnv } from "../core/runtime/index.ts";
 import { platformWord, shellWord } from "../core/shell-quote.ts";
+import { sharedForwarderPath, sharedWatchWanted } from "../core/text/index.ts";
 import type { PlatformDirsEnv } from "../core/paths/index.ts";
+import { openPages } from "../core/pages/index.ts";
 
 interface ParsedUpdateArgs {
   readonly target: string | null;
@@ -380,10 +384,15 @@ async function cliLinksStep(): Promise<CliLinksReport> {
 
 /**
  * Start the watch service of this machine's store again, detached, as a
- * session start would: the shared process of an older version that ran it
- * has just handed over. Its pid, or `null` when it could not start.
+ * session start would, so shared or by itself by the switch of this shell
+ * and machine (a forwarder is looked for below `root`): the shared process
+ * of an older version that ran it has just handed over. Where the
+ * installer's unit is on this machine, that process was the unit's, which may
+ * carry a switch of its own. There the start is always shared, since the
+ * unit takes its place only from a shared one when it starts again. Its pid,
+ * or `null` when it could not start.
  */
-async function startWatchAgain(configPath: string): Promise<number | null> {
+export async function startWatchAgain(configPath: string, root: string): Promise<number | null> {
   try {
     const { openPulseStore } = await (await import("../core/pulse/index.ts")).openPulse().call();
     const { spawnPulseWatch } = await import("../core/pages/pulse/watch.ts");
@@ -391,10 +400,14 @@ async function startWatchAgain(configPath: string): Promise<number | null> {
     const { HOST_PULSE_LAUNCH } = await import("../core/maintenance/detached-launcher.ts");
     const opened = openPulseStore(configPath, PULSE_HOST_FACTS);
     if (opened.store === null) return null;
-    // As the shared process that ran it, whatever this shell's switch says.
-    return spawnPulseWatch(opened.store, configPath, HOST_PULSE_LAUNCH, {
-      shared: true,
-    });
+    const { pulseWatchUnitInstalled } = await openPages().unit();
+    const shared =
+      pulseWatchUnitInstalled(processDirsEnv()) ||
+      sharedWatchWanted(process.env, resolveMcpSharedServer(configPath), () => {
+        const path = sharedForwarderPath(process.platform, process.arch);
+        return path !== null && existsSync(join(root, ...path));
+      });
+    return spawnPulseWatch(opened.store, configPath, HOST_PULSE_LAUNCH, { shared });
   } catch (err) {
     if (err instanceof MissingOperationError) process.stderr.write(`warning: ${err.message}\n`);
     return null;
@@ -451,11 +464,18 @@ export async function cmdUpdate(argv: string[]): Promise<number> {
   const migrationHost = await storeMigrationHost();
   const sharedModule = await import("./mcp-shared.ts");
   await loadSharedUpdateStep(process.env);
-  const updated = runUpdate(defaultRegistry, env, {
-    dryRun: args.dryRun,
-    force: args.force,
-    target: args.target,
-  });
+  let updated: ReturnType<typeof runUpdate>;
+  try {
+    updated = runUpdate(defaultRegistry, env, {
+      dryRun: args.dryRun,
+      force: args.force,
+      target: args.target,
+    });
+  } catch (error) {
+    if (!(error instanceof InstallRecordError)) throw error;
+    process.stderr.write(`error: ${error.message}\n`);
+    return 1;
+  }
   const result: UpdateResult = {
     targets: updated.targets.map((t) =>
       t.brain === undefined ? t : { ...t, hint: otherBrainHint(t.target, t.brain, env.vault) },
@@ -486,7 +506,7 @@ export async function cmdUpdate(argv: string[]): Promise<number> {
       env: process.env,
       running: OPEN_SECOND_BRAIN_VERSION,
       dryRun: args.dryRun,
-      startWatch: () => startWatchAgain(configPath),
+      startWatch: () => startWatchAgain(configPath, sharedModule.SHARED_CODE_ROOT),
     },
     {
       control: sharedModule.control,

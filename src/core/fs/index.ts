@@ -1,4 +1,17 @@
-export { identityOfStats, pathIdentity, sameDevIno, sameIdentity } from "./fs-identity.ts";
+export {
+  ensureFolderForOwner,
+  fdIdentity,
+  giveMovedFile,
+  giveNewFile,
+  identityOfStats,
+  makeFolderForOwner,
+  makeFoldersForOwner,
+  openForOwner,
+  placeOfOpen,
+  pathIdentity,
+  sameDevIno,
+  sameIdentity,
+} from "./fs-identity.ts";
 export type { FileIdentity } from "./fs-identity.ts";
 export {
   RACY_WINDOW_MS,
@@ -59,5 +72,13 @@ export {
   readRegularText,
 } from "./regular-file.ts";
 export type { BoundedHash, NoFollowReadResult, RegularHeadRead } from "./regular-file.ts";
-export { repositoryRoot, repositoryRootName, repositoryRootNameBefore } from "./repository-root.ts";
-export type { RepositoryRoot } from "./repository-root.ts";
+export {
+  bareRepositoryRoot,
+  isNoProjectFolder,
+  realOrResolved,
+  repositoryRoot,
+  repositoryRootName,
+  repositoryRootNameBefore,
+  systemTempRoots,
+} from "./repository-root.ts";
+export type { NoProjectPlaces, RepositoryRoot } from "./repository-root.ts";

@@ -450,6 +450,13 @@ through unchanged:
 - the refusal of a writing call of a token that may only read,
   `token_read_only`, with the `tool` and, where the call names one, the
   `operation` in `data` (see [Limited tokens](#limited-tokens));
+- the same refusal of a server that was started to read only,
+  `server_read_only`, with the same data (see [A server that only
+  reads](#a-server-that-only-reads));
+- the refusal of a note whose head holds a misspelled `visibility` key,
+  `misspelled_visibility_key`; the message names the key and the word that was
+  meant (see "A misspelled `visibility` key" in
+  [`cli-reference.md`](cli-reference.md));
 - the vault adapter's refusals: `vault_required` (a note feature called
   on a machine with no vault) and `vault_binding_mismatch` (a note write
   to a vault that is not the one bound to this machine's brain store; the
@@ -520,7 +527,7 @@ unchanged.
 
 ## Tool Highlights
 
-The full server currently advertises 131 tools; the 18 deprecated predecessor
+The full server currently advertises 132 tools; the 18 deprecated predecessor
 names were removed in 1.0.0 and now answer a precise INVALID_PARAMS tombstone
 (see "Consolidated views and deprecated aliases" below). The table highlights
 the operator-facing core,
@@ -728,7 +735,7 @@ empty string being the legacy un-sharded log rather than an unknown machine.
 `since`, `until`) and returns the sealed plan for undoing the writes it names:
 one entry per target with `action` (`restore`, `delete`, `refuse`), `reason`
 when refused (`drift`, `interleaved`, `image-missing`, `unrecorded`,
-`already-reverted`), the selected `writes` oldest first, and `hash_now` /
+`already-reverted`, `PAGE_LOCKED`), the selected `writes` oldest first, and `hash_now` /
 `hash_to`; plus the `digest` that seals it and `next_command`. A selector
 naming none of `agent`, `device` or `path` is refused with `INVALID_PARAMS`
 carrying `unbounded_selector` - a time window alone is a vault rollback. There
@@ -1154,6 +1161,7 @@ Optional flags:
 - `--repo PATH` — repository root used for plugin manifest checks.
 - `--scope full|writer` — choose the full server or the always-loaded writer subset.
 - `--writer-only` — alias for `--scope writer`.
+- `--read-only` - refuse every call that writes, whoever makes it (see [A server that only reads](#a-server-that-only-reads)).
 - `--tool-profile full|writer|catalog|recall|minimal` — a named scope-plus-window bundle (see "Tool-surface profiles" below).
 - `--host-target <runtime>` — name the runtime that launched this server, so the capability report can cite that host's published tool ceiling. Install adapters write it into the registration they generate; an unrecognised value exits `2` naming the known ids. It also stands in for `--harness` when that option is absent, and changes nothing else.
 - `--harness <id>` — name the harness this server runs under (since v1.70.0), from the closed list under "Tool ceilings, `--host-target`, and the tool-profile ladder" in [`cli-reference.md`](cli-reference.md). It selects which `Brain/standing-rules/harness/<id>.md` file `brain_context` renders (see "Scoped operator rules" in [`how-it-works.md`](how-it-works.md)); the Claude Code plugin passes `--harness claude-code` and the Hermes plugin `--harness hermes`. An unrecognised value exits `2` naming the accepted ids. No tool argument names the harness.
@@ -1321,6 +1329,48 @@ full one. An older release can still widen access in these cases:
   over the current one.
 - The limit was written by hand into a file of the old version.
 
+### A server that only reads
+
+```bash
+o2b mcp --read-only
+OPEN_SECOND_BRAIN_MCP_READ_ONLY=1 o2b mcp
+```
+
+Either one is enough, and neither undoes the other. Any value of the variable
+but an empty one, `0` and `false` counts as yes. To set a host up this way use
+`o2b install --target <host> --read-only` (see "A host that may only read" in
+[`cli-reference.md`](cli-reference.md)).
+
+- **What it answers.** Searches and reads, under the same rule as a token with
+  [read access](#limited-tokens). `tools/list` holds the tools that have at
+  least one form that reads; `second_brain_capabilities` names the others as
+  withheld, with the reason. The rule for one call is the same as there, so a
+  listed tool may still refuse an operation or an argument that writes.
+- **What it refuses.** Every other call, a call of a tool it does not list
+  included, with the code `server_read_only`, the tool and, where the call
+  names one, the operation. The answer to `initialize` says that the server
+  only reads and that a retry gets the same refusal. That sentence stands first,
+  because some hosts cut the instructions at their end: before the identity
+  line, the purpose of the vault and the rules of the pulse board, whose places
+  in the text move by its length. So it is for a token that may only read, and
+  every other caller gets the instructions without it.
+- **What it does not start.** No refresh of the vault, no upgrade and no
+  nightly pass, and it records no use of a search result. It still parks an
+  answer that is over the budget, and fills the caches a read fills, such as
+  the search index, and adds to the count of paid calls to a decision model.
+- **Every way in.** It holds over stdio, over HTTP, where a token that may
+  write writes nothing either, for one connection of the shared process, and
+  for `o2b tool-call` when the variable is set.
+- **With the writer server.** `--read-only` with `--writer-only` or `--scope
+  writer` exits 2. Under the variable a writer server starts, lists the tools
+  that have a form that reads (`brain_context`,
+  `brain_pinned_context` and `brain_pulse`) and refuses the rest. `--tool-profile
+  dream-executor` refuses the flag and the variable with exit 2.
+
+This keeps a well-meant agent from writing. It does not hold a hostile one that
+has a shell: such an agent can start another server, run `o2b` or edit files.
+What the hooks of a host record of a session is separate and goes on.
+
 ### The HTTP server in the background
 
 `o2b mcp http` runs the HTTP server as a service of your own user, detached
@@ -1339,8 +1389,8 @@ Elsewhere, on Windows among them, every verb exits 2 and names the
 foreground command, `o2b mcp --transport http --port <port>`.
 
 - **`start`** takes `--host`, `--port` (default 7858), `--vault`,
-  `--config`, `--repo`, `--scope`, `--writer-only`, `--tool-profile`,
-  `--allow-tool`, `--disable-tool` and `--max-tools`. It waits until the
+  `--config`, `--repo`, `--scope`, `--writer-only`, `--read-only`,
+  `--tool-profile`, `--allow-tool`, `--disable-tool` and `--max-tools`. It waits until the
   server listens and prints its process id and address. When the server ends
   before that, `start` prints the last line it wrote and exits 1. A server
   that neither listens nor can be stopped is named with its process id, and
@@ -1379,8 +1429,8 @@ ends with your last login session unless lingering is on
 refused, because the key would lie in the definition of the service. Clients
 use tokens (`o2b mcp token mint`). The environment of your shell is not
 handed on, apart from the variables that say where things lie, `PATH`,
-`O2B_MCP_DRAIN_MS`, `OPEN_SECOND_BRAIN_MCP_TOKENS_REQUIRED` and
-`OPEN_SECOND_BRAIN_MCP_TOOL_PROFILE`. `start` refuses one of them that holds a
+`O2B_MCP_DRAIN_MS`, `OPEN_SECOND_BRAIN_MCP_TOKENS_REQUIRED`,
+`OPEN_SECOND_BRAIN_MCP_READ_ONLY` and `OPEN_SECOND_BRAIN_MCP_TOOL_PROFILE`. `start` refuses one of them that holds a
 control character. Of `PATH` the absolute folders are used, after the folder
 of the runtime and before the system's, so the server finds the programs your
 shell finds. Put every other setting into the configuration file. The environment of the service manager itself still
@@ -1623,7 +1673,9 @@ brain_note: refused (server_outdated). Open Second Brain 2.3.2 is installed, but
   working folder (none for a project at the home folder, whose name is the
   user's), that folder's last part (`~` for the home folder) and
   when its process started) while it refuses for a version,
-  written again at a refused call when it is missing; the bridge's
+  written again at a refused call when it is missing or names another
+  session of the same shared process, so it names the session refused last;
+  the bridge's
   short-lived server keeps none. The watch service at each check and each
   Markdown page build count the marks whose process still lives with the
   same start identity (one whose identity is unknown, none recorded or
@@ -1670,15 +1722,33 @@ per session where the host registers the writer split. With
 its servers with, a stdio `o2b mcp` is served by one shared process per OS
 user, code root, installed version and machine config instead. Host
 configurations do not change: hosts keep calling `scripts/o2b mcp ...`.
-Linux and macOS only; Windows, any other value of the switch, and a
-package without the forwarder binary for the platform keep the process of
-its own.
+It works on Linux, macOS and Windows; an install without the forwarder
+binary for its platform keeps a process per session. The release package
+carries the binary for Linux and macOS (x64 and arm64) and Windows (x64); a
+checkout builds its own with `native/forward/build.sh`.
+
+The switch takes `on`, `1`, `true` or `yes`, and `off`, `0`, `false` or
+`no`, in any letter case, with spaces or tabs around the word. Any other
+value counts as absent. An absent switch means the default, which is off.
+`mcp_shared_server: off` in the machine config (the same words) turns
+sharing off for every host of the machine, also for one started from a
+desktop, which sees no variable of a shell; the variable goes before it, and
+the setting turns nothing on. While the default is off, only a variable that
+says on shares, so the setting changes nothing yet: take the variable away to
+stop sharing. The forwarder, the watch service and
+`o2b doctor` read it. A machine config that cannot be read counts as off.
+An install from the package registry (`bin/o2b.js`, `bin/o2b-mcp.js`)
+follows the same rule: it becomes the forwarder in the same process, or runs
+it as a child where the runtime cannot replace itself. `o2b mcp http serve`
+never shares.
 
 ### The forwarder
 
 `scripts/o2b` (and `scripts/o2b-mcp`) run the native forwarder
 `native/forward/bin/<platform>/o2b-forward` (source
-`native/forward/o2b-forward.c`, standard C and POSIX only) in place of a
+`native/forward/o2b-forward.c`, standard C and POSIX only; on Windows
+`native/forward/bin/win32-x64/o2b-forward.exe` from `o2b-forward-win.c`; both
+share `forward-core.h`) in place of a
 Bun server when the switch is on, the verb is a stdio `mcp` server (not
 `token`, `shared`, `http`, `--transport http`, `--probe` or `--help`) and the binary
 for the platform exists. A session that carries
@@ -1701,19 +1771,33 @@ once, and starts no shared process. Otherwise the forwarder:
    socket, connects again, and otherwise starts
    `o2b mcp shared serve --socket <path>` detached (its own session,
    folder `/`, output to the log beside the socket, the runtime's repeating
-   heap timer off, see "Wakeups" below), waiting at most 5 seconds
-   (`O2B_FORWARD_START_MS`). The process starts with the session's
+   heap timer off, see "Wakeups" below). It learns how that process ended
+   when it ends before anybody answers: exit code 2 says that this machine
+   cannot share (no lock can be taken in the folder, or no address can be
+   made in it), and the session runs
+   as a process of its own at once; after exit code 0 or 3 (another process
+   serves already, or its place did not come free) and after one end of any
+   other kind (an error at its start as well as a kill; the log beside the
+   socket has the reason) it starts another one; after a second such end it
+   runs a process of its own. When half of the time has passed without an
+   answer or an end it starts one more. The whole way to the answer to the
+   hello, over every try and every connection, takes at most 5 seconds
+   (`O2B_FORWARD_START_MS`). The process
+   starts with the session's
    environment less the variables that name one session, its agent or its
    secret (`OPEN_SECOND_BRAIN_SECRETS_PASSPHRASE`,
    `OPEN_SECOND_BRAIN_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`,
    `OPEN_SECOND_BRAIN_SESSION_ROLE`, `OPEN_SECOND_BRAIN_LANE_ID`,
-   `OPEN_SECOND_BRAIN_WORK_ID`, `VAULT_AGENT_NAME`; the launcher and the
-   watch service's detached start leave them out too), and with no
+   `OPEN_SECOND_BRAIN_WORK_ID`, `VAULT_AGENT_NAME`; the watch service's
+   detached start leaves them out too, and a process started from a shell
+   drops them once it is the one that serves), and with no
    descriptor of the forwarder's but its standard three, so the first
    session's identity and the host's pipes stay with that session;
 3. sends a hello: protocol number, installed version, code root, the
-   launcher's argv, its working folder and its whole environment, and
-   reads one line back. A process that hangs up without an answer is one
+   launcher's argv, its working folder, its whole environment and what the
+   process inherited from its host (see "What a connection gets"), and
+   reads one line back. A process that hangs up without an answer, or
+   refuses with `draining`, is one
    that is ending: the forwarder connects again, within the bound of
    step 2, and starts the next process when nothing listens any more. A
    hello longer than the 1 MiB the process reads is never sent, since every
@@ -1729,25 +1813,68 @@ once, and starts no shared process. Otherwise the forwarder:
    request may have been carried out, in full or in part, and asks to check
    its effect before it is sent again; the forwarder never sends it a
    second time. Half a line from the broken server is dropped, and the
-   forwarder connects again (starting a process when needed), replays the
-   session's cached `initialize` and `notifications/initialized`, drops the
-   answer to that `initialize`, and goes on. It does so for the first three
-   losses. At the fourth, when no shared process can be reached, and when
+   forwarder reads the switch again: where it says off by now (the setting,
+   for a session whose variable says nothing), the session goes on with a
+   server of its own. Otherwise it connects again (starting a
+   process when needed), replays the session's cached `initialize` and
+   `notifications/initialized`, waits up to 10 seconds for the answer to that
+   `initialize` and drops it, and goes on. It does so for the first three
+   losses; a connection that lasted ten minutes begins the count again. At
+   the fourth, when no shared process can be reached, and when
    one welcomes the session and then does not answer the handshake, it
    starts a server of the session's own as its child, replays the same
    lines to it and stays with it, with one line on its standard error
    (`o2b mcp: <reason>; continuing with a server of this session's own`).
    That server is the ordinary server of a session and takes over none of
-   the duties of the shared process;
+   the duties of the shared process.
+   A process that runs and says nothing is given up as well: while the
+   session waits for an answer, the forwarder asks after 5 seconds without a
+   word whether the process is there, with a line the process answers whatever its calls
+   do. After 25 seconds without any answer the calls in flight get the same
+   error, and the session goes on with a server of its own, without another
+   try to share. After the end of the session's input it asks nothing more and
+   waits for the last answers as long as the process runs;
 5. ends when its input ends, after the answers still on their way.
 
 Any failure before the session's first byte is read (no folder, no lock,
-no start within the bound, a refused or unanswered hello) replaces the
+no start within the bound, a refused or unanswered hello, a forwarder the
+system does not start) replaces the
 forwarder with the old command, `bun run <flags> src/cli/main.ts mcp ...`,
 with one line on its standard error naming why. A session never fails to
 start because of the shared process. The flags keep the files of the folder
 a session starts in away from Bun, for the shared process as for a session's
 own server (see [Machine-local config](architecture.md#machine-local-config)).
+
+### On Windows
+
+The steps, their limits and their words are the same. What the system makes
+different:
+
+- The process listens on a named pipe with a random name. Its address is a
+  small file, `s-<digest>.sock` in
+  `%LOCALAPPDATA%\open-second-brain\run`, with the pipe's name and a random
+  word. The file appears once the pipe listens and goes away when the
+  process stops; after a crash it stays until the next start or `o2b update`
+  removes it. The folder is made for the user, the administrators and the system
+  only, and closed to anybody else again at each start of a process; a folder
+  or a pipe that belongs to anybody else is not used.
+- Every connection says the word in its first line. A pipe can also be opened
+  over the network with the user's own account, the file with the word
+  cannot; a first line without it is refused (`door`).
+- The locks are `LockFileEx` in place of `flock`, with the same three answers:
+  taken, held, not possible here.
+- The names of environment variables are compared without regard to letter
+  case, and a path is compared in its whole form.
+- A pipe cannot be closed in one direction, so a session ends its input with a
+  line that holds only the byte 0x04, which no JSON text contains.
+- A program cannot be replaced by another one. "A process of its own" is a
+  child of the forwarder with the same standard input and output, and it ends
+  with the forwarder.
+- The shared process starts outside the job of the host. Where the host's job
+  lets no process out, a shared process would end with the first host, so the
+  session runs a process of its own and says so on its error output: "a shared
+  server would end with this host". Which agent programs do that has not been
+  tried; `o2b mcp shared status` shows whether your sessions share.
 
 ### What a connection gets
 
@@ -1769,6 +1896,28 @@ session, agent and harness variables of one session are never seen by
 another session's call. A child process started for a call gets the
 connection's environment and folder. Writes of all connections pass one
 write gate, one at a time in arrival order, as one process's writes do.
+One thread answers every session, so what it waits for without giving the
+loop back is bounded: the locks of the stores and files, and the few commands
+it still runs that way, share 3 seconds between two turns of the event loop
+(`SYNCHRONOUS_STRETCH_MS`; a command started when little of them is left still
+gets a second, out of 3 more), and the write gate gives the loop back after each
+write. A lock another process keeps longer than that refuses the call that met
+it, where a server of a session's own waits 5 seconds, and a program that
+needs longer counts as not answering. The search index is waited for 3 seconds
+at each statement; a search that meets an index another process holds is
+refused. The commands that may take longer (a resolver, codegraph, the history
+of a note) run beside the loop with their own limits, and the first search over a
+large vault without a store or an index gives the loop back while it builds
+one, so it may end with `search timeout after 10000ms` while the build goes on.
+A recovery point is packed faster than elsewhere and is about a fifth larger;
+the programs that pack it have 15 seconds in all, and past them the operation is
+refused before it changes anything, with the advice to run it with the `o2b`
+command. What packs without a program has no such limit: the archive itself on
+Windows, and the compression where `zstd` is not installed. A stretch stays below 10 seconds with two exceptions: the recovery
+point of a brain of more than about a gigabyte, and a dream pass
+(`brain_dream`, or `brain_maintenance` with a pass due), which works about 25 ms
+on each record it changes, without a break. A pass that changes several hundred
+records at once is better run by itself, with `o2b brain dream`.
 The start-up maintenance of a session (the background vault refresh,
 which also runs the content repairs' start check) runs when a full-scope
 connection first lists tools, in that connection's context, as a process
@@ -1787,17 +1936,42 @@ The hello is refused, and the session runs as a process of its own, for:
 | `version` | another installed version |
 | `root` | another code root |
 | `config` | another machine config file than the one the process serves (compared as the file each resolves to, so `OPEN_SECOND_BRAIN_CONFIG` set or unset makes no difference when both name the same file) |
-| `environment` | a process-wide variable differs from the shared process's (`HOME`, `USERPROFILE`, the `XDG_*` data, state, config and cache folders, `APPDATA`, `LOCALAPPDATA`, `OPEN_SECOND_BRAIN_STORE_ROOT`, `OPEN_SECOND_BRAIN_STORE_DUAL_WRITE`, `OPEN_SECOND_BRAIN_SEARCH_DB`, `OPEN_SECOND_BRAIN_DEDUP_CACHE_DIR`, `O2B_DEVICE_ID`, `O2B_INSTALLATION_SECRET`, `VAULT_DIR`, `OPEN_SECOND_BRAIN_VAULT`, `O2B_PLUGIN_ROOT`, `O2B_SKIP_DEP_BOOTSTRAP`, every `OPEN_SECOND_BRAIN_EMBEDDING_*` and `OPEN_SECOND_BRAIN_SEARCH_RERANK_*`), one of them is a relative path, or the session carries `OPEN_SECOND_BRAIN_SECRETS_PASSPHRASE` |
+| `environment` | a process-wide variable differs from the shared process's (`HOME` except on Windows, where it is a shell's own, `USERPROFILE`, the `XDG_*` data, state, config and cache folders, `APPDATA`, `LOCALAPPDATA`, `OPEN_SECOND_BRAIN_STORE_ROOT`, `OPEN_SECOND_BRAIN_STORE_DUAL_WRITE`, `OPEN_SECOND_BRAIN_SEARCH_DB`, `OPEN_SECOND_BRAIN_DEDUP_CACHE_DIR`, `O2B_DEVICE_ID`, `O2B_INSTALLATION_SECRET`, `VAULT_DIR`, `OPEN_SECOND_BRAIN_VAULT`, `O2B_PLUGIN_ROOT`, `O2B_SKIP_DEP_BOOTSTRAP`, what the runtime itself reads for the whole process: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` in either letter case, `NODE_EXTRA_CA_CERTS`, `NODE_TLS_REJECT_UNAUTHORIZED`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `TZ`; every `OPEN_SECOND_BRAIN_EMBEDDING_*` and `OPEN_SECOND_BRAIN_SEARCH_RERANK_*`), one of them is a relative path, the session carries `OPEN_SECOND_BRAIN_SECRETS_PASSPHRASE`, or something the process inherited differs or cannot be read. On Linux and macOS that is the umask, the root folder, the groups, the limits on file size, address space, data, processor time, processes, stack and (the hard one) open files, and the confinement; on Linux also the mount, network, user, process, host name and time namespaces, the capabilities, and a system call filter or a ban on new privileges, with which a session never shares; on Windows the logon session, the integrity level, raised rights, and a restricted token or an app container |
 | `not_shareable` | the argv asks for HTTP, a probe or the dream executor profile |
 | `launch` | `o2b mcp` would refuse the argv; the message is its own |
-| `draining` | the process is draining |
+| `door` | on Windows, a first line without the word of the address |
+| `draining` | the process is ending; the forwarder asks the next one instead |
 | `malformed` | the first line is not a hello or control request |
 
 ### Life cycle and control
 
-The shared process holds an exclusive `flock` on the `.lock` file beside
-its socket while it accepts sessions, so a second start exits at once; ten
-sessions starting together leave one process. It exits by itself after
+The shared process holds an exclusive lock (`flock`) on the `.lock` file beside
+its socket while it accepts sessions; ten sessions starting together leave
+one process. A start asks the address as well as the lock: when somebody
+answers, it exits (code 0), also when the lock file was removed under the
+process that serves; when the lock is held and nobody answers, a process is
+ending, and the start waits up to 5 seconds for its place (code 3 when it
+does not come free). A lock that cannot be taken for another reason (a file
+system without locks, a folder that cannot be written) does not count as a
+running process: the start says so in the log and exits with code 2.
+
+A process that stops, for idleness, a drain, a signal or a hand-over, first
+removes its address (a hand-over moves it to a name of its own), then stops
+its watch module, then lets the lock go, and only then waits for what is left:
+the calls that still run, and at a hand-over the sessions it has, which it
+serves until they end. So the next process serves new sessions at once. Its end touches nothing at the address, which is the next
+process's by then. One exception for the watch module is below: a hand-over
+because a call hangs.
+
+A call waits for its turn behind the calls of other sessions for at most
+60 seconds. Then the process hands over: every waiting call is answered with
+an error that says it was not carried out, and never is, and each session
+without a running call goes on with the next process. A session kept for a call
+that runs is served on, and when another call of it waits for a minute that one
+is answered the same way. The call that held the turn is not ended; the process
+exits after it.
+
+The process exits by itself after
 `mcp_shared_idle_exit_s` seconds with no connection (machine config key,
 whole seconds from 1 to 86400, default 600; environment twin
 `OPEN_SECOND_BRAIN_MCP_SHARED_IDLE_EXIT_S`), and removes its socket,
@@ -1815,7 +1989,7 @@ watch service's start holds it, whether it handed over, its watch module
 and its open connections (scope, harness, folder, whether each is carried
 as a descriptor or on the runtime's socket, and the session's stamp: the
 hash a writer of that session stamps its records with, never the session
-id); `drain` stops it accepting, lets every connection finish its
+id), and the last five hellos it refused, with their reasons; `drain` stops it accepting, lets every connection finish its
 in-flight calls, and exits it (the forwarders then start a new one at
 their next request); `handover` stops it accepting new sessions, moves its
 socket to a name of its own (`s-<digest>.h<pid>.sock`, where it answers
@@ -1828,10 +2002,14 @@ id; it is cut when it passes 4 MiB at a start. `o2b doctor` reports the
 mode a session takes, the process (pid, version, sessions, held or not,
 watch module on or off), every older process of this install that handed
 over and still serves sessions (with the advice that a restart of those
-sessions runs the installed version), and any socket nothing answers on
+sessions runs the installed version), how many connections were refused with the
+last reason, and any socket nothing answers on, with a note where the lock
+beside it cannot be asked
 (`shared_mcp`; only such a socket fails the check, since the lock, start
-lock and log every exit leaves are no fault, and the check creates no
-file).
+lock and log every exit leaves are no fault, and the check leaves no
+file). `status`, `drain` and `handover` look for the process of the installed
+version; one of an earlier version is found by `o2b update` or with `--socket`, and
+`o2b doctor` names it once it handed over.
 
 A session that a process of an older version still serves after an update
 handed it over is told so once, at its next session start (a resume, a
@@ -1848,9 +2026,11 @@ own line (`hooks/README.md`, outdated session) is printed instead.
 
 ### The watch module
 
-With the switch on, the pulse board's watch service (`o2b brain pulse
-watch`, `docs/pulse-web.md`) runs as a module of the shared process
-instead of a process of its own. It is the same service, event-driven and
+With the switch on, the pulse board's watch
+service (`o2b brain pulse watch`, `docs/pulse-web.md`) runs as a module of the
+shared process instead of a process of its own. The process it starts takes
+what a session must have in common with it from the install's forwarder;
+without one it serves no session. It is the same service, event-driven and
 writing nothing while idle; only its process changes:
 
 - `o2b brain pulse watch` (the installer's unit, a session start's
@@ -1859,19 +2039,28 @@ writing nothing while idle; only its process changes:
   exit for idleness. When a shared process of that config already runs (a
   session's forwarder started it), the start asks it to hand over and
   takes its place. A detached start (a session start's, or `o2b update`'s
-  restart of the watch after a hand-over, which always starts the shared
-  form) holds the process as a stand-in (`stand_in` in `status`): the
+  restart of the watch after a hand-over, where the switch still says on or the installer's unit is there) holds the process as a stand-in (`stand_in` in `status`): the
   unit's or a start by hand takes its place the same way. A held process
   that is no stand-in is the service already running: a second start
   beside it says so and exits 0, as with a service of its own, and never
-  hands it over. The process stops its watch module before it releases
+  hands it over. On a machine where nothing can be shared (exit code 2
+  above) the command says so and runs the service by itself. The process stops its watch module before it releases
   its lock, so the start that takes its place finds the store's watch
   free. A stop is a clean end (exit 0); a held process that handed over
   exits 75 after its last session, so its unit starts it again. The
   installer's unit carries the switch from the installer's environment.
+- When a call hangs and the process of the watch service lets its sessions go
+  (above), it keeps the module until it ends, so the board stays watched and
+  its page served: the next process, which a session starts, leaves the module
+  to the service, and the unit starts the service again only once this process
+  ended. `o2b update` asks such a process of an older version for the module
+  and starts the service again for the new one; its session is kept. A start by
+  hand beside it says that the service runs. A stand-in, and a process a session
+  started, stop the module as at every hand-over.
 - A process a session's forwarder started runs the module only where
   nothing else would: the machine switch
-  `OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO` allows it, no unit of the installer
+  `OPEN_SECOND_BRAIN_PULSE_WATCH_AUTO` allows it, the session that started
+  the process was no automated run (`CI` set), no unit of the installer
   is on the machine, and the machine is on the brain store and serves the
   web page or writes the Markdown page. It still exits after its idle
   period, and the service with it.
@@ -1911,12 +2100,47 @@ wake per burst, and no timer while it idles. With the watch module the
 memory allocator's scavenger thread adds about ten more after each minute
 check.
 
+### What a session costs
+
+Measured on Linux x64 with Bun 1.5.0, a config and a store of its own for
+each row, and a host that registers the writer split, so a session means two
+servers. Memory is the proportional share in MiB (Pss, the swapped part
+included) right after the sessions opened, its highest point; an idle
+process gives memory back later.
+
+| Sessions | A process per session | Shared process | Forwarders | Shared, in all |
+| --- | --- | --- | --- | --- |
+| 1 | 113 | 49 | 0.3 | 49 |
+| 7 | 602 | 55 | 2.1 | 57 |
+| 20 | not measured | 60 | 5.9 | 66 |
+
+The first column of twenty sessions was left out because forty servers of
+their own would have disturbed the other work of the machine. The numbers of
+a whole day are not in yet; the switch stays off by default until they are.
+
+The watch service is part of every number: a process of its own in the
+second column, a module of the shared process in the others.
+
+- Idle, a forwarder never wakes up and the shared process does so 6 to 14
+  times a minute. Seven sessions with processes of their own and a watch
+  service woke up about 560 times a minute. Neither form writes to disk
+  while idle.
+- A session is ready after about 25 ms when the shared process runs and
+  after about 250 ms when it starts it. A server of its own took about
+  190 ms.
+- One call at a time takes as long as on a server of its own. Calls that
+  several sessions send at the same moment take turns: with seven at once
+  the median of `brain_search` was 19 ms in place of 5 ms, and that of
+  `brain_note` 134 ms in place of 65 ms.
+
 ### Not in this release
 
-Windows keeps a process per session (a named pipe, a per-user secret in
-the first frame and a forwarder that copies with two threads are the next
-step), and hosts that could speak HTTP still use the forwarder. The
-switch is off by default.
+Hosts that could speak HTTP still use the forwarder. Windows on arm64 has no
+forwarder binary and keeps a process per session. An install from the plugin
+market or from git carries no binary either, unless you build one. The switch
+is off by default on every system. Turn it on where you run many sessions at
+once, and off again with the same variable: a session that runs keeps its
+process until it ends or loses it.
 
 ## Runtime capability window
 
@@ -2828,25 +3052,25 @@ the browser, in the session block and in the prompt hook's lines.
 
 1. `kind`: `question`, `approval`, `action` or `notice`. A notice keeps
    its kind (see "Notices" below).
-2. `summary`: 1 to 400 characters, one line, at least one of them
+2. `summary`: 1 to 120 characters, one line, at least one of them
    visible: a summary of white space only is refused `invalid` naming
    `summary` ("summary must hold a visible character"), on a raise, an
-   edit and a restating raise, for every kind. Text such as
-   `Promise<void>` is fine, since the page shows it as literal text. The
-   summary of a notice leads with the result, then what it concerns.
+   edit and a restating raise, for every kind. It holds the essence
+   alone, the result first: it is the line of a listing, a card and a
+   notification. Quotations, addresses, lists of names and the reasons go
+   to `details`, and a longer summary is refused with that advice. Text
+   such as `Promise<void>` or a name in quotation marks is fine, since the
+   page shows it as literal text. The limit binds new writes: an item an
+   earlier version stored with up to 400 characters is read, shown whole,
+   answered, closed and edited in its other fields as before, and cut at
+   the end of a word where one line has less room.
 3. `details`, a close's `answer` and an `answer`'s `text`: 1 to 1500
-   characters of plain text, several lines allowed. Write `details` in
-   short lines: one option or step per line, numbered ("1." or "1)") when
-   the owner picks among them. The pages show the line breaks and the
-   list lines as written: a run of lines as a paragraph, lines that start
-   with a number as a numbered list under those numbers, lines that start
-   with `-`, `*` or `•` as a bulleted list, a blank line between blocks,
-   and a one-line text that counts its options inline with at least three
-   markers of one spelling ("... 1) first 2) second 3) third") as a
-   numbered list. A nested list and markers other than
-   `1.`, `1)`, `-`, `*` and `•` are shown as written. No other markup
-   renders: a heading, an image, emphasis or a tag is recorded and shown
-   as text.
+   characters, several lines allowed. The pages show an answer as plain
+   text (the web page with its line breaks, the Markdown page on one
+   line) and `details` as a small part of Markdown
+   (["The details of an item"](#the-details-of-an-item) below). Write them
+   in short lines: one option or step per line, numbered ("1." or "1)")
+   when the owner picks among them.
 4. `waiting`: `blocked` (the agent stopped this line of work) or
    `continuing`, with `meanwhile` (1 to 200 characters, one line) saying
    what the agent does meanwhile and on which assumption. A `notice`
@@ -2870,6 +3094,73 @@ the browser, in the session block and in the prompt hook's lines.
    text above;
    `letters`: two to four lower-case letters and digits, the last a letter,
    never `q`; `quote`: 1 to 400 characters.
+
+##### The details of an item
+
+The web page and the Markdown page draw the same parts of a details text.
+The web page shows the details of an open, an answered, a closed and a
+replaced item, the Markdown page those of an open and an answered one.
+What is none of these parts is shown as written, never dropped.
+
+1. A run of lines is a paragraph with its line breaks; a blank line ends a
+   block.
+2. Lines that start with a number and `.` or `)` are a numbered list under
+   those numbers, lines that start with `-`, `*` or `•` a bulleted one. A
+   list line two columns or more deeper than the item above it opens a
+   list inside that item, to four levels. A numbered list needs two items,
+   so "1. 5 May 2026" stays as written; a single item that a code block or
+   a text parts from a list of two or more belongs to that list when its
+   number goes on from it, or into it. One line that counts its options
+   inline with at least three markers of one spelling ("... 1) first 2)
+   second 3) third") is a numbered list too.
+3. A row with vertical lines, a line of dashes with as many cells
+   (`:---`, `:---:` and `---:` align a column) and further rows are a
+   table; when the first row starts with a vertical line, every row does.
+   `\|` is a vertical line inside a cell. A line with a vertical line and
+   no line of dashes under it is text. A table has at most 30
+   columns, and the tables of one text have at most 1000 cells together;
+   one that goes over either is text.
+4. Lines between two lines of three backticks are a code block, lines that
+   start with `> ` a quote (one whose text starts with a digit, such as
+   "> 5 MB", is text), and `#` to `######` before a text a small heading.
+   A table, a quote or a heading indented under a list item is text of
+   that item: start it at the edge of the line.
+5. Inside a line: `**bold**`, `*italic*` or `_italic_`, code between
+   backticks, `[text](address)`, and an address on its own. A mark counts
+   at the edge of a word only, so `snake_case` and `*.ts` stay as written;
+   a backslash before a mark keeps it as text. A name that starts or ends
+   with an underscore or an asterisk belongs in backticks.
+6. A link opens an `https://` or `http://` address, on the web page in a
+   new tab, and carries the whole address as its tooltip. A full stop, a
+   comma or a closing bracket behind an address alone is not part of it.
+   An address of more than 60 characters is shortened on the web page,
+   never in its target. An address that hides where it goes (an unseen
+   character, a direction mark, a backslash, a user name before `@`, an
+   encoded line break) stays text, and where the words of a link hold
+   anything that reads as another host than the one it opens ("example.org",
+   "report.pdf", `localhost`, a number of four parts), or as another port
+   of it, the host it opens stands behind it in brackets.
+   On the Markdown page `$`, `==` and square brackets inside an address
+   are percent-encoded.
+7. HTML, images and other schemes stay text and load nothing. Code that
+   starts with `=` or `$=` has these signs before it on the Markdown page,
+   and a code block that starts with them stands there line by line, since
+   a plugin of the editor would run it.
+
+A short title, and everything else in the details:
+
+```json
+{
+  "action": "raise",
+  "kind": "notice",
+  "summary": "Reply published in the thread about shared agent memory",
+  "details": "[Open the reply](https://social.example/agent/status/1024), 2 minutes after the post.\n\n| Part | What it says |\n|---|---|\n| Question | How long to keep the notes a curator rejects |\n| Answer | **Two weeks**, then delete them |\n\nNext:\n- watch the thread until Friday\n- report replies as one notice",
+  "change_text": "A reply went out in the thread about shared agent memory.",
+  "spoken_text": "A reply is published in the thread about shared agent memory."
+}
+```
+
+##### What a write answers
 
 A successful write answers `{ status: "ok", group, lines:
 "recorded" | "already_recorded" | null, results: [ { index, action, token,
@@ -3538,7 +3829,7 @@ texts, like every fixed word of the board.
 **The notice rule.** The next sentences of the instructions say when an
 outcome goes on the board though nobody asked for it:
 
-> Promptly raise a notice for a confirmed merge, deploy or release, acceptance verdict, material failure, published task or pull request, changed decision or comparable outcome the owner should know without opening the chat: one line, result first, then what it concerns. Use replaces when updating open notices on the same subject; keep all facts still true and unrelated outcomes separate. Routine progress (edits, commits, green checks, retries) goes to work lines, never a notice. An outcome that also needs the owner's decision is one ask led by the result, not a notice.
+> Promptly raise a notice for a confirmed merge, deploy or release, acceptance verdict, material failure, published task or pull request, changed decision or comparable outcome the owner should know without opening the chat: one short line, result first, rest in details. Use replaces when updating open notices on the same subject; keep all facts still true and unrelated outcomes separate. Routine progress (edits, commits, green checks, retries) goes to work lines, never a notice. An outcome that also needs the owner's decision is one ask led by the result, not a notice.
 
 The rule is a test with examples, not a closed list. It is defined once,
 in `src/core/pulse/notice-rule.ts`, and every surface that carries it is
@@ -3897,8 +4188,11 @@ notice a successor replaced reads `replaced by <the successor's token>`
 instead. A successor's line is followed by a line naming the notices it
 replaced (`Replaces: fx26, fx29`). Every text
 an agent wrote is written as literal text, so a summary, a work line or
-details never render as an image, a link, HTML or a heading, and the one
-list a record forms is the list of the list lines of its details. It is written after every board change on that machine, when the
+an answer never renders as an image, a link, HTML or a heading. The
+details form the blocks and marks named under
+["The details of an item"](#the-details-of-an-item) and nothing else: no
+image, no HTML, no code block with a language a plugin could run, no link
+but to an `https` or `http` address. It is written after every board change on that machine, when the
 view folder exists, and by every render pass (`o2b view render`, the end
 of a dream pass, the session start hook), which rewrites it when its bytes
 differ, so a change from another machine shows after the next board call
@@ -3914,6 +4208,144 @@ or removed, the page is not written while it is there, and a render pass
 file that starts with the generated line is the page, edited or not. With
 the view folder at the vault root, the note tools refuse `pulse.md`
 and its copies as they refuse the other view pages.
+
+## Reading a part of a note
+
+`brain_read_note` reads a note, or a part of it, from the page as it stands
+now. It asks no index and writes nothing. The part is named in one of three
+ways, and two of them together are refused:
+
+- `line_start` and `line_count`. Without them the note is read from its
+  first line.
+- `path` as the pointer of a search hit, such as `Notes/plan.md:L120-L159`.
+- `section`: the heading, with its level or without, or its path, such as
+  `Plan > Decisions`. The section comes with its subsections. A heading in a
+  code block or in a comment is no heading here.
+
+Each line of `content` starts with its number in the file, front matter
+included. `total_lines`, `lines_before` and `lines_after` say what stands
+around the part, `pointer` names it again, and `checksum` names the state of
+the whole page. One answer holds up to 20000 characters and ends between two
+lines; when it ends early, `next_line` and `asked_end` say how to read on. A
+line longer than that is given whole.
+
+The paths are those the note tools may touch, and pages below `Brain/` can be
+read as well, on a machine that switched to the brain store from the store and
+not from the files it left behind. The daily log and the compiled pages, such as
+`Brain/active.md`, are no pages of the store: there they answer
+`target_missing`, and the resources `o2b://log/{date}` and
+`o2b://preferences/active` give them. The write binding does not limit a read. The codes of a refusal
+are `target_missing`, `target_unreadable`, `line_past_end` with
+`total_lines`, `section_not_found`, and `section_ambiguous` with the paths
+and lines of up to ten headings of that name.
+
+A caller on another machine reads the page without its private parts, private
+keys and credentials. Every line keeps its number, and an empty line or a
+placeholder stands where something is held back. Numbers, headings and the
+checksum are taken from that text, so where something is held back its checksum
+differs from the one a caller on this machine gets for the same page. A page it
+may not read answers like a page that is not there.
+
+## Editing a part of a note
+
+`brain_update_note`, and `update_note` in `brain_write_batch`, take `edit` in
+place of `content`. It changes one place of the body and keeps every other
+byte. `text` is the new text, and `mode` says where it goes:
+
+- `replace_section` replaces the section `section` with its subsections.
+  `text` starts with a heading line of the same level, as `brain_read_note`
+  shows it. The blank lines at the end of the section stay. An empty `text`
+  removes the section and needs `allow_empty`.
+- `insert_before` and `insert_after` put `text` before the heading of
+  `section`, or after the end of its last subsection.
+- `prepend` puts `text` below the front matter.
+- `replace_text` replaces the exact text `find` everywhere in the body, when it
+  stands there `expected_count` times. Places are counted from left to right
+  and do not overlap.
+
+An insert adds a blank line above and below its text where none stands. A
+section is named as in a read. An edit that leaves the note as it was writes
+nothing and answers `updated: false`. A missing note is refused and not made.
+
+The codes of a refusal are `section_not_found`, `section_ambiguous`,
+`section_heading_missing`, `count_mismatch` with the `count` found,
+`blank_overwrite_refused`, and `invalid_operation`, among others for a text
+that opens a code block or a comment and does not close it, or that would hide
+a heading outside the place.
+
+A caller on another machine that is not shown the whole body gets
+`private_parts_held` for every `edit` of that note, whatever it names. A whole
+`content` of such a caller is refused as well when it holds the mark of a
+hidden credential more often than the note does, or holds it at all while the
+note has a credential the caller is not shown. Appending stays possible.
+
+**Fields.** `null` in the `frontmatter` of an update removes that field. The
+fields that say who may read or write the note (`owner`, `visibility`,
+`access`, `confidentiality`, `sensitivity`, `locked`, `content_class` and
+`origin_channel`) are not removed, and no tool sets `locked`. A text keeps
+its type: `42` sent as a string is written as `"42"`, sent as a number as `42`;
+the words `yes`, `no`, `on` and `off` are quoted, a date is not. A field that
+holds nested values, a block text or a comment is not rewritten:
+`target_frontmatter_lossy`.
+
+**Lines.** What a write does not name stays byte for byte. One field is
+excepted: a note stamped `origin_channel: cli` gets the channel of the tool
+that changes it. A note whose line
+ends are all CRLF gets the text of the caller with CRLF; one that mixes both
+kinds gets it as sent. A note without front matter gets no empty block, unless
+its text would be read as fields without one.
+
+## Writing over the state that was read
+
+`brain_read_note` and every creation, update and append of a note return a
+`checksum`: 16 hexadecimal digits that name the state of the whole page.
+`brain_update_note`, `brain_append_note` and those two operations of
+`brain_write_batch` take it back as `expected_checksum`. The write is then
+made only when the note is still at that state right before it is replaced.
+Otherwise it is refused as `checksum_mismatch` with the current `checksum`,
+and the note stays as it is; read it again before deciding what to write. A
+write that would change nothing is refused for an old checksum too. A call
+that names none works as before.
+
+One checksum that does not match refuses a batch before its first write. A
+note can change while a call runs: the answer is then `checksum_mismatch`,
+`target_missing` or `PAGE_LOCKED`, by what became of it, or `target_changed`
+when all that changed is a part the caller is not shown. A call that named no
+checksum is told `target_changed` in each of these cases.
+
+The checksum of a caller on another machine is taken from the text that caller
+is shown. Where a part is held back it differs from the one a caller on this
+machine gets, and other words in that part do not change it. The kept answer of a
+repeated `request_id` holds no checksum.
+
+Of two writers on one machine that name the same checksum, one is applied and
+the other refused. What stays open is what the section below names as not
+covered: a program that takes no lock, and a writer that was stopped for longer
+than its lock lasts.
+
+## Pages the owner locked
+
+A note whose front matter holds `locked: true` is changed by its owner only,
+in an editor. No tool, command or background pass writes it, moves it,
+renames it or removes it; the refusal is `PAGE_LOCKED`. To allow a change, the
+owner takes the line out. No tool sets or removes the mark. A note that cannot
+be read is left alone too, since it may hold the mark; only a confirmed delete
+of that note removes it.
+
+- A batch with a locked note writes nothing, and `index` names the operation.
+- A rename or a move of a folder that holds a locked note is refused, and
+  nothing in it is moved. A caller on another machine is told only of notes it
+  may read.
+- A rename of another note goes on. A locked note that links to it keeps its
+  link and is named in the answer. A pass over many notes leaves a locked one
+  out, names it and goes on.
+- A page that comes from a bundle or a pack arrives without the mark. Only a
+  bundle of the owner's own vault, imported as trusted, brings it back.
+
+The mark is read from the file, in any letter case and with or without
+quotes. `locked: false` and a nested field of that name lock nothing. Pages
+the product keeps below `Brain/` and pages of the human view are not covered,
+and neither are an editor, a sync tool or a process of an older release.
 
 ## Two writers of one note
 
@@ -3962,8 +4394,8 @@ between that look and the write is replaced.
 
 What the lock does not cover:
 
-- A delete takes no lock. One that runs at the same moment can take an
-  applied append with it.
+- A delete waits for the lock, and does not compare the note with an earlier
+  state. It can take an append with it that was applied right before.
 - The lock holds for the processes that share one state folder. The locks
   lie there, never in the vault, so they do not reach another machine, a
   session with a state folder of its own, an editor or a process of an older
@@ -4231,6 +4663,16 @@ is given with. So does a file below a top folder with a dot in its name
 (`v1.2/a.md`), which could be a host.
 `brain_search_by_source` and `brain_delete_by_source` compare paths in the same
 way, so any spelling of the path finds what was written under another one.
+`brain_delete_by_source` also names what it leaves: `kept_archive_entries` holds
+the archived texts that stay, `unresolved_originals` the sources in a folder of
+the vault that lead to no file, each with the reason. Below local reach
+`kept_archive_entries` is never given, also when a text stays: the page that
+cites it can be one the caller is not shown. A text no page cites any more, left
+because a part of the brain could not be read or lies out of the caller's reach,
+is found by no later forget, so forget a source whose archived text must go at
+local reach. In a
+brain store a rule the owner wrote or ended stays and is listed under
+`mentions`.
 
 Text that only has to be found needs no ingest: `brain_create_note` stores it,
 and a Markdown file of the vault that its scope takes in is in the search index
@@ -5518,9 +5960,11 @@ missing.
   title, a description or a goal of a shared topic whose latest version is
   private. The refusal is `private_parts_held`, or carries the same sentence
   where a tool has a code of its own, and does not depend on the text that was
-  sent. Appending stays possible. Not covered: `brain_tension` writes its page
-  anew from its own fields, so text added to that page by hand is dropped; a
-  confirmed delete by `brain_note_lifecycle` removes a note as a whole;
+  sent. A delete by `brain_note_lifecycle` of a note with such a region, and one by
+  `brain_delete_by_source` that would remove a page or an original with one, are
+  refused in the same way. Appending stays possible. Not covered: `brain_tension`
+  writes its page anew from its own fields, so text added to that page by hand is
+  dropped;
   `brain_topic` still writes a new version of an item it was shown, also when a
   later version of that item is private; and a `merge` of topics shows the
   texts of the topic merged into until it is undone. At local reach the same

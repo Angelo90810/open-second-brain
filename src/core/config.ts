@@ -7,12 +7,12 @@
  * via parallel suites in tests/core/config.test.ts.
  */
 
-import { callerCwd, callerEnv } from "./runtime/connection-context.ts";
+import { absoluteVaultRoot, callerCwd, callerEnv } from "./runtime/connection-context.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
 
 import { atomicWriteText, sleepSync } from "./fs-atomic.ts";
 import { processDirsEnv } from "./runtime/platform-dirs.ts";
@@ -21,6 +21,7 @@ import {
   resolveAgentNameWith,
   resolveSharedNamespaceWith,
   configuredViewTarget,
+  DECLARED_PATTERNS_SETTING,
   DEVICE_ID_ENV,
   deviceIdFrom,
   discoverConfigAt,
@@ -62,7 +63,12 @@ export type { ConfigPathEnv };
 import { parseBrainYaml } from "./brain/yaml-parse.ts";
 import { BRAIN_CONFIG_FILE } from "./brain/path-constants.ts";
 import { BRAIN_ROOT_REL } from "./fs/index.ts";
-import { isWikiLinkFormat, WIKI_LINK_FORMATS, type WikiLinkFormat } from "./text/index.ts";
+import {
+  isWikiLinkFormat,
+  onOffWord,
+  WIKI_LINK_FORMATS,
+  type WikiLinkFormat,
+} from "./text/index.ts";
 import type { LinkOutputFormat } from "./brain/wikilink.ts";
 import {
   FALLBACK_AGENT_NAME,
@@ -284,6 +290,42 @@ export function deviceConfigSecretData(): Readonly<Record<string, unknown>> {
   }
 }
 
+/** The owner's list as it stands in the machine config. */
+export interface DeclaredListSource {
+  readonly text: string | undefined;
+  /** The config exists and cannot be read: whether there is a list is unknown. */
+  readonly unreadable: boolean;
+}
+
+/**
+ * The text of the owner's list. It never throws: what cannot be read is said
+ * in the answer, since a damaged config must stop no write and no export.
+ */
+export function declaredListSource(path?: string): DeclaredListSource {
+  try {
+    return { text: discoverConfig(path).data[DECLARED_PATTERNS_SETTING], unreadable: false };
+  } catch {
+    return { text: undefined, unreadable: true };
+  }
+}
+
+/**
+ * Put `entries` in the place of the owner's list, unless it is no longer the
+ * list `before` that they were made from: two commands at the same time never
+ * drop each other's pattern without a word. The caller holds the lock of the
+ * configuration (`withNoteLock`), because the file is read again to be written.
+ */
+export function replaceDeclaredList(
+  before: string | undefined,
+  entries: ReadonlyArray<unknown>,
+  path?: string,
+): void {
+  if (discoverConfig(path).data[DECLARED_PATTERNS_SETTING] !== before) {
+    throw new Error("the list was changed by another process meanwhile; nothing was written");
+  }
+  setConfigJsonValue(DECLARED_PATTERNS_SETTING, entries, path);
+}
+
 /**
  * Persist a single `key: value` pair into the plugin config file.
  *
@@ -425,6 +467,24 @@ export function resolveTimezone(configPath?: string): string | null {
 }
 
 /**
+ * The full path of a vault folder. Never a relative one: Bun on Windows
+ * fails with `EEXIST` when it is to make a folder that is there and whose
+ * path climbs with `..` (oven-sh/bun#49972), so the second write below such a
+ * vault would fail. A full path of Windows stays as it is on every system:
+ * read elsewhere, as in a configuration carried over, it is no folder below
+ * the one the process runs in. A blank one stays blank, which names no vault:
+ * least of all the folder the process runs in.
+ */
+export function fullVaultRoot(folder: string): string {
+  return folder.trim() === "" || win32.isAbsolute(folder) ? folder : absoluteVaultRoot(folder);
+}
+
+/** The full path of the vault a setting names, `~` read as `home`. */
+function vaultRootOf(named: string, home: string = homedir()): string {
+  return fullVaultRoot(expandTilde(named, process.platform, home));
+}
+
+/**
  * Resolve the vault directory.
  *
  * Order: `VAULT_DIR` env → project pointer walk-up → active profile →
@@ -436,7 +496,7 @@ export function resolveVault(
   opts: { cwd?: string; discovery?: ConfigDiscovery } = {},
 ): string | null {
   const env = process.env["VAULT_DIR"];
-  if (env) return expandTilde(env, process.platform, homedir());
+  if (env) return vaultRootOf(env);
   // Project pointer (Workspace Insight Suite, t_1375e69f): a pointer file
   // in (or above) the working directory is the most specific durable
   // artifact, so it beats the profile pointer. It counts only where this
@@ -446,7 +506,7 @@ export function resolveVault(
   // dangling targets fail soft to the next resolution step.
   const path = opts.discovery?.path ?? configPath ?? defaultConfigPath();
   const pointerVault = projectPointers(path, opts.cwd ?? callerCwd()).vault;
-  if (pointerVault !== null) return expandTilde(pointerVault, process.platform, homedir());
+  if (pointerVault !== null) return vaultRootOf(pointerVault);
   // Multi-vault profiles (v0.22.0): an active named profile overrides the
   // bare `vault` key. With no profiles registry the result is unchanged.
   // A caller that already read the config passes it, so it is not read twice.
@@ -530,21 +590,26 @@ export function unlinkedPointerLine(link: {
 }
 
 /**
- * The vault the machine configuration itself names: the active profile,
- * then the config's `vault` key (`~` expanded), or null. Unlike
- * {@link resolveVault}, never `VAULT_DIR` or a project pointer, which name
- * a vault for one session or one folder only. `home` is the folder `~`
- * stands for.
+ * The vault the machine configuration itself names, as it is written there:
+ * the active profile, then the config's `vault` key, or null. For a caller
+ * that reads it for another process, whose folder a relative one counts from.
+ */
+export function machineVaultSetting(discovery: ConfigDiscovery): string | null {
+  return resolveActiveProfileVault(discovery.path) || discovery.data["vault"] || null;
+}
+
+/**
+ * The full path of the vault the machine configuration itself names
+ * ({@link machineVaultSetting}), or null. Unlike {@link resolveVault}, never
+ * `VAULT_DIR` or a project pointer, which name a vault for one session or
+ * one folder only. `home` is the folder `~` stands for.
  */
 export function machineConfiguredVault(
   discovery: ConfigDiscovery,
   home: string = homedir(),
 ): string | null {
-  const profileVault = resolveActiveProfileVault(discovery.path);
-  if (profileVault) return expandTilde(profileVault, process.platform, home);
-  const cfg = discovery.data["vault"];
-  if (cfg) return expandTilde(cfg, process.platform, home);
-  return null;
+  const named = machineVaultSetting(discovery);
+  return named === null ? null : vaultRootOf(named, home);
 }
 
 /**
@@ -555,7 +620,7 @@ export function machineConfiguredVault(
  */
 export function configuredVaultKey(configPath?: string): string | null {
   const value = discoverConfig(configPath).data["vault"];
-  return value ? expandTilde(value, process.platform, homedir()) : null;
+  return value ? vaultRootOf(value) : null;
 }
 
 // The unconfigured identity and its guard are facts of the kernel paths
@@ -2495,6 +2560,31 @@ export function resolveMcpSharedIdleExitS(
     onIgnored?.(twin);
   }
   return resolvePulseMs("mcp_shared_idle_exit_s", MCP_SHARED_IDLE_EXIT_S, configPath, onIgnored);
+}
+
+/**
+ * The machine config key `mcp_shared_server`, the words of
+ * {@link onOffWord}: whether the sessions of this machine share one MCP
+ * process. The variable `MCP_SHARED_SERVER_ENV` wins over it; the key is for
+ * a host started from a desktop, which sees no variable of a shell.
+ * `undefined` when it is absent or no word, handing the ignored text to
+ * `onIgnored`. A machine config that cannot be read may say off, so it
+ * answers `false`; whoever reads the config next names the failure.
+ */
+export function resolveMcpSharedServer(
+  configPath?: string,
+  onIgnored?: (raw: string) => void,
+): boolean | undefined {
+  let raw: string | undefined;
+  try {
+    raw = discoverConfig(configPath).data["mcp_shared_server"]?.trim();
+  } catch (err) {
+    if (err instanceof ConfigReadError) return false;
+    throw err;
+  }
+  const word = onOffWord(raw);
+  if (word === undefined && raw !== undefined && raw !== "") onIgnored?.(raw);
+  return word;
 }
 
 /** The address the pulse web page binds by default: the IPv4 loopback address. */

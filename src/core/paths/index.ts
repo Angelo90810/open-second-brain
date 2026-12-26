@@ -52,7 +52,12 @@ export {
   isInstallTargetId,
 } from "./host-ids.ts";
 export type { InstallTargetId, PluginHostId, SetupHostId } from "./host-ids.ts";
-export { FRONTMATTER_KEY_RE, KEY_VALUE_RE, matchFrontmatterBlock } from "./frontmatter-block.ts";
+export {
+  FRONTMATTER_KEY_RE,
+  KEY_VALUE_RE,
+  matchFrontmatterBlock,
+  noteTextStart,
+} from "./frontmatter-block.ts";
 export { normalisePathSegments, pathCovers, resolveNotePath } from "./note-path.ts";
 export type { ResolveNotePathOptions } from "./note-path.ts";
 export {
@@ -62,11 +67,14 @@ export {
   hasPrivacyDenyMarker,
   hasPrivacyMarkerKey,
   markerDenyTokens,
+  MISSPELLED_VISIBILITY_KEY_CODE,
+  misspelledVisibilityKey,
   plainVisibilityTokens,
   PRIVACY_DENY_MARKER_VALUES,
   PRIVACY_MARKER_KEYS,
   remoteDenyVisibilityTokens,
 } from "./privacy-markers.ts";
+export type { MisspelledVisibilityKey } from "./privacy-markers.ts";
 export { SCOPED_RULE_AXES, SCOPED_RULE_AXIS, isScopedRuleAxis } from "./scoped-rule-axis.ts";
 export type { ScopedRuleAxis } from "./scoped-rule-axis.ts";
 export {
@@ -94,7 +102,15 @@ export {
   dreamSessionRunOf,
   insideDreamSession,
 } from "./session-adapter.ts";
-export type { SessionAdapterId, SessionToolCall, SessionTurn } from "./session-adapter.ts";
+export type {
+  PlacedTurn,
+  SessionAdapterId,
+  SessionToolCall,
+  SessionToolOutcome,
+  SessionTurn,
+  TranscriptPlace,
+  TranscriptRead,
+} from "./session-adapter.ts";
 export {
   SKILL_BENCHMARKS_DIR,
   SKILL_BENCHMARKS_ROOT_REL,
@@ -141,6 +157,7 @@ export {
   isWindows,
   noVaultRootFrom,
   MissingOperationError,
+  repositoryFiltersOff,
   requireMembers,
   requireOperationFacts,
   requireOwnerProtection,
@@ -160,12 +177,14 @@ export type {
   OwnerWarning,
   DeviceIdReader,
   PlatformDirsEnv,
+  RepositoryFiltersOff,
 } from "./platform-dirs.ts";
 export {
   commandForGivenConfig,
   commandLineConfig,
   configPathFromEnv,
   ConfigReadError,
+  DECLARED_PATTERNS_SETTING,
   discoverConfigAt,
   expandTilde,
   operationConfigPath,
@@ -554,6 +573,9 @@ export {
   PRIVATE_PARTS_HELD_CODE,
   PendingStageConflictError,
   PrivatePartsHeldError,
+  ReadNoteError,
+  sectionRefusal,
+  NoteEditError,
   ScaffoldStubError,
   WriteBatchError,
 } from "./policy-errors.ts";
@@ -564,6 +586,7 @@ export type {
   NoteRevertErrorCode,
   NoteTemplateErrorCode,
   NoteTitleResolutionErrorCode,
+  ReadNoteErrorCode,
   ScaffoldStubErrorCode,
   WriteBatchErrorCode,
 } from "./policy-errors.ts";

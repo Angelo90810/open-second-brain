@@ -7,8 +7,8 @@
  * the upkeep run `o2b update`, removed by `o2b uninstall --apply-local`:
  *
  *  - Linux: a systemd user unit (`Restart=on-failure`, but not on the
- *    configuration exit 78, `WantedBy=default.target`), enabled and
- *    started;
+ *    configuration exit 78, `KillMode=process`,
+ *    `WantedBy=default.target`), enabled and started;
  *  - macOS: a launchd agent (`RunAtLoad`, `KeepAlive` while the service
  *    exits with a failure, at most once a minute), loaded into the user's
  *    `gui/<uid>` domain;
@@ -46,7 +46,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   discoverConfig,
-  machineConfiguredVault,
+  machineVaultSetting,
   projectPointers,
   readDeviceId,
 } from "../../core/config.ts";
@@ -266,6 +266,10 @@ export function renderPulseWatchSystemdUnit(input: {
     "RestartSec=10",
     // A start that fails on its configuration is not restarted.
     `RestartPreventExitStatus=${PULSE_WATCH_CONFIG_EXIT}`,
+    // The service may be the process the sessions share. Work one of them started
+    // detached (a reindex, a store migration, the nightly pass) stays in the unit's
+    // control group whatever session it leads, and goes on when the service ends.
+    "KillMode=process",
     "",
     "[Install]",
     "WantedBy=default.target",
@@ -329,6 +333,9 @@ export function renderPulseWatchLaunchdAgent(input: {
     "  <integer>60</integer>",
     "  <key>ProcessType</key>",
     "  <string>Background</string>",
+    // No `AbandonProcessGroup`: launchd ends what is left in the agent's process group,
+    // and work started detached leads a session, so a process group, of its own
+    // (`detachedSpawnOptions` of `core/maintenance/o2b-command.ts`).
     "</dict>",
     "</plist>",
     "",
@@ -1276,6 +1283,7 @@ const OWN_SYSTEMD_SETTINGS: ReadonlySet<string> = new Set([
   "Restart",
   "RestartSec",
   "RestartPreventExitStatus",
+  "KillMode",
   "WantedBy",
 ]);
 
@@ -1314,7 +1322,7 @@ const refused = (what: string): UnitFacts => ({
  * second round, finding 6). Each line is read as systemd reads it: a
  * comment, a section, or a setting whose name and value may have spaces
  * around `=`. Only what this product writes is understood: its three
- * sections, its eight settings, one `ExecStart` of a quoted command and
+ * sections, its settings, one `ExecStart` of a quoted command and
  * `brain pulse watch`, and each `Environment` as one double-quoted
  * `NAME=value`, unescaped as {@link systemdQuoted} escaped it. Anything
  * else (another setting such as `EnvironmentFile` or `WorkingDirectory`,
@@ -1443,9 +1451,18 @@ export function unitStoreOf(
     const expanded = tilde ? homeExpanded(value, dirs.home) : value;
     return posix.isAbsolute(expanded) ? posix.normalize(expanded) : posix.resolve(start, expanded);
   };
+  /**
+   * A vault or a store root as its process reads it. Their reader trims, so a
+   * blank one names none, least of all the start folder; the readers of the
+   * config path and of the base folders take blanks for a name.
+   */
+  const unlessBlank = (value: string): string => (value.trim() === "" ? value : at(value, true));
   const env: Record<string, string> = { ...facts.environment };
-  for (const name of [STORE_ROOT_ENV, "VAULT_DIR", "OPEN_SECOND_BRAIN_CONFIG"]) {
-    if (env[name]) env[name] = at(env[name], true);
+  for (const name of [STORE_ROOT_ENV, "VAULT_DIR"]) {
+    if (env[name]) env[name] = unlessBlank(env[name]);
+  }
+  if (env["OPEN_SECOND_BRAIN_CONFIG"]) {
+    env["OPEN_SECOND_BRAIN_CONFIG"] = at(env["OPEN_SECOND_BRAIN_CONFIG"], true);
   }
   for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) {
     if (env[name]) env[name] = at(env[name], false);
@@ -1466,8 +1483,8 @@ export function unitStoreOf(
     // above its start folder that this machine linked, then the config's.
     let vault: string | null = env["VAULT_DIR"] || projectPointers(configPath, start).vault;
     if (vault === null) {
-      const configured = machineConfiguredVault(discovery);
-      vault = configured === null ? null : at(configured, true);
+      const configured = machineVaultSetting(discovery);
+      vault = configured === null ? null : unlessBlank(configured);
     }
     return {
       root: resolveStoreRoot({

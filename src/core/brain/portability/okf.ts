@@ -50,10 +50,15 @@
  * are writable - keys on the operator's explicit `--trusted` instead.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
 
-import { atomicWriteFileSync, isViewPageText } from "../../fs-atomic.ts";
+import {
+  assertPageNotLocked,
+  atomicWriteFileSync,
+  isLockedPage,
+  isViewPageText,
+} from "../../fs-atomic.ts";
 import {
   EXCLUDED_DIRS,
   extractWikilinks,
@@ -241,6 +246,18 @@ const RAW_CARRY_KEY = "okf_raw";
  */
 const RAW_CARRY_TRUE_NATIVES: ReadonlySet<string> = new Set(["status", "sources", "generated"]);
 
+/**
+ * The mark by which the owner locks a page, as a bundle carries it. Under its
+ * own name it would lock the copy, and the next export could not write the
+ * bundle again. Only a trusted import of an own bundle sets it back.
+ */
+const RAW_LOCKED_KEY = "okf_locked_raw";
+
+/** Whether `key` is the mark of a locked page, which counts in any case, or its carrier. */
+function isLockKey(key: string): boolean {
+  return key === RAW_LOCKED_KEY || key.toLowerCase() === "locked";
+}
+
 const FRESHNESS_FIELDS = ["updated_at", "updated"] as const;
 
 // ----- Export ---------------------------------------------------------------
@@ -293,6 +310,8 @@ export interface OkfPage {
   readonly producer_meta: Readonly<Record<string, string>>;
   /** Verbatim frontmatter of the page. */
   readonly frontmatter: FrontmatterMap;
+  /** Whether the owner locked the page, as its file says and not its fields. */
+  readonly locked: boolean;
   /** Verbatim markdown body of the page. */
   readonly body: string;
 }
@@ -492,6 +511,7 @@ export function collectOkfPages(
       foreign_type: stringField(meta, FOREIGN_TYPE_KEY),
       producer_meta: producerMeta(meta),
       frontmatter: meta,
+      locked: isLockedPage(abs, raw),
       body,
     };
     if (viewPage) {
@@ -965,9 +985,12 @@ function renderOkfPageFile(
     // below, and the raw carrier is re-stamped from the current state - the
     // pair list is the one source of what must not ride through verbatim.
     if (RAW_OKF_KEYS.some(({ raw, native }) => raw === key || native === key)) continue;
-    if (key === RAW_CARRY_KEY) continue;
+    if (key === RAW_CARRY_KEY || key === RAW_LOCKED_KEY) continue;
+    // A nested field is read as one of the page and would lock the copy.
+    if (isLockKey(key) && (page.locked || /^true$/i.test(String(value)))) continue;
     carried[key] = value;
   }
+  if (page.locked) carried[RAW_LOCKED_KEY] = true;
   // The native values ride the producer namespace beside the derived
   // block: the derived status maps onto a closed enum and the derived
   // sources are re-translated from citations, so exporting them in place
@@ -1114,16 +1137,69 @@ function assembleOkfBundle(
   return { manifest, files };
 }
 
+/** The manifest of a pack at the root of its bundle. Not itself hashed: it holds the hashes. */
+export const KNOWLEDGE_PACK_MANIFEST_FILENAME = "knowledge-pack.json";
+/** The preferences of a pack, one JSON array beside its manifest. */
+export const KNOWLEDGE_PACK_PREFERENCES_FILENAME = "preferences.json";
+
+/** The files a bundle or a knowledge pack has at its root. */
+const ROOT_FILES: ReadonlyArray<string> = Object.freeze([
+  OKF_MANIFEST_FILENAME,
+  OKF_INDEX_FILENAME,
+  "log.md",
+  KNOWLEDGE_PACK_MANIFEST_FILENAME,
+  KNOWLEDGE_PACK_PREFERENCES_FILENAME,
+]);
+
+/** What a file system knows a file by, however its name is written; null when it cannot say. */
+function fileIdentity(path: string): string | null {
+  try {
+    const stats = statSync(path, { bigint: true });
+    return `${stats.dev}:${stats.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The files in `dir` that stand where a bundle has its own and are none of
+ * `written`, as an earlier export leaves them. Links in it are not followed,
+ * and a folder that cannot be read is named itself: the export is complete.
+ */
+function leftInBundleFolder(dir: string, written: ReadonlyArray<string>): string[] {
+  const own = new Set(written.map((path) => fileIdentity(join(dir, path))));
+  const filesBelow = (folder: string): string[] => {
+    try {
+      return readdirSync(join(dir, folder), { withFileTypes: true }).flatMap((entry) => {
+        const path = posix.join(folder, entry.name);
+        if (entry.isDirectory()) return filesBelow(path);
+        return entry.isFile() ? [path] : [];
+      });
+    } catch {
+      return [folder];
+    }
+  };
+  const found = (path: string) => lstatSync(join(dir, path), { throwIfNoEntry: false });
+  const candidates = [
+    ...ROOT_FILES.filter((path) => found(path)?.isFile() === true),
+    ...OKF_PAGE_DIRS.filter((path) => found(path)?.isDirectory() === true).flatMap(filesBelow),
+  ];
+  return candidates.filter((path) => !own.has(fileIdentity(join(dir, path)))).toSorted();
+}
+
 /**
  * Write a bundle to `dir`. Refuses to clobber a non-empty existing
  * directory unless `force` is set. Creates parent subdirectories as
- * needed; each file is written atomically.
+ * needed; each file is written atomically. A page of the bundle that is
+ * locked refuses the export before anything is written. Answers the files that
+ * stay in `dir` where a bundle has its own, as an earlier export left them:
+ * nothing is deleted, and a caller can say what is still there.
  */
 export function writeOkfBundle(
   dir: string,
   bundle: OkfBundle,
   opts: { force?: boolean } = {},
-): void {
+): ReadonlyArray<string> {
   if (existsSync(dir)) {
     let existing: string[] = [];
     try {
@@ -1135,11 +1211,20 @@ export function writeOkfBundle(
       throw new OkfError(`${dir} is not empty; pass --force to overwrite`);
     }
   }
-  for (const file of bundle.files) {
-    const abs = ensureInsideVault(resolve(dir, file.path), dir);
+  const files = bundle.files.map(({ path, contents }) => ({
+    abs: ensureInsideVault(resolve(dir, path), dir),
+    contents,
+  }));
+  // Asked before the first write: a bundle is refreshed whole or not at all.
+  for (const { abs } of files) assertPageNotLocked(abs);
+  for (const { abs, contents } of files) {
     mkdirSync(dirname(abs), { recursive: true });
-    atomicWriteFileSync(abs, file.contents);
+    atomicWriteFileSync(abs, contents);
   }
+  return leftInBundleFolder(
+    dir,
+    bundle.files.map((file) => file.path),
+  );
 }
 
 // ----- Import ---------------------------------------------------------------
@@ -1545,6 +1630,8 @@ const FOREIGN_MACHINERY_KEYS: ReadonlySet<string> = new Set([
 export function stripOkfMachinery(meta: FrontmatterMap): FrontmatterMap {
   const out: FrontmatterMap = { ...meta };
   for (const key of FOREIGN_MACHINERY_KEYS) delete out[key];
+  // The word of that vault's owner, not of this one.
+  for (const key of Object.keys(out)) if (isLockKey(key)) delete out[key];
   return out;
 }
 
@@ -1701,9 +1788,11 @@ function importFrontmatter(
   trusted: boolean,
   nowIso: string,
 ): FrontmatterMap {
-  const meta: FrontmatterMap = { ...page.frontmatter };
-  if (!trusted || foreign) {
-    for (const key of FOREIGN_MACHINERY_KEYS) delete meta[key];
+  const strip = !trusted || foreign;
+  const meta = strip ? stripOkfMachinery(page.frontmatter) : { ...page.frontmatter };
+  if (!strip && meta[RAW_LOCKED_KEY] !== undefined) {
+    meta["locked"] = meta[RAW_LOCKED_KEY];
+    delete meta[RAW_LOCKED_KEY];
   }
   if (!foreign) {
     // The raw keys are this system's namespace, so the restore keys on

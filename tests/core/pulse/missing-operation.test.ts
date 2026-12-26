@@ -36,6 +36,7 @@ import {
 import {
   pulseEarlierProjectOf,
   pulseFolderKeyOf,
+  pulseGoneProjectOf,
   pulseGroupOf,
   pulseProjectAt,
   pulseProjectOf,
@@ -283,7 +284,7 @@ const ENTRIES: Readonly<Record<string, Entry>> = {
   spawnPulseWatch: {
     shape: VIEW["launch"] as Shape,
     members: ["o2bCommand", "spawnSelfDetached"],
-    run: (launch) => spawnPulseWatch(STORE, CONFIG, launch),
+    run: (launch) => spawnPulseWatch(STORE, CONFIG, launch, { shared: false }),
   },
   openPulseStore: {
     shape: HOST,
@@ -436,6 +437,11 @@ const ENTRIES: Readonly<Record<string, Entry>> = {
     shape: HOST,
     members: PLACE,
     run: (host) => pulseEarlierProjectOf(null, null, host),
+  },
+  pulseGoneProjectOf: {
+    shape: HOST,
+    members: PLACE,
+    run: (host) => pulseGoneProjectOf({ folder: "/gone", via: "repository" }, null, host),
   },
   pulseFolderKeyOf: {
     shape: HOST,
