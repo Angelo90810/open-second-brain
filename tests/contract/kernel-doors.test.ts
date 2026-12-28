@@ -167,6 +167,11 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
   },
   "core/text": {
     values: [
+      "cmdWord",
+      "shellQuote",
+      "shellWord",
+      "vaultCommand",
+      "windowsShellWords",
       "describe",
       "fencedLineMask",
       "nonProseSpans",
@@ -241,6 +246,7 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "fenceUntrustedContent",
       "CONTEXT_GUARD_PLACEHOLDER",
       "maskPromptInjection",
+      "isCodexGoalContext",
       "personWords",
       "findSimilarPairs",
       "jaccard",
@@ -367,6 +373,8 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "isoDateAt",
       "isoSecondAt",
       "judgedFrontmatter",
+      "machineCommand",
+      "brainLinesOf",
       "DECLARED_PATTERNS_SETTING",
       "relativeAgeAt",
       "compactRunStamp",
@@ -830,6 +838,7 @@ const INVENTORY: Readonly<Record<string, Inventory>> = {
       "tieredFieldsForKind",
     ],
     types: [
+      "MachineCommand",
       "MisspelledVisibilityKey",
       "DreamGateName",
       "DreamStep",

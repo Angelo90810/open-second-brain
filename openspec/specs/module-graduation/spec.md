@@ -8,7 +8,7 @@ How a planned module of Open Second Brain becomes a declared module and later a 
 
 ### Requirement: The graduation template is a tracked page
 
-A page `docs/module-graduation.md` SHALL hold the admission conditions of a graduation change and twelve numbered steps in order: measure, level, root and claims, parts, clear, own imports, declare, door, importers, routes, contract and tests, records and acceptance. Each step SHALL state the decision it prescribes. The page SHALL name no person, role or tool that runs the work, and SHALL cite the module conventions by rule id.
+A page `docs/module-graduation.md` SHALL hold two templates, each with its admission conditions and numbered steps in order: the mechanical wave of eight steps, from inventory to the published path map, and the substantive batch of ten steps, from measurement to records. Each step SHALL state the decision it prescribes. The page SHALL name no person, role or tool that runs the work, and SHALL cite the module conventions by rule id.
 
 #### Scenario: Choosing the root of a module
 
@@ -18,22 +18,37 @@ A page `docs/module-graduation.md` SHALL hold the admission conditions of a grad
 #### Scenario: When the files are claimed
 
 - **WHEN** a design orders the claims of a module's files and its declaration
-- **THEN** the page requires the declaration in place when the root exists and holds the files the door needs, the claims of the other files afterwards, and claims first only when the root does not exist or lacks a file the door needs
+- **THEN** the page requires the claims first, by direct relocation in the mechanical wave, and the declaration afterwards in a substantive batch that moves no file
 
 #### Scenario: A part below the usual size
 
-- **WHEN** a part of a graduation change holds fewer than 70 changed files
-- **THEN** the page requires the design to say why nothing compatible can join it
+- **WHEN** a design cuts its work into pull requests, whatever the number of changed files of each
+- **THEN** the page gives no size and asks for no explanation of one: a mechanical change is one pull request of any size, and substantive work is one pull request per group that holds one dependency transition or one protocol boundary with its own acceptance, or several that share one admission and each keep their own acceptance
+
+#### Scenario: The order of the steps
+
+- **WHEN** a reader lists the steps of each template
+- **THEN** the mechanical wave reads inventory, reservation, base, prerequisite cuts, direct relocation, records, proof, path map, and the substantive batch reads measure, level, dependencies, context and state, doors, declarations, importers, contract and tests, tier 2 evidence, records
 
 #### Scenario: Two changes answer the same question
 
-- **WHEN** two graduation designs each decide how an owned command loads the door
+- **WHEN** two substantive designs each decide how an owned command loads the door
 - **THEN** the page gives both the same answer: a literal dynamic import of the door inside the command's handler, with the load of that route measured and stated
 
 #### Scenario: An importer that only partly qualifies
 
 - **WHEN** an outside importer has several imports of the module's files and only some of them could take the door
 - **THEN** the page requires the importer to move to the door as a whole file or to keep one disposition for all of them
+
+#### Scenario: Where a violation is made
+
+- **WHEN** an acceptance control runs the equivalence check, a command with a base revision or a comparison with a saved tree
+- **THEN** the page requires a detached worktree under a temporary directory for it, and a copy of the files without history for every other violation
+
+#### Scenario: A batch that declares several modules
+
+- **WHEN** one substantive pull request declares more than one module
+- **THEN** the page requires the declarations in catalogue order and the comparison run with the number of new declarations
 
 ### Requirement: The report states the level of every declared module
 
@@ -282,3 +297,131 @@ A part whose edit would make an existing requirement of `openspec/specs/` false 
 
 - **WHEN** a part adds a name to a door whose inventory an existing specification pins
 - **THEN** the part carries that addition as a change of its own with its delta and archives it, while the graduation change stays active
+
+### Requirement: A relocation is compared by exact mapped equality
+
+The comparison of load points SHALL accept an option that, together with a move plan, reports as a finding every file added or removed at a load point, every added or removed load point, a given accept file and any change of the declared count, the proposals or the members of module cycles.
+
+#### Scenario: A relocation that changes nothing
+
+- **WHEN** a tree differs from the saved one only by the moves of the plan and the rewritten specifiers
+- **THEN** the exact comparison exits 0
+
+#### Scenario: A load point gains a door of a declared module
+
+- **WHEN** a relocation adds a door of a declared module to an existing load point, which the ordinary comparison admits
+- **THEN** the exact comparison reports the added file and exits 1
+
+#### Scenario: A new cycle member with the same number of cycles
+
+- **WHEN** a planned module joins an existing module cycle and the number of cycles does not change
+- **THEN** the exact comparison names the new member and exits 1
+
+### Requirement: The gate follows a move plan
+
+The boundaries update and check SHALL accept a move plan and, with it, let a recorded entry be inherited only by the entry whose file and target are the mapped ones. The update, the check and the comparison SHALL each read a direct plan as well as a shim plan.
+
+#### Scenario: An unmapped successor
+
+- **WHEN** a tree lacks a file with a recorded breach, holds a new breach of the same rule at a path the plan does not map it to, and the check runs with the plan
+- **THEN** the check reports the new breach, although the check without the plan pairs the two paths
+
+#### Scenario: A direct plan given to the comparison
+
+- **WHEN** the comparison of load points is given a direct plan
+- **THEN** it reads the plan and follows its moves, where it refused every plan without a shim condition before
+
+#### Scenario: A mapped successor
+
+- **WHEN** a file with a recorded breach lies at the path the plan maps it to
+- **THEN** the update re-keys the entry to that path and a second update changes nothing
+
+### Requirement: The planned work has a recorded end
+
+The graduation page SHALL state the day the planned work ended and SHALL point to the record of its check. The record SHALL give for each of the nine conditions the command, the figure and whether it holds. It SHALL state the share of product changes both by owning row and by files inside a declared root, each with its floor, and SHALL NOT present the first as a share behind doors.
+
+#### Scenario: Is the work over
+
+- **WHEN** a contributor asks whether more modules are planned
+- **THEN** the page gives the day of the end, and the record shows the figure of each condition
+
+#### Scenario: A condition that does not hold
+
+- **WHEN** one condition does not hold on the day of the check
+- **THEN** the end is not recorded, and the change that owns the condition is repaired
+
+#### Scenario: The strict share is below 80 percent
+
+- **WHEN** 83 percent of the changes have an owner with a declaration and 68 percent lie inside a declared root
+- **THEN** the record gives both figures and says that the first counts ownership
+
+#### Scenario: A planned door has no room
+
+- **WHEN** the change that owns a row measured that its door would add a file to a load point
+- **THEN** the row stands among the rows without a door with that reason, and the expected number of declarations is lower by one
+
+#### Scenario: A row is missing without a reason
+
+- **WHEN** a row with a planned door is not declared and no measurement says why
+- **THEN** the condition on the declarations does not hold
+
+### Requirement: Old code moves only for a feature or a fix
+
+After the end, a pull request that only moves, declares or re-routes existing code SHALL be opened only directly before a feature or a fix that needs it and that it names, or for a finding that opens the work again. An edit of a file SHALL NOT oblige anyone to move it. A relocation and a change of behaviour SHALL stay in separate pull requests.
+
+#### Scenario: A fix in a flat-root file
+
+- **WHEN** a fix edits a file that lies in a flat root
+- **THEN** the page asks for no move, and the file may stay where it is
+
+#### Scenario: A feature needs a file in its module
+
+- **WHEN** a feature cannot be written without a file entering a module
+- **THEN** the move goes into a pull request directly before it, which names the feature
+
+#### Scenario: A shorter list as the aim
+
+- **WHEN** a pull request has no other aim than to shorten a list or the baseline
+- **THEN** the page gives no ground for it
+
+### Requirement: Three findings open the work again
+
+The page SHALL name exactly three findings that open the work again: two repaired faults within 90 days that came from going round the boundary of one row, a protocol of tier 2 without evidence, and a row the review names. Each SHALL open the work for the named row alone. The page SHALL say who decides each.
+
+#### Scenario: A gate fails
+
+- **WHEN** the boundary gate refuses a change
+- **THEN** that change is corrected, and no work on modules is opened
+
+#### Scenario: A second fault of one kind
+
+- **WHEN** a second fault within 90 days came from an import that goes round the promise of the same row
+- **THEN** the maintainer may order a door for that row and for no other
+
+### Requirement: Rows without a door have a verdict
+
+The page SHALL list each catalogue row below the entry units that has no declaration on the day of the check, with its figures and one of two verdicts: looked at on the review date, or no door. A row SHALL get a door only when it reaches the stated share of changes or of faults, no load point gains a file, and the door ends more exceptions than it adds or closes a protocol.
+
+#### Scenario: A row that changes little
+
+- **WHEN** a contributor proposes a door for `core/graph` because it would be cheap
+- **THEN** the page answers with its share of the changes and its verdict
+
+#### Scenario: A row that a later change creates
+
+- **WHEN** a change of the plan has created `core/answers` without a door
+- **THEN** the page lists it with its figures and the verdict that it gets no door
+
+#### Scenario: A row that passes
+
+- **WHEN** a row reaches the share, no load point gains a file, and its door ends more exceptions than it adds
+- **THEN** the review names it, and it gets a change of its own
+
+### Requirement: The review happens once
+
+The page SHALL give one review date, 2027-03-31, its questions and who answers them. A review that names no row SHALL end the dates and SHALL set no new one. The review SHALL decide whether the restore of a snapshot gets a model or its row loses tier 2.
+
+#### Scenario: No row passes
+
+- **WHEN** no row reaches the stated share or number of faults on the review date
+- **THEN** the table keeps its rows without a door and no further date is written

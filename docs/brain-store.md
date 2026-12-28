@@ -257,9 +257,10 @@ Syncthing, a cloud drive folder, or similar.
 ### The default: the store travels with the vault
 
 With a vault and no `store_root`, there is nothing to set up: the store is
-the vault's hidden folder `.open-second-brain-store/`, and whatever syncs
-the vault carries it. A second machine that receives the vault finds the
-store in it and joins it by itself, at its next start, with no setting.
+the vault's hidden folder `.open-second-brain-store/`, and a sync of the
+vault that carries hidden folders carries it. A second machine that receives
+the vault finds the store in it and joins it by itself, at its next start,
+with no setting.
 
 - **The sync tool must carry hidden folders.** Syncthing and most cloud
   drive folders do by default. Obsidian Sync skips folders whose name
@@ -268,10 +269,11 @@ store in it and joins it by itself, at its next start, with no setting.
   store to a folder another tool syncs on every machine
   ([Moving the store out of the vault folder](#moving-the-store-out-of-the-vault-folder)).
 - **Both partitions travel with the vault.** Every machine that receives
-  the vault receives `private/` too, as it received the legacy `Brain/`
-  tree with its private pages before the store existed. Setting
-  `store_root` on a machine changes only where Open Second Brain looks:
-  the vault's sync still delivers `.open-second-brain-store/private/` to
+  the vault with its hidden folders receives `private/` too, as it
+  received the legacy `Brain/` tree with its private pages before the
+  store existed. Setting `store_root` on a machine changes only where Open
+  Second Brain looks: such a sync still delivers
+  `.open-second-brain-store/private/` to
   it. A machine that must not hold private records needs that folder kept
   out of its sync before it first receives the vault: add it to the sync
   tool's ignore list on that machine (Syncthing: the line
@@ -792,16 +794,17 @@ folder, none of them synced:
 
 1. `pulse/watch-state.json`: which service runs for the store on this
    machine (its pid and process start identity), its interval, whether the
-   machine writes the Markdown page, the last successful check, whether
-   that check read the board whole, and the web page's state with the
-   address a browser on the machine opens (never the access token). A
-   start reads it, under the lock `pulse/watch`, and starts nothing while
-   the process it names is alive with the recorded start identity, however
-   old the file; where that identity cannot be read, only while the file is
-   also fresh (the service rewrites it at every check: written within three
-   intervals and at least five minutes). Any other file is taken over by the
-   start's claim, and no write of a service overwrites a claim not its own;
-   the service removes it when it stops.
+   machine writes the Markdown page, the last check that read the board
+   whole and had a cause, whether the last check that returned without an
+   error read it whole, and the
+   web page's state with the address a browser on the machine opens (never
+   the access token). A start reads it, under the lock `pulse/watch`, and
+   starts nothing while the process it names is alive with the recorded
+   start identity, however old the file; where that identity cannot be read,
+   only while the file is also fresh (the service rewrites it at every
+   check: written within three intervals and at least five minutes). Any
+   other file is taken over by the start's claim, and no write of a service
+   overwrites a claim not its own; the service removes it when it stops.
 2. `pulse/watch.log`: the service's log, its last 200 lines: the start,
    each machine config value it ignored, each change it wrote with the
    record's time, the arrival time, the page rewrite time and the snapshot
@@ -1550,7 +1553,7 @@ rule confirmed later appears, and the confirmed count of `o2b brain
 status` matches the rules on `rules.md`. Since 2.7.0 the content repair
 `rule-states-follow-rules` carries the state an earlier release left in
 the private partition for a shared rule to the shared one
-([updating.md](updating.md), "Upgrading from 2.6.4").
+([updating.md](updating.md), "Upgrading to 2.7.0").
 
 The session digest lists the rules about you first, then by confidence,
 with ties broken by your own words, the applied count and the newest
@@ -2079,8 +2082,9 @@ The removal of the legacy tree waits while another device of the cohort is
 known to have switched but its records have not arrived on this machine:
 its migration mark is in the synced Brain log and its switch record is not
 in this store, or the first migration's cut has not arrived in full. The
-legacy tree is then the only place both machines' records meet. `--force`
-goes past it.
+legacy tree is then the only place both machines' records meet. A device
+you retired, and that wrote nothing since, is not waited for. `--force`
+goes past the wait.
 
 ### Two machines that start before either sees the other
 
@@ -2590,7 +2594,8 @@ switched is still waiting for its records to arrive on this machine (its
 migration mark is in the synced Brain log while its switch record is not in
 this store, or the first migration's cut has not arrived in full; a device
 retired by silence is no exception, since its store may simply never have
-reached this machine). Until then the removal refuses and names the devices
+reached this machine; a device you retired, and that wrote nothing since, is
+not waited for). Until then the removal refuses and names the devices
 it waits for, each with the date of its last evidence of life:
 
 <!-- doc-test: scenario=migration machine=laptop exit=1 expect="the legacy layout" -->
@@ -2732,7 +2737,8 @@ recreates (the search index, caches, generated pages): those are deleted,
 and the report says how many and how large they are and names the first
 few (`skipped`, `skipped_sizes` and `skipped_bytes` under `--json`);
 everything else is moved, not deleted. A long list in the report is its
-count and its first few entries.
+count and its first few entries. The line that a session start shows after
+a removal without a command says how many were deleted and their size.
 
 On another machine of the vault the removal reaches it by sync, which
 deletes what it carried. What it never carried stays: that machine's own
@@ -2822,7 +2828,8 @@ update.
   have not arrived on this machine (its switch record, or the first
   migration's cut, is not in this store yet; see
   [The store moves into the vault](#the-store-moves-into-the-vault)): the
-  tree is then the only place both machines' records meet. The daily line
+  tree is then the only place both machines' records meet. A device you
+  retired, and that wrote nothing since, is not waited for. The daily line
   says which device's records it waits for and that they travel in the
   hidden `.open-second-brain-store/` folder.
 - While a device still writes the legacy layout, a start asks again at
@@ -2839,7 +2846,10 @@ update.
   next attempt waits a day; `o2b brain migrate-store --remove-legacy` runs
   it at once after you fixed the cause.
 - When the tree left, the next session start says so once and names the
-  archive.
+  archive. It does not name the files that can be built again, which the
+  removal deleted; the report of a manual removal names the largest of them,
+  and with `--json` every one, while a removal the automatic worker performed
+  keeps no list of them.
 - These lines share one rule with the migration's and the store move's
   lines: a session start shows at most one of them a day on a machine,
   the most important first (that the brain moved, then a failure or a
@@ -3365,6 +3375,8 @@ that come from the store, the migration and the view:
 | `store-outside-vault` | The store sits at the per-user folder where 2.0.0 put it, outside the vault, so no other machine can receive its records. Nothing moves it by itself. The last refusal of the move command, if any, is named too. | Close every agent session on the machine, then run `o2b store move-into-vault` (`--dry-run` first shows the plan). |
 | `store-late-writes` | After the store moved into the vault, a process of an older release wrote to the old folder; those records wait there. | Close every agent session on the machine, then run `o2b store move-into-vault --carry`. |
 | `store-not-connected` | The vault has no `Brain/` folder and there is a brain store, but this machine has not recorded that it uses the store. It finds the records there only while the folder stays absent. | Run `o2b init --vault <path>`. If the vault is not the intended one, correct the configured path instead. |
+| `store-vault-mismatch` | The brain of this machine is in the store, and the store is bound to another folder than this vault: the vault was replaced, or another one is configured. Every write made for it is refused. Another number of the disk alone, as after a restart, is no mismatch; only `o2b brain payload gc` asks to bind the vault again then, when the vault is on another disk than the state of this machine. A file system that gives a folder another file number each time it is connected, as some network shares do, is one each time. | If it is the vault you mean to use, run `o2b init --vault <path>`; session events that wait are captured afterwards. To keep a second vault, give it its own configuration or its own store. |
+| `store-vault-unimported` | The same, and the folder holds old brain files in `Brain/`. `o2b init` leaves such a folder unbound. | If it is the vault you mean to use, run `o2b brain migrate-store --vault <path>`: it imports the files and binds the vault. |
 | `store-set-aside` | The vault's store holds records this machine does not read: a `Brain/` folder is there, without its settings file or with nothing recorded in it, and this machine has not switched. | Run `o2b brain migrate-store`. It imports what the folder holds and switches this machine to the store. If the machine keeps its memory in files and `Brain/_brain.yaml` was lost, restore that file instead. |
 | `store-unreadable` | The vault has no `Brain/` folder, and its store has not arrived in full or cannot be read, so it is not known whether the brain is there. The finding names the reason. | Let sync finish, or repair what the finding names. Do not create a `Brain/` folder meanwhile. |
 | `store-root-invalid` | The store root cannot be used: it is inside the vault anywhere but the reserved `.open-second-brain-store/` folder, a partition's `store.json` does not parse or names a store format this release does not know, or it holds partitions of two different stores. A store that is there and cannot be opened is an error, so `o2b brain doctor` exits 1; a root that may not be used is a warning. A caller below local reach (a remote MCP client) sees only that the store could not be opened, without the file or the store ids. | Remove `store_root` (the vault folder is then used) or point it outside the vault, keep only one store's partitions under it, and restore a `store.json` that does not parse from sync or a backup. For an unknown store format, update Open Second Brain on this machine. |

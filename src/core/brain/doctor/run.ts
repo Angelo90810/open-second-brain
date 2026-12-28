@@ -84,6 +84,7 @@ import {
   capturePatternCheck,
   configCheck,
   declaredPatternCheck,
+  machineCommandCheck,
   vaultIgnoreCheck,
 } from "./config-checks.ts";
 import { entityRegistryCheck } from "./entity-checks.ts";
@@ -317,6 +318,7 @@ function doctorChecks(installation: InstallationChecks): ReadonlyArray<DoctorChe
     permissionsLegacyOnlyCheck,
     // The brain store section (task 1.11): silent unless the store is in use.
     declaredPatternCheck,
+    machineCommandCheck,
     storeCheck,
     // The human view writer (task 2.7): silent unless the store is in use.
     viewWriterCheck,
@@ -599,25 +601,38 @@ function runDoctorPass(
   // Probed before `brainDirs`, whose path check would throw on a Brain/
   // it cannot look into: the doctor reports that as its finding.
   const brainRoot = join(vault, BRAIN_ROOT_REL);
-  const root = brainRootProbe(brainRoot);
+  const layer = brainRootProbe(brainRoot);
+  // A vault that can be entered and not listed can hold a readable Brain/.
+  const above = brainRootProbe(vault);
+  const vaultShut = layer.kind !== "unreadable" && above.kind === "unreadable";
+  const root = vaultShut ? above : layer;
   if (root.kind === "unreadable") {
     // The layer is there and was not read. Every check below would have
     // reported the same denial for its own subtree, so the pass stops
     // here and says so once - under the code the sweeps already use for
     // a subtree they could not enter.
     const uncertain: DoctorUncertainEntry[] = [];
-    const message = reportSweptSkip(brainRoot, `Brain layer could not be read: ${root.reason}`, {
+    const unread = vaultShut ? vault : brainRoot;
+    const what = vaultShut ? "the vault folder" : "Brain layer";
+    const message = reportSweptSkip(unread, `${what} could not be read: ${root.reason}`, {
       site: BRAIN_ROOT_SITE,
       consequence: "every Brain check was skipped, so nothing about this root has been verified",
       uncertain,
     });
+    // The configuration of this machine does not lie there and is read all the same.
+    const issues: DoctorIssue[] = [];
+    const ctx = { ...opts, vault, configPath, dbPath: opts.dbPath, now: opts.now ?? new Date() };
+    try {
+      machineCommandCheck.run(ctx, { issues, uncertain });
+    } catch (e) {
+      if (e instanceof MissingOperationError) throw e;
+      /* doctor never throws */
+    }
     // A failing check, not a warning: nothing about this root was verified,
     // and every reader of it fails the same way (`vault_unreadable`).
     return Object.freeze({
-      warnings: Object.freeze([]),
-      errors: Object.freeze([
-        { ...sweptPathWarning(brainRoot, message), severity: "error" as const },
-      ]),
+      warnings: Object.freeze(issues),
+      errors: Object.freeze([{ ...sweptPathWarning(unread, message), severity: "error" as const }]),
       trust_verdict: "investigate" as TrustVerdict,
       instruction_file_warnings: Object.freeze([]),
       uncertain: Object.freeze(uncertain),
@@ -1053,8 +1068,12 @@ function resolveContext(
   configPath: string,
 ): DoctorCheckContext {
   let config;
+  let commandsInFile;
   try {
-    config = opts.policy.loadBrainConfigDetailedAt(vault, configPath).config;
+    ({ config, commands: commandsInFile } = opts.policy.loadBrainConfigDetailedAt(
+      vault,
+      configPath,
+    ));
   } catch (err) {
     if (err instanceof MissingOperationError) throw err;
     config = undefined;
@@ -1076,6 +1095,7 @@ function resolveContext(
     vault,
     now: opts.now ?? new Date(),
     config,
+    ...(commandsInFile !== undefined ? { commandsInFile } : {}),
     dbPath: opts.dbPath,
     configPath: opts.configPath,
     ...(opts.board !== undefined ? { board: opts.board } : {}),
@@ -1169,6 +1189,7 @@ const DOCTOR_READ_MEMBERS = Object.freeze([
   "chunkHoldExclusion",
   "classifyEmbeddingSunset",
   "classifyRerankSunset",
+  "commandFindings",
   "compiledDigestPath",
   "computeActiveBudgetPressure",
   "computeTrustVerdict",

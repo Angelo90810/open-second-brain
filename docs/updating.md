@@ -7,9 +7,10 @@ the agent.** This document is the contract that guarantees it, for both
 operators and any agent that edits the plugin.
 
 Some commands named here are the owner's alone, `o2b brain repair undo` and
-`withdraw`, `o2b brain rules classify`, `o2b install --allow-writes --apply` and `o2b brain settings set` of
-`repairs.off` or `migration.silent_device_days` among them. They run at your terminal as they stand. In a
-script, or behind the shell prefix of an agent's session, add `--as-owner`
+`withdraw`, `o2b brain rules classify`, `o2b install --allow-writes --apply`
+and `o2b brain settings set` of `repairs.off` or
+`migration.silent_device_days` among them. They run at your terminal as they
+stand. In a script, or behind the shell prefix of an agent's session, add `--as-owner`
 ([the owner's commands](cli-reference.md#the-owners-commands)).
 
 ## The shared MCP process across an update
@@ -68,7 +69,127 @@ package. The system does not let a running program be replaced, so the package
 manager may stop at `o2b-forward.exe` or leave the old one, and an update
 beneath an open session has not been tried there.
 
-## Upgrading from 2.6.4
+## Upgrading to 2.7.1
+
+Install the new version on every machine that shares the brain, the way you
+installed it ([For operators](#for-operators) has the commands; `o2b update`
+alone fetches no version). Then restart what is running: run `o2b update`, then
+quit and start every agent session that is open; a reconnect or a resume is not
+enough. Restart the gateway of Hermes (`hermes gateway restart`) and of OpenClaw
+(`openclaw gateway restart`), and every server you started yourself with
+`o2b mcp --transport http`. Until then such a process works by the rules of
+2.7.0. The hooks did not change since 2.7.0, so Codex asks for no new trust; when
+you come from an older version, trust them again (`/hooks` in the Codex CLI).
+
+Then do steps 1 and 2 of the next part on every machine. The rest is for you only
+when you use what it names.
+
+### A command that decides contested facts
+
+The command that decides contested facts, `hygiene.resolver_cmd`, counts from
+the configuration of this machine alone. A line in the settings of a brain no
+longer does. Nothing moves it for you.
+
+Do steps 1 and 2 on every machine, also when you never set this command. Steps 3
+and 4 are for you only when you want one to run:
+
+1. Run `o2b brain doctor`. It names a line of the brain that sets
+   `hygiene.resolver_cmd`, and the line `brain_hygiene_resolver_cmd` of this
+   machine's configuration, with the file and the line number. If it stops with
+   `doctor failed` and a setting that is `got string("5")` or the like, an
+   earlier version put quotes around that value. Take them away in the line
+   `brain_<block>_<field>` of this machine's configuration and run it again. It
+   can pass a `true`, a `false` or a path that was changed the same way without a
+   word, so look at the other `brain_*` lines you wrote by hand too.
+2. Delete a line `brain_hygiene_resolver_cmd` that you did not set.
+   The move of a machine to the brain store could write one in an earlier
+   version, and it looks like a line written by hand.
+3. If you want the command to run, look at what the doctor names, then type it
+   once on each machine that should run it:
+   `o2b brain settings set hygiene.resolver_cmd "<command>"`. A command with
+   arguments is one text, so keep the quotes. It is
+   [the owner's command](cli-reference.md#the-owners-commands): a script of yours
+   adds `--as-owner`. A machine whose configuration has
+   the line you want already needs nothing. Where the configuration holds
+   another command, the call fails, names the line and writes nothing: change or
+   delete that line first.
+4. When every machine is done, the line in `Brain/_brain.yaml` can go.
+
+Until then contested facts wait for review, and `o2b brain hygiene` says so.
+Details: [Commands a setting names](cli-reference.md#commands-a-setting-names).
+
+### Secrets are confirmed on each machine
+
+The commands a stored secret may be handed to, the variable it is handed in and
+its stored value are confirmed on each machine now. You have something to do
+only when you use `o2b brain secret run` or the tool `brain_secrets` with `run`,
+and one of these holds: your secrets lie in the vault, this machine ever took
+any of its state over from one, or a secret stands under a variable that is
+refused now (below).
+
+1. Run `o2b brain secret list`. It shows each secret with its variable, its
+   allowed commands and `confirmed here: yes` or `no`.
+2. Look at what each one that says `no` may start, then type for the ones you set
+   that way `o2b brain secret confirm <name>`. It is
+   [the owner's command](cli-reference.md#the-owners-commands).
+3. Do the same on every machine that runs commands with them.
+
+What you set on a machine is confirmed there. What you import is confirmed when
+it is your own call, at your terminal or with `--as-owner`; an import an agent
+runs is stored and waits for your confirmation. Either prints each entry with
+its variable and its commands. A machine that began with the brain store and
+never took state over from a vault has nothing to confirm; there only a secret
+under a refused variable needs a step.
+
+Whatever changes a secret elsewhere asks once more: another variable, another
+list of commands and another value. So when you replace a key on one machine,
+confirm it again on every other machine that shares the vault and runs commands
+with it. Where the secrets lie in the vault itself, a vault that moved to
+another folder asks again too. `$secret:`
+references in the configuration work as before. The record is a file of the
+machine, `confirmed-secrets.json` in the state folder, and goes with no vault,
+store or backup. Where the state folder itself lies inside the vault or the
+brain store, for example when your home folder is the vault, nothing can be
+confirmed and no command can be started with a secret; `o2b brain secret set`
+says so. Move the state folder out with `XDG_STATE_HOME` (`LOCALAPPDATA` on
+Windows). The same holds while the configured place of the brain store is
+refused; then correct `store_root` or `OPEN_SECOND_BRAIN_STORE_ROOT`.
+
+A secret in a variable that steers a shell, a loader or a runtime cannot be
+confirmed or used. These are single names such as `PATH`, `HOME`, `PAGER`,
+`NODE_OPTIONS` and `TAR_OPTIONS`; names that begin with `LD_`, `DYLD_`, `BASH_`,
+`BUN_`, `CARGO_BUILD_`, `CARGO_TARGET_`, `COR_PROFILER`, `CORECLR_`, `GIT_`,
+`LUA_INIT`, `NPM_CONFIG_`, `PERL5`, `PYTHON` or `XDG_`, unless they end in
+`_TOKEN`, `_PASSWORD`, `_KEY` or `_SECRET`; and names that end in `_ASKPASS`,
+`_CMD`, `_COMMAND`, `_PAGER`, `_EDITOR` or `_BROWSER`. Store it under another
+variable with `o2b brain secret set <name> --env-var <OTHER>`, and give the value
+and the allowed commands (`--allow`) again, since no command shows a stored
+value. A bundle of an earlier version that holds such a secret imports the
+others, names it and exits 1; the bundle still holds it.
+
+`brain_secrets` with `run` answers at local reach only.
+
+## Upgrading to 2.7.0
+
+Do the steps under "After the update" in the entry of this release in
+[`CHANGELOG.md`](../CHANGELOG.md), in their order. They cover the new version
+and the version of Bun, the commands of an install from the npm registry and of
+your agent hosts, project links, settings in a project's `.env`, everything that
+has to be restarted, the rules and private marks to look at, the access to
+settings files and snapshot archives, notes that hold `locked: true`, and
+scripts of yours: changed exit codes, and `--as-owner` for
+[the owner's commands](cli-reference.md#the-owners-commands). This section has
+the detail for the steps that need more than a line, in the same order.
+
+### The hooks of the Codex plugin
+
+The Codex plugin has a new hook at the session start, and fewer at the session
+end. Codex skips a new or changed hook until you have trusted it, and
+`codex exec` skips it without a word. Review and trust the Open Second Brain
+hooks after the update: `/hooks` in the Codex CLI, **Review hooks** in the
+desktop app.
+
+### The pulse watch service
 
 **The pulse watch service gets a new unit.** On Linux, `o2b update` or
 `o2b install --target <host> --apply` writes it with `KillMode=process` and
@@ -79,84 +200,7 @@ yourself. It also leaves the unit while its earlier process still serves
 sessions, which only an install that had sharing switched on before can have:
 run `o2b update` again once they have ended.
 
-**A remote embedding provider no longer gets private pages.** This concerns
-you only when semantic search is on and its provider is on another machine.
-Private pages, pages whose visibility cannot be told, pages that repeat one
-of these, the logs, the page index and other lists of notes, and the records of
-the brain store are found by words from now on, not by meaning;
-vectors that exist are kept. `o2b search status` prints how many pages stay
-out. Text that earlier releases sent cannot be called back: ask the provider
-about deletion. A provider on this machine works as before,
-unless a proxy is set for it: then name its host in `NO_PROXY`. The same holds
-for a decision model on this machine and private records. Details:
-[Private text and embeddings](cli-reference.md#private-text-and-embeddings).
-
-**Pages closed to remote readers.** A page whose visibility cannot be told, for
-example because the key is quoted or the frontmatter block is not finished, is
-now closed to a reader on another machine as a private page is. Until now it
-was open to such a reader, so look at what those pages hold if you serve your
-brain to others. `o2b brain doctor` on the machine of the brain counts them and
-names the first five (`visibility-unclear`), also when the memory is in the
-store alone. To open such a page, write the
-mark plainly, for example `visibility: team`, or take it out. To keep it closed,
-nothing is needed: when the product writes the page again, it sets a plain
-`visibility: private` in place of a mark it could not read. On this machine
-nothing changes.
-
-A closed page is not read elsewhere, but some signs of it remain there: a few
-figures count it, a write to its name is refused, and an open page that links to
-it is shown as you wrote it. Where a name alone tells too much, keep it off open
-pages and choose another file name.
-
-**Private parts of open pages.** The text between `<private>` and `</private>`
-is no longer shown to a reader on another machine; until now it was. Look at
-what such parts hold if you serve your brain to others: what was read before
-cannot be called back. The page itself stays open, and a search for a word of
-the part still finds it. Run `o2b search index` after you mark a part, so that
-the search follows. An agent on another machine can no longer replace the text
-of a page that holds such a part; it can add to a note, and the rest is changed
-on the machine that keeps the page. Nor can it delete such a page. If such an
-agent edited your notes before, look for `***PRIVATE***` in them: there it wrote
-over a part it could not see, and `o2b brain writes` shows the write. On this
-machine you see what you saw.
-
-**Signals from private notes.** In a brain that still keeps its memory as files
-under `Brain/`, an `@o2b` marker in a private note now makes a private signal.
-Signals, rules and skill drafts that an earlier release made of such markers
-stay as they are. If you put markers into private notes, look through
-`Brain/inbox/`, `Brain/processed/` and `Brain/preferences/`, and add
-`visibility: private` where the text came from one.
-
-**Private names on open pages.** In the same kind of brain, earlier releases
-could write the name of a private page, or words of it, on an open one. What
-changes by itself and what is left to you:
-
-- `Brain/preferences/`: the lines under "Recent applications" and "Recent
-  violations" that name a private note go at the next nightly pass, not at the
-  update. Run `o2b brain dream` once before the next `o2b search index`, or the
-  index still reads the old lines. A note that was deleted since cannot be
-  judged any more; look for such a line yourself.
-- `Brain/retired/`: a page that is there is not written again. Where an open
-  rule was merged into a private one, remove the `superseded_by` field and the
-  line that starts with "Superseded by", or add `visibility: private`.
-- `Brain/triggers/`: nothing to do. The folder is closed to remote readers and
-  is not sent anywhere; `brain_trigger` still answers.
-- `Brain/decisions/candidates/` and `Brain/projects/arch/`: drafts and lists of
-  decisions made while the digest of the repository was private stay open. Add
-  `visibility: private` to them. New drafts take the mark of the digest.
-- `Brain/entities/` and `Brain/handoffs/`: add the mark where an entity took
-  over the text of a private one, or a handoff lists a private note. In
-  `Brain/entities/`, a "Sources" list can name a private note as well.
-- `Brain/inbox/` and `Brain/processed/`: the `entities:` line of a signal taken
-  from a conversation can name a private entity. Take the id out or add the mark.
-- `Brain/reports/`: add the mark to a report that cites a private page.
-- `Brain/obligations/`, `captured/` and `Brain/sources/`: earlier releases filed
-  a private capture as an open page when `o2b brain inbox-drain --apply` ran.
-  Add the mark to such a page. From now on a private capture stays in the inbox.
-- Notes with a "Related (repair-lane)" section, a `related:` field or links the
-  nightly pass set, and rules derived from a private rule: where one names
-  something private, take the name out or add the mark. The commands do not
-  write such a link again.
+### Rules
 
 This release takes retired rules off the Rules page. Up to 2.6.4 a rule
 with any record in the private partition (the private history a brain
@@ -208,18 +252,20 @@ and times, so nothing of those words reaches `shared`. A second pass
 writes nothing.
 
 **What you see afterwards.** At the next render the retired rules leave
-`rules.md` and About me, rules confirmed in private appear, and the
-number of rules on `rules.md` matches the confirmed count of `o2b brain
-status`. On the next start the agent raises one notice that a repair
+`rules.md` and About me, and rules confirmed in private appear, except the
+ones listed below. Once those are settled, the number of rules on
+`rules.md` matches the confirmed count of `o2b brain status`. On the next
+start the agent raises one notice that a repair
 changed what the pages show.
 
 What it leaves for you, listed with the reason for each rule in the
 result of `o2b brain repair run --json` (the `work` of each rule):
 
-1. A rule you retired yourself whose retirement sat in private: no
-   product record carries your authority, so the repair does not copy it.
-   Delete its line from `rules.md` (or About me); that retires it where
-   the pages read it.
+1. A rule whose state you changed yourself while the change sat in
+   private: no product record carries your authority, so the repair does
+   not copy it. For a retirement, delete its line from `rules.md` (or
+   About me); that retires it where the pages read it. For another state,
+   such as a confirmation, set it again.
 2. A rule forgotten in private that the pages still show, also when a
    rule only the private partition holds reuses its id since: a repair
    never forgets anything, so it stays on the page, and nothing of the
@@ -227,6 +273,8 @@ result of `o2b brain repair run --json` (the `work` of each rule):
 3. A rule whose state in private holds a value that is no status word or
    time: the repair copies the rest of its state and leaves that value;
    change the rule's state again to write it where the pages read it.
+4. A rule whose state is held by a stronger record where the pages read
+   it: change the rule's state again to write it there.
 
 **How to undo.** `o2b brain repair undo --rule rule-states-follow-rules`
 takes back the copies; the pages return to what 2.6.4 showed, and the
@@ -242,6 +290,20 @@ takes back every copy of that rule. A subject copy written from now on
 also names the device of the subject it copies, so a classification
 another machine wrote at the same moment, which beat that subject, beats
 the copy too; a copy 2.6.4 wrote is read as before.
+
+**What needs you.** Update every machine of the store, the machine that
+writes the human view first: an older release does not read the copies
+(it rejects their product authority and applies nothing), so its pages
+keep the retired rules, and until it is updated `o2b brain doctor` may
+report the preference digest of the shared partition as divergent
+between it and an updated machine (`store-digest-divergent`): the two
+fold the copies differently. An older release also reads the state
+record a write adds as an ordinary rule record: a machine that has not
+been updated can show a rule another machine forgot again, without its
+words, when such a record was written before the forget reached the
+writing machine. The finding ends once both run this release
+and their older digests age out (seven days). Quit and start every host
+process so its sessions write the new way.
 
 **Confirmed rules and `o2b brain bank-import`.** Up to 2.6.4 an import of
 a bank bundle without `--trusted-restore` set every rule of the bundle
@@ -319,50 +381,105 @@ received your confirmation or your rejection yet, an import does not know
 of it and writes the rule as new. When the machines have met, a rule you
 confirmed can then be on trial again.
 
-**What needs you.** Update every machine of the store, the machine that
-writes the human view first: an older release does not read the copies
-(it rejects their product authority and applies nothing), so its pages
-keep the retired rules, and until it is updated `o2b brain doctor` may
-report the preference digest of the shared partition as divergent
-between it and an updated machine (`store-digest-divergent`): the two
-fold the copies differently. An older release also reads the state
-record a write adds as an ordinary rule record: a machine that has not
-been updated can show a rule another machine forgot again, without its
-words, when such a record was written before the forget reached the
-writing machine. The finding ends once both run this release
-and their older digests age out (seven days). Quit and start every host
-process so its sessions write the new way.
+### Private text
 
-Six more actions, the first five with the detail under "After the update"
-in the entry of this release in [`CHANGELOG.md`](../CHANGELOG.md):
+**A remote embedding provider no longer gets private pages.** This concerns
+you only when semantic search is on and its provider is on another machine.
+Private pages, pages whose visibility cannot be told, pages that repeat one
+of these, the logs, the page index and other lists of notes, and the records of
+the brain store are found by words from now on, not by meaning;
+vectors that exist are kept. `o2b search status` prints how many pages stay
+out. Text that earlier releases sent cannot be called back: ask the provider
+about deletion. A provider on this machine works as before,
+unless a proxy is set for it: then name its host in `NO_PROXY`. The same holds
+for a decision model on this machine and private records. Details:
+[Private text and embeddings](cli-reference.md#private-text-and-embeddings).
 
-1. Restart a shared MCP server and the pulse watch service too, unless
-   `o2b update` has done it: source files moved.
-2. Look at the pages you had marked private, and set the mark again where
-   an earlier release dropped it.
-3. Check who may read the settings files of your agent hosts. An earlier
-   install could open them to other accounts, and the update does not
-   close them.
-4. Adjust scripts that read the exit codes of the `state`, `topic`,
-   `payload gc`, `bank-import` and freeze commands, or the answer of
-   `brain_pulse`.
-5. Add `--as-owner` to your own scripts and timers that run one of
-   [the owner's commands](cli-reference.md#the-owners-commands). Without a
-   terminal such a command now exits 1 with `owner-only`.
-6. Where an administrator froze a brain with an earlier release
-   (`sudo o2b brain freeze`) and your writes fail with a permission error
-   since, let the administrator freeze and unfreeze it once more: the clock
-   of the store is yours again after that. Where the error names a folder of
-   the log, the folder `clock`, a folder below `locks` or a file in them,
-   that freeze was the first write of the brain: give the folder back with `sudo chown -R
-   "$(id -un)" <folder>`.
+**Signals from private notes.** In a brain that still keeps its memory as files
+under `Brain/`, an `@o2b` marker in a private note now makes a private signal.
+Signals, rules and skill drafts that an earlier release made of such markers
+stay as they are. If you put markers into private notes, look through
+`Brain/inbox/` with its folder `processed/`, and `Brain/preferences/`, and add
+`visibility: private` where the text came from one.
 
-**A misspelled `visibility` key.** A page with `visiblity: private` in its head
-was open to every reader and still is: a key that is spelled wrongly closes
-nothing. New notes with such a key are refused from now on. Pages that exist stay as they
-are, and the page lint reports them as `misspelled-visibility-key`. To look at
-pages by name, run `o2b brain validate --paths <path>`, and correct the key in
-the note.
+**Private names on open pages.** In the same kind of brain, earlier releases
+could write the name of a private page, or words of it, on an open one. What
+changes by itself and what is left to you:
+
+- `Brain/preferences/`: the lines under "Recent applications" and "Recent
+  violations" that name a private note go at the next nightly pass, not at the
+  update. Run `o2b brain dream` once before the next `o2b search index`, or the
+  index still reads the old lines. A note that was deleted since cannot be
+  judged any more; look for such a line yourself.
+- `Brain/retired/`: a page that is there is not written again. Where an open
+  rule was merged into a private one, remove the `superseded_by` field and the
+  line that starts with "Superseded by", or add `visibility: private`.
+- `Brain/triggers/`: nothing to do. The folder is closed to remote readers and
+  is not sent anywhere; `brain_trigger` still answers.
+- `Brain/decisions/candidates/` and `Brain/projects/arch/`: drafts and lists of
+  decisions made while the digest of the repository was private stay open. Add
+  `visibility: private` to them. New drafts take the mark of the digest.
+- `Brain/entities/` and `Brain/handoffs/`: add the mark where an entity took
+  over the text of a private one, or a handoff lists a private note. In
+  `Brain/entities/`, a "Sources" list can name a private note as well.
+- `Brain/inbox/` and `Brain/inbox/processed/`: the `entities:` line of a signal taken
+  from a conversation can name a private entity. Take the id out or add the mark.
+- `Brain/reports/`: add the mark to a report that cites a private page.
+- `Brain/obligations/`, `captured/` and `Brain/sources/`: earlier releases filed
+  a private capture as an open page when `o2b brain inbox-drain --apply` ran.
+  Add the mark to such a page. From now on a private capture stays in the inbox.
+- Notes with a "Related (repair-lane)" section, a `related:` field or links the
+  nightly pass set, and rules derived from a private rule: where one names
+  something private, take the name out or add the mark. The commands do not
+  write such a link again.
+
+**Pages closed to remote readers.** A page whose visibility cannot be told, for
+example because the key is quoted or the frontmatter block is not finished, is
+now closed to a reader on another machine as a private page is. Until now it
+was open to such a reader, so look at what those pages hold if you serve your
+brain to others. `o2b brain doctor` on the machine of the brain counts them and
+names the first five (`visibility-unclear`), also when the memory is in the
+store alone. To open such a page, write the
+mark plainly, for example `visibility: team`, or take it out. To keep it closed,
+nothing is needed: when the product writes the page again, it sets a plain
+`visibility: private` in place of a mark it could not read. On this machine
+nothing changes.
+
+A closed page is not read elsewhere, but some signs of it remain there: a few
+figures count it, a write to its name is refused, and an open page that links to
+it is shown as you wrote it. Where a name alone tells too much, keep it off open
+pages and choose another file name.
+
+**Private parts of open pages.** The text between `<private>` and `</private>`
+is no longer shown to a reader on another machine; until now it was. Look at
+what such parts hold if you serve your brain to others: what was read before
+cannot be called back. The page itself stays open, and a search for a word of
+the part still finds it. Run `o2b search index` after you mark a part, so that
+the search follows. An agent on another machine can no longer replace the text
+of a page that holds such a part; it can add to a note, and the rest is changed
+on the machine that keeps the page. Nor can it delete such a page. If such an
+agent edited your notes before, look for `***PRIVATE***` in them: there it wrote
+over a part it could not see, and `o2b brain writes` shows the write. On this
+machine you see what you saw.
+
+### A frozen brain, and misspelled keys
+
+**A brain an administrator froze.** Where an administrator froze a brain with
+an earlier release (`sudo o2b brain freeze`) and your writes fail with a
+permission error since, let the administrator freeze and unfreeze it once more
+with this release: the clock of the store is yours again after that. Where the
+error names a folder of the log, the folder `clock`, a folder below `locks` or a
+file in them, that freeze was the first write of the brain: give the folder back
+with `sudo chown -R <your account> <folder>`, where the account is the one that
+uses the brain, not that of the administrator.
+
+**A misspelled `visibility` key.** A key that is spelled wrongly, such as
+`visiblity: private`, sets no mark. New notes with such a key are refused from
+now on. Pages that exist stay as they are, and the page lint reports them as
+`misspelled-visibility-key`. To look at pages by name, run `o2b brain validate
+--paths <path>`, which exits 1 for such a page, and correct the key in the note.
+
+### New choices
 
 **A host that may only read.** `o2b install --target <host> --read-only
 --apply` gives a host one server that refuses every call that writes, and
@@ -455,10 +572,10 @@ several pages show. The update itself asks nothing of you on a machine
 that runs 2.6.2; from 2.6.1, one step of 2.6.2 still applies (the last
 item below).
 
-**What `o2b update` does.** It installs the new version, runs a store
-migration only if one is still owed (none is owed between 2.6.x
-releases), re-points the commands on PATH, and keeps the pulse watch
-service running. It runs no content repair.
+**What `o2b update` does.** It brings your agent hosts in line with the
+version that is installed, runs a store migration only if one is still
+owed (none is owed between 2.6.x releases), re-points the commands on
+PATH, and keeps the pulse watch service running. It runs no content repair.
 
 **What the first start of 2.6.3 does.** A session start of the new
 version (also a resume, a clear or a compaction in a new host process), or
@@ -835,10 +952,11 @@ with this one: the command stops and says so. Details:
    have arrived there and it prints that id too. A machine whose
    `store_root` points at an empty folder makes a new store with another
    id.
-3. **Private records.** Every machine that receives the vault receives the
-   store's `private/` partition too, as it received the private pages of
-   the legacy `Brain/` tree. Setting `store_root` does not stop that: a
-   machine that must not hold private records keeps
+3. **Private records.** Every machine that receives the vault with its
+   hidden folders receives the store's `private/` partition too, as it
+   received the private pages of the legacy `Brain/` tree. Setting
+   `store_root` does not stop that:
+   a machine that must not hold private records keeps
    `.open-second-brain-store/private/` out of its vault sync before it
    receives the vault, and deletes a copy that already arrived (see
    [brain-store.md](brain-store.md#syncing)).
@@ -867,8 +985,9 @@ affect Hermes users.
 
 ### 1. Install the new version
 
-1. A plugin or clone install updates as before: `o2b update`, or the
-   host's own plugin update (see "For operators" below).
+1. A plugin or clone install takes the new version by the host's own plugin
+   update or a pull of the clone, then `o2b update` (see "For operators"
+   below).
 2. A registry install takes the new version with
    `bun add -g open-second-brain`. Doctor then reports each host
    registration that is older than the running version, with the repair
@@ -1802,7 +1921,7 @@ already marked unconfirmed, and the run names every row it reset. **Fix:**
 for a backup you vouch for, pass `--trusted-restore`, with `--as-owner`
 outside your own terminal. (Releases after 2.6.4
 leave a rule this brain holds as confirmed, in quarantine or pinned, and a
-rule you retired, as they are; see "Upgrading from 2.6.4".)
+rule you retired, as they are; see "Upgrading to 2.7.0".)
 
 **OKF import strips machinery frontmatter unless `--trusted`.** The bundle's
 `producer` field no longer decides it. Without `--trusted`, `_status`,
@@ -2013,19 +2132,47 @@ If you tuned any of these against the old behaviour, re-tune them against
 
 ## For operators
 
-Normal updates need no manual steps:
+`o2b update` fetches no version: it brings your hosts in line with the one
+that is installed. Get the new version the way you installed it:
 
 ```bash
+# Install from the npm registry
+bun add -g open-second-brain@latest
+o2b update
+
+# Clone
+git -C <clone> pull
+o2b update
+
 # Claude Code
 claude plugin update open-second-brain@open-second-brain   # then quit and start every Claude Code process
 
 # Codex
 codex plugin marketplace upgrade        # git marketplaces
 codex plugin add open-second-brain@open-second-brain   # re-stage local marketplace
+# then trust changed hooks: /hooks in the Codex CLI
 
 # Hermes (server: the plugin dir is a symlink to the checkout)
 hermes plugins update open-second-brain
+hermes gateway restart
+
+# OpenClaw
+openclaw plugins update open-second-brain
+openclaw gateway restart
 ```
+
+Grok Build has no update of its own: update the install its `o2b` comes
+from, then run `o2b update`.
+
+`o2b update` writes the entries of a host again when an earlier version wrote
+them, and keeps what you changed by hand: it names the entry and exits 4, and
+`o2b update --target <host> --force` writes ours again. Before a change the
+file of the host is copied beside itself as `<file>.bak.<milliseconds>`. A
+host you registered for another of your brains stays with it, except a Copilot
+CLI that is connected through its own command line: that one is registered
+anew for the brain of the update, and no copy is made. The update also names
+the command that starts the pulse watch service, and exits 1 unless 4 or 3
+applies, when that service ran before it and does not run after it.
 
 Only a new host process applies an update or a rollback of the Claude
 Code plugin: after the update, quit and start every Claude Code process.
@@ -2279,7 +2426,7 @@ The repairs of the releases since 2.6.3:
   where the pages read it; see "Upgrading to 2.6.4".
 - `rule-states-follow-rules` (since 2.7.0): the state of a rule the shared
   partition holds (retired, confirmed, and when) that sits in `private` is
-  copied to `shared`, where the pages read it; see "Upgrading from 2.6.4".
+  copied to `shared`, where the pages read it; see "Upgrading to 2.7.0".
 - `obsolete-local-files`: `decide-asked.json`, which no release reads any
   more, is moved aside from the device-local folder.
 - `topics-by-project`: topics an earlier release made, and every topic
