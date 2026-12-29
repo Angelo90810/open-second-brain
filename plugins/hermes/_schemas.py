@@ -324,7 +324,7 @@ STATIC_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (   {   'name': 'brain_feedbac
                        'the context: no SessionStart hook (Cursor, Aider, raw Claude API), or '
                        'untrusted ones (codex exec). Regenerates the digest when absent or '
                        'stale.',
-        'inputSchema': {'type': 'object', 'properties': {'max_chars': {'type': 'integer', 'minimum': 500}}, 'additionalProperties': False}},
+        'inputSchema': {'type': 'object', 'properties': {'max_chars': {'type': 'integer', 'minimum': 500}, 'compact': {'type': 'boolean'}}, 'additionalProperties': False}},
     {   'name': 'brain_context_pack',
         'description': 'Return the highest-tier, most recent vault slice under `max_tokens` - '
                        'derived from the model context window when omitted, refused when '

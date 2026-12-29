@@ -189,11 +189,14 @@ _PREFETCH_QUERY_MAX = 2000
 _PREFETCH_QUERY_OMISSION = "\n...\n"
 
 # Fork knob (2026-12-29, context budget for the Hermes system prompt block):
-# the same character budget the SessionStart hook applies to `active.md`
-# (o2b `active.inject_budget_chars`, default 8000). ``off``/``0`` returns the
-# full digest as before.
-_CONTEXT_BUDGET_CHARS_DEFAULT = 8000
+# the same character budget mechanism the SessionStart hook applies to
+# `active.md`. With `compact` (ids/annotations stripped, ~12.1k chars for the
+# full 79-rule set is ~12.5k chars) 13000 carries every rule; a lower value falls
+# back to the o2b budget ladder (tiering + notice). `off`/`0` returns the full
+# digest as before. `OPEN_SECOND_BRAIN_COMPACT_DIGEST=off` disables the compact render.
+_CONTEXT_BUDGET_CHARS_DEFAULT = 13000
 _CONTEXT_BUDGET_CHARS_ENV = "OPEN_SECOND_BRAIN_CONTEXT_BUDGET_CHARS"
+_COMPACT_DIGEST_ENV = "OPEN_SECOND_BRAIN_COMPACT_DIGEST"
 
 
 def _context_budget_chars() -> int | None:
@@ -1083,14 +1086,16 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
         segment the server renders in its instructions, which Hermes does not
         read; it stands after the body, and alone when the body is empty.
 
-        Fork knob (2026-12-29, context budget): the body rides the same
-        injection budget the SessionStart hook applies (``active.inject_budget_chars``,
-        default 8000 chars) instead of the whole digest every request. Override with
-        ``OPEN_SECOND_BRAIN_CONTEXT_BUDGET_CHARS`` (a number of chars, or ``off``/``0``
-        for the full body). The budgeted view ends in a notice pointing at
-        ``brain_context`` for the full set.
+        Fork knobs (2026-12-29, context budget): the body is fetched `compact`
+        (no id, no scope/confidence tag per rule; ~1/3 shorter) and fitted to
+        ``OPEN_SECOND_BRAIN_CONTEXT_BUDGET_CHARS`` (default 13000 - carries the
+        whole 79-rule set; `off`/`0` = full digest). The o2b budget ladder still
+        applies if a larger digest overflows, notice included.
+        ``OPEN_SECOND_BRAIN_COMPACT_DIGEST=off`` disables the compact render.
         """
         args: dict[str, Any] = {}
+        if os.environ.get(_COMPACT_DIGEST_ENV, "").strip().lower() not in {"off", "0", "false", "no"}:
+            args["compact"] = True
         budget = _context_budget_chars()
         if budget is not None:
             args["max_chars"] = budget

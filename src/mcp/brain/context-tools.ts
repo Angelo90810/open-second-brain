@@ -265,6 +265,11 @@ export const CONTEXT_TOOLS: ReadonlyArray<ToolDefinition> = Object.freeze([
           description:
             "Fork knob (2026-12-29): cap the returned digest body at this many characters using the same section-aware injection budget as the SessionStart hook (`active.inject_budget_chars`). Omitted = the full body, byte-identical to before.",
         },
+        compact: {
+          type: "boolean",
+          description:
+            "Fork knob (2026-12-29): render confirmed-rule lines as \"- <principle>\" (no id, no scope/confidence tag) so the whole rule set fits a smaller budget.",
+        },
       },
       additionalProperties: false,
     },

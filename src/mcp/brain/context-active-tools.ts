@@ -142,6 +142,7 @@ export async function toolBrainContext(
     typeof maxCharsArg === "number" && Number.isFinite(maxCharsArg) && maxCharsArg >= 500
       ? Math.floor(maxCharsArg)
       : null;
+  const compact = (args ?? {})["compact"] === true;
   const { compiledDigestPath, digestsRenderedOnDemand } = await openRules().digests();
   const { regenerateActive, readerNarrowsActive, renderActiveForReader } =
     await openRules().digests();
@@ -360,6 +361,9 @@ export async function toolBrainContext(
   // instead of wrapping an empty block in the fence.
   // Fork knob (2026-12-29): an explicit `max_chars` fits the digest through
   // the same injection-budget ladder the SessionStart hook uses, notice included.
+  // `compact` drops the id and the (scope, confidence) tag of every confirmed
+  // rule first, so the whole rule set fits a smaller budget.
+  if (compact && content.length > 0) content = compactDigestText(content);
   if (maxChars !== null) content = budgetActiveBody(content, maxChars);
   if (content.length > 0) {
     content = delivery.shape(content, `${BRAIN_ROOT_REL}/${BRAIN_ACTIVE_FILE}`);
@@ -692,4 +696,23 @@ export function scopedRulesField(scoped: ScopedRules | null): Record<string, unk
       })),
     },
   };
+}
+
+/**
+ * Fork (2026-12-29, compact digest): confirmed-rule lines render as
+ * "- `pref-...` (scope: ..., confidence: ...) — <principle>". The id and the
+ * tag cost ~6k chars on an 80-rule vault with nothing an agent reading the
+ * block can act on (ids are looked up with the tools, not the digest). Strip
+ * them to "- <principle>" so the whole rule set fits a smaller budget.
+ * Other lines (headings, notices, Most-applied, Recently retired) pass through
+ * byte-identical.
+ */
+export function compactDigestText(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const m = /^- `pref-[^`]+` \(.*\) — (.*)$/.exec(line);
+      return m === null ? line : `- ${m[1]}`;
+    })
+    .join("\n");
 }
