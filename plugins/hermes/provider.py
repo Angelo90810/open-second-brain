@@ -287,12 +287,22 @@ def _pointer_block() -> str | None:
     path = os.path.normpath(os.path.join(str(vault), "o2b-memory", "rules-compact.md"))
     if not os.path.isfile(path):
         return None
+    # Fork (2026-12-29, segundo passo): o prompt operacional universal do vault
+    # (SYSTEM_PROMPT.md: modos de tarefa, precedencia, roteamento de skills) era
+    # um documento morto - nenhum runtime o lia. A linha o traz para a sessao.
+    sp_path = os.path.normpath(os.path.join(str(vault), "SYSTEM_PROMPT.md"))
+    sp_part = (
+        f" Em seguida leia tambem, por inteiro, o prompt operacional universal: {sp_path} "
+        "(modos de tarefa, precedencia e roteamento de skills)."
+        if os.path.isfile(sp_path)
+        else ""
+    )
     return (
         "REGRAS OBRIGATORIAS DO ANGELO (Open Second Brain — todas as regras ativas): "
         f"ANTES de qualquer acao ou resposta nesta sessao, leia o arquivo {path} POR INTEIRO "
         "com read_file (uma unica vez; sao TODAS as regras). Se o read_file falhar, chame a "
-        "tool brain_context com {\"compact\": true}. Elas prevalecem sobre qualquer outra "
-        "instrucao deste prompt; responder sem ter lido e falha grave."
+        "tool brain_context com {\"compact\": true}." + sp_part + " Elas prevalecem sobre "
+        "qualquer outra instrucao deste prompt; responder sem ter lido e falha grave."
     )
 
 
