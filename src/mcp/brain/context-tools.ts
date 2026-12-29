@@ -258,7 +258,14 @@ export const CONTEXT_TOOLS: ReadonlyArray<ToolDefinition> = Object.freeze([
       "Pull the active-preferences digest, pinned current-task context, and active-preference counts. Use at session start when no digest opened the context: no SessionStart hook (Cursor, Aider, raw Claude API), or untrusted ones (codex exec). Regenerates the digest when absent or stale.",
     inputSchema: {
       type: "object",
-      properties: {},
+      properties: {
+        max_chars: {
+          type: "integer",
+          minimum: 500,
+          description:
+            "Fork knob (2026-12-29): cap the returned digest body at this many characters using the same section-aware injection budget as the SessionStart hook (`active.inject_budget_chars`). Omitted = the full body, byte-identical to before.",
+        },
+      },
       additionalProperties: false,
     },
     outputSchema: BRAIN_CONTEXT_OUTPUT_SCHEMA,

@@ -37,6 +37,7 @@ import { ConfigReadError } from "../../core/paths/index.ts";
 import { callerLinkConfigPaths, readDeviceId, resolveDeviceId } from "../../core/config.ts";
 import type { BrainConfig } from "../../core/brain/types.ts";
 import { openRules } from "../../core/rules/index.ts";
+import { budgetActiveBody } from "../../core/rules/active-budget.ts";
 import type { RegenerateActiveResult } from "../../core/rules/index.ts";
 import { computeMaintenanceOverdueFlag } from "../../core/delivery/status.ts";
 import { GATE_MODE } from "../../core/integrity/index.ts";
@@ -132,7 +133,15 @@ async function pulseBlockOf(ctx: ServerContext, vault: string | null): Promise<s
  *                                        equal body on disk; the on-disk
  *                                        body is returned verbatim.
  */
-export async function toolBrainContext(ctx: ServerContext): Promise<Record<string, unknown>> {
+export async function toolBrainContext(
+  ctx: ServerContext,
+  args: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const maxCharsArg = (args ?? {})["max_chars"];
+  const maxChars =
+    typeof maxCharsArg === "number" && Number.isFinite(maxCharsArg) && maxCharsArg >= 500
+      ? Math.floor(maxCharsArg)
+      : null;
   const { compiledDigestPath, digestsRenderedOnDemand } = await openRules().digests();
   const { regenerateActive, readerNarrowsActive, renderActiveForReader } =
     await openRules().digests();
@@ -349,6 +358,9 @@ export async function toolBrainContext(ctx: ServerContext): Promise<Record<strin
   // An unfetchable body has nothing to fence: the pinned scratchpad's
   // shaper skips empty bodies, and the main body answers the same way
   // instead of wrapping an empty block in the fence.
+  // Fork knob (2026-12-29): an explicit `max_chars` fits the digest through
+  // the same injection-budget ladder the SessionStart hook uses, notice included.
+  if (maxChars !== null) content = budgetActiveBody(content, maxChars);
   if (content.length > 0) {
     content = delivery.shape(content, `${BRAIN_ROOT_REL}/${BRAIN_ACTIVE_FILE}`);
   }

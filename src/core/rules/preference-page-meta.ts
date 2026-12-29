@@ -10,6 +10,7 @@
  */
 
 import { countersAtReach, type StorePreference } from "../store/read/store-entities.ts";
+import type { StoreRecord } from "../store/envelope.ts";
 import type { FrontmatterMap } from "../text/index.ts";
 import { formatFrontmatter, parseFrontmatterText } from "../vault.ts";
 import { isRetiredEntry } from "./preference-store.ts";
@@ -76,6 +77,46 @@ function healRetireFieldsFromHistory(
     const recovered = newestHistoryValue(entry, field);
     if (recovered !== null) meta[field] = recovered;
   }
+  // Fork fix (2026-12-29, tumulo de view edit): a rule deleted in the view
+  // (`o2b-memory/rules.md`) is written as `{ status: "retired" }` alone
+  // (view/corrections.ts) - no retired_at, retired_by or retired_reason ever
+  // entered the fold, so the tombstone those fields require used to fail
+  // parsing ("preference missing field: retired_at"). Synthesize them from
+  // the retiring record's clock; the tombstone stays readable.
+  const retiring = newestRetiredRecord(entry);
+  if (meta["retired_at"] === undefined || meta["retired_at"] === null) {
+    const ms = retiring === null ? null : hlcPhysicalMs(retiring);
+    if (ms !== null) meta["retired_at"] = new Date(ms).toISOString();
+  }
+  if (meta["retired_reason"] === undefined || meta["retired_reason"] === null) {
+    meta["retired_reason"] = "user-rejected";
+  }
+  if (meta["retired_by"] === undefined || meta["retired_by"] === null) {
+    meta["retired_by"] = "[[o2b-memory/rules.md]]";
+  }
+}
+
+function newestRetiredRecord(entry: StorePreference): StoreRecord | null {
+  const history = [...entry.state.history].reverse();
+  for (const record of history) {
+    const body = record.body as Record<string, unknown> | undefined;
+    const fields = body?.["fields"] as Record<string, unknown> | undefined;
+    if (fields?.["status"] === "retired") return record;
+  }
+  return null;
+}
+
+function hlcPhysicalMs(record: StoreRecord): number | null {
+  const hlc = (record as unknown as Record<string, unknown>)["hlc"];
+  if (hlc !== undefined && hlc !== null && typeof hlc === "object") {
+    const physical = (hlc as { physical?: unknown }).physical;
+    if (typeof physical === "number" && Number.isFinite(physical)) return physical;
+  }
+  if (typeof hlc === "string") {
+    const physical = Number(hlc.split(".")[0]);
+    if (Number.isFinite(physical)) return physical;
+  }
+  return null;
 }
 
 function newestHistoryValue(entry: StorePreference, field: string): unknown {

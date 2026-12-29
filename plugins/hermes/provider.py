@@ -188,6 +188,27 @@ _PREFETCH_QUERY_MODE = "ranked"
 _PREFETCH_QUERY_MAX = 2000
 _PREFETCH_QUERY_OMISSION = "\n...\n"
 
+# Fork knob (2026-12-29, context budget for the Hermes system prompt block):
+# the same character budget the SessionStart hook applies to `active.md`
+# (o2b `active.inject_budget_chars`, default 8000). ``off``/``0`` returns the
+# full digest as before.
+_CONTEXT_BUDGET_CHARS_DEFAULT = 8000
+_CONTEXT_BUDGET_CHARS_ENV = "OPEN_SECOND_BRAIN_CONTEXT_BUDGET_CHARS"
+
+
+def _context_budget_chars() -> int | None:
+    """The character budget for `brain_context` content, or None for the full body."""
+    raw = os.environ.get(_CONTEXT_BUDGET_CHARS_ENV, "").strip().lower()
+    if raw == "":
+        return _CONTEXT_BUDGET_CHARS_DEFAULT
+    if raw in {"off", "0", "false", "no", "none"}:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return _CONTEXT_BUDGET_CHARS_DEFAULT
+    return value if value >= 500 else _CONTEXT_BUDGET_CHARS_DEFAULT
+
 
 def _bounded_prefetch_query(query: str) -> str:
     """Keep both the opening context and the final question within the caps.
@@ -1061,8 +1082,19 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
         The board contract (``_board_contract.py``, task-board WP10) is the
         segment the server renders in its instructions, which Hermes does not
         read; it stands after the body, and alone when the body is empty.
+
+        Fork knob (2026-12-29, context budget): the body rides the same
+        injection budget the SessionStart hook applies (``active.inject_budget_chars``,
+        default 8000 chars) instead of the whole digest every request. Override with
+        ``OPEN_SECOND_BRAIN_CONTEXT_BUDGET_CHARS`` (a number of chars, or ``off``/``0``
+        for the full body). The budgeted view ends in a notice pointing at
+        ``brain_context`` for the full set.
         """
-        result = self._safe_call("brain_context", {})
+        args: dict[str, Any] = {}
+        budget = _context_budget_chars()
+        if budget is not None:
+            args["max_chars"] = budget
+        result = self._safe_call("brain_context", args)
         body = str(self._structured(result).get("content", "") or "")
         return f"{body}\n\n{BOARD_CONTRACT}" if body else BOARD_CONTRACT
 

@@ -51,6 +51,10 @@ Fork de [itechmeat/open-second-brain](https://github.com/itechmeat/open-second-b
 
    Configuração desta máquina: Claude → Claude CLI com `--model {model}`; modelos do OpenCode Go (deepseek, glm, minimax, mimo, hy4) → `openai` com o mesmo modelo; o resto (gpt via OAuth do Codex, qwen via Nous, kimi via NVIDIA, origem mista) e o fallback → DeepSeek v4.1 flash.
 
+7. **Orçamento de contexto no bloco do system prompt do Hermes** (2026-12-29). O provider do Hermes puxava `brain_context` inteiro (digest das regras ~20k chars) sem passar pelo budgeter que o hook SessionStart usa. Agora `brain_context` aceita `max_chars` opcional (mesma escada de corte: `budgetActiveBody`; nota apontando o `brain_context` completo) e `system_prompt_block()` passa o orçamento lido de `OPEN_SECOND_BRAIN_CONTEXT_BUDGET_CHARS` (padrão **8000**, igual ao `active.inject_budget_chars` do o2b; `off`/`0` devolve o digest inteiro).
+
+8. **Túmulo de regra apagada na view (`o2b-memory/rules.md`) volta a ler** (2026-12-29). O editor de view grava a remoção como `{ status: "retired" }` sem `retired_at`/`retired_by`/`retired_reason`; o `parseRetiredMeta` exige os três e o `brain query --preference` quebrava com `preference missing field: retired_at`. `storeEntryMeta` agora sintetiza os campos faltantes a partir do relógio (HLC) do registro que aposentou (`retired_reason: user-rejected`, `retired_by: [[o2b-memory/rules.md]]`).
+
 ## Atualizar a partir do upstream
 
 Automático: cron `o2b-upstream-sync` (diário às 9h) roda `scripts/o2b-upstream-sync.sh`, que só publica depois de `tsc` e dos testes TS/Python passarem — falhas herdadas do upstream não bloqueiam, falha nova bloqueia e desfaz.

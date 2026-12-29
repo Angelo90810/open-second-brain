@@ -253,15 +253,19 @@ test("every argument-scoped surface declares agent_scope in its input schema", (
     if (surface.source === SCOPE_SOURCE.argument) {
       expect(declared, `${surface.name} must accept agent_scope`).toContain("agent_scope");
     } else {
-      expect(declared, `${surface.name} takes no arguments`).toEqual([]);
+      // Fork (2026-12-29): brain_context takes the fork-only `max_chars`
+      // output budget (context-budget for the system prompt block); it is
+      // not an argument scope and declares no agent_scope.
+      const forkKnob = surface.name === "brain_context" ? ["max_chars"] : [];
+      expect(declared, `${surface.name} takes no arguments`).toEqual(forkKnob);
     }
   }
 });
 
-test("brain_context keeps its no-argument contract and reads the server identity", () => {
+test("brain_context keeps its no-argument contract (fork: only max_chars) and reads the server identity", () => {
   const schema = tool("brain_context").inputSchema as Record<string, unknown>;
   expect(schema["additionalProperties"]).toBe(false);
-  expect(Object.keys((schema["properties"] ?? {}) as Record<string, unknown>)).toEqual([]);
+  expect(Object.keys((schema["properties"] ?? {}) as Record<string, unknown>)).toEqual(["max_chars"]);
 });
 
 // ----- gated preference-backed surfaces -------------------------------------
