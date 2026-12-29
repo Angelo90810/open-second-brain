@@ -902,12 +902,22 @@ class ProviderLifecycleTests(unittest.TestCase):
 
     def setUp(self):
         self._saved = {k: os.environ.pop(k, None) for k in self._ENV_KEYS}
+        # Fork (2026-12-29): the pointer line is the provider default on a real
+        # machine; these lifecycle tests assert the digest body, so pin the
+        # legacy `digest` mode.
+        self._saved["OPEN_SECOND_BRAIN_PROMPT_MODE"] = os.environ.pop(
+            "OPEN_SECOND_BRAIN_PROMPT_MODE", None
+        )
+        os.environ["OPEN_SECOND_BRAIN_PROMPT_MODE"] = "digest"
 
     def tearDown(self):
         for k in self._ENV_KEYS:
             os.environ.pop(k, None)
             if self._saved[k] is not None:
                 os.environ[k] = self._saved[k]
+        os.environ.pop("OPEN_SECOND_BRAIN_PROMPT_MODE", None)
+        if self._saved.get("OPEN_SECOND_BRAIN_PROMPT_MODE") is not None:
+            os.environ["OPEN_SECOND_BRAIN_PROMPT_MODE"] = self._saved["OPEN_SECOND_BRAIN_PROMPT_MODE"]
 
     def _init(self, bridge, **kwargs):
         provider = OpenSecondBrainMemoryProvider(bridge=bridge)

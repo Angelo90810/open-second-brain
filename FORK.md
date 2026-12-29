@@ -55,6 +55,8 @@ Fork de [itechmeat/open-second-brain](https://github.com/itechmeat/open-second-b
 
 8. **Túmulo de regra apagada na view (`o2b-memory/rules.md`) volta a ler** (2026-12-29). O editor de view grava a remoção como `{ status: "retired" }` sem `retired_at`/`retired_by`/`retired_reason`; o `parseRetiredMeta` exige os três e o `brain query --preference` quebrava com `preference missing field: retired_at`. `storeEntryMeta` agora sintetiza os campos faltantes a partir do relógio (HLC) do registro que aposentou (`retired_reason: user-rejected`, `retired_by: [[o2b-memory/rules.md]]`).
 
+9. **Modo ponteiro: uma linha no system prompt obriga a ler as regras** (2026-12-29). Default agora é `OPEN_SECOND_BRAIN_PROMPT_MODE=pointer`: o `system_prompt_block()` devolve uma única linha (~440 chars) mandando o modelo ler `<vault>/o2b-memory/rules-compact.md` inteiro com `read_file` uma vez na sessão (fallback: `brain_context {"compact": true}`), em vez do digest de ~12.5k chars inline. O arquivo compacto (uma regra por linha, sem id/etiqueta, só a seção Confirmed) é gerado por `%LOCALAPPDATA%/hermes/scripts/o2b-rules-compact.py` a partir do digest da store e regenerado diariamente pelo cron `o2b-hygiene` (não há como driftaar). `OPEN_SECOND_BRAIN_PROMPT_MODE=digest` volta ao corpo inline anterior.
+
 ## Atualizar a partir do upstream
 
 Automático: cron `o2b-upstream-sync` (diário às 9h) roda `scripts/o2b-upstream-sync.sh`, que só publica depois de `tsc` e dos testes TS/Python passarem — falhas herdadas do upstream não bloqueiam, falha nova bloqueia e desfaz.
