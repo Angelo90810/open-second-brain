@@ -61,6 +61,8 @@ Fork de [itechmeat/open-second-brain](https://github.com/itechmeat/open-second-b
 
 11. **Recall por mensagem entrega a regra, não a trilha** (2026-12-29). O `brain_context_pack` injetava o corpo da página da preferência: na era store-only isso é só `## Origin` com listas de wikilinks e `## Retired` com o motivo da rejeição — nada da regra, 4k chars de ruído por mensagem (e a regra vem em `principle`, no frontmatter). `collectCandidates` agora remove as seções-trail (`Origin`, `Recent applications`, `Recent violations`, `Retired`, `Evidence`) e, quando o corpo fica vazio, entrega o `principle`. No provider do Hermes o prefetch também descarta itens de `Brain/retired/` (só carregam trilha + nota de rejeição). `brain_context_pack` do núcleo mantém o comportamento (testes upstream verdes).
 
+12. **Recall por turno: orçamento 400 tokens (era 1024) e botão off** (2026-12-29). Com o modo ponteiro as 79 regras já entram na sessão, então o prefetch vira só rede de segurança: `_PREFETCH_MAX_TOKENS_DEFAULT = 400` e `OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS=off` (ou valor) desliga/muda o gate+pack. Também recriado o `%LOCALAPPDATA%/hermes/scripts/o2b-prefetch-smoke.py` (o runbook citava e não existia): mede `system_block_chars`, `tools`/`tools_chars` e `prefetch_chars` com o provider real.
+
 ## Atualizar a partir do upstream
 
 Automático: cron `o2b-upstream-sync` (diário às 9h) roda `scripts/o2b-upstream-sync.sh`, que só publica depois de `tsc` e dos testes TS/Python passarem — falhas herdadas do upstream não bloqueiam, falha nova bloqueia e desfaz.

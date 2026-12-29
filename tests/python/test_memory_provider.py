@@ -934,6 +934,12 @@ class ProviderLifecycleTests(unittest.TestCase):
             "OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None
         )
         os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = "off"
+        # Fork (2026-12-29): default prefetch budget is now 400 tokens; these
+        # tests assert the upstream 1024 slice, so pin it.
+        self._saved["OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS"] = os.environ.pop(
+            "OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS", None
+        )
+        os.environ["OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS"] = "1024"
 
     def tearDown(self):
         for k in self._ENV_KEYS:
@@ -947,6 +953,11 @@ class ProviderLifecycleTests(unittest.TestCase):
         if self._saved.get("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP") is not None:
             os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = self._saved[
                 "OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"
+            ]
+        os.environ.pop("OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS", None)
+        if self._saved.get("OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS") is not None:
+            os.environ["OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS"] = self._saved[
+                "OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS"
             ]
 
     def _init(self, bridge, **kwargs):

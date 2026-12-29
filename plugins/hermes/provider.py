@@ -178,6 +178,24 @@ SESSION_TRANSCRIPT_FILENAME = "session-transcript.jsonl"
 # because the four-bytes-per-token heuristic that would take is wrong by two
 # to four times on vaults in non-Latin scripts.
 _PREFETCH_MAX_TOKENS = 1024
+# Fork (2026-12-29): the pointer line (OPEN_SECOND_BRAIN_PROMPT_MODE=pointer) already
+# delivers every rule once per session, so the per-turn recall is only a safety net:
+# default 400 tokens (was 1024) and `off` disables the gate + pack entirely.
+_PREFETCH_MAX_TOKENS_ENV = "OPEN_SECOND_BRAIN_PREFETCH_MAX_TOKENS"
+_PREFETCH_MAX_TOKENS_DEFAULT = 400
+
+
+def _prefetch_max_tokens() -> int:
+    raw = os.environ.get(_PREFETCH_MAX_TOKENS_ENV, "").strip()
+    if raw == "":
+        return _PREFETCH_MAX_TOKENS_DEFAULT
+    if raw.lower() in {"off", "none", "0", "false"}:
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return _PREFETCH_MAX_TOKENS_DEFAULT
+    return value if value > 0 else 0
 _PREFETCH_RECEIPT_HOST = "hermes"
 # How `brain_context_pack` reads the turn: order the curated candidates by
 # relevance rather than filtering them, so a natural-language turn spends the
@@ -1223,10 +1241,13 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
             gate_args["session_id"] = sid
         if turn_id:
             gate_args["turn_id"] = turn_id
-        gate = self._structured(self._safe_call("brain_recall_gate", gate_args))
-        if gate.get("retrieve"):
+        tokens = _prefetch_max_tokens()
+        gate = {"retrieve": False}
+        if tokens > 0:
+            gate = self._structured(self._safe_call("brain_recall_gate", gate_args))
+        if tokens > 0 and gate.get("retrieve"):
             pack_args: dict[str, Any] = {
-                "max_tokens": _PREFETCH_MAX_TOKENS,
+                "max_tokens": tokens,
                 "receipt": True,
                 "receipt_host": _PREFETCH_RECEIPT_HOST,
                 "telemetry": True,
