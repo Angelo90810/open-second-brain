@@ -827,6 +827,24 @@ function withShownLinks(
   };
 }
 
+/**
+ * Fork (2026-12-29, recall economy): body sections the store-only pages fill
+ * with evidence links and rejection notes, never with the rule text. A page
+ * whose body holds only these sections (the store-only preference page) has
+ * no note content at all - the caller falls back to `principle`.
+ */
+const TRAIL_SECTION_HEADING = /^#{2,}\s+(Origin|Recent applications|Recent violations|Retired|Evidence)\b/i;
+
+function stripTrailSections(body: string): string {
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of body.split("\n")) {
+    if (/^#{2,}\s/.test(line)) skipping = TRAIL_SECTION_HEADING.test(line);
+    if (!skipping) kept.push(line);
+  }
+  return kept.join("\n").trim();
+}
+
 function collectCandidates(
   vault: string,
   delimitUntrusted: boolean,
@@ -876,7 +894,15 @@ function collectCandidates(
           : null;
       const contextLane = normalizeContextLane(meta["context_lane"]);
       const epistemic = deriveEpistemicStatus(meta);
-      const guarded = guardBrainContextSnippet(body, {
+      // Fork (2026-12-29): preference pages in the store-only era keep the
+      // principle in frontmatter; their body is the Origin/Retired trail,
+      // which is what filled the per-turn recall with wikilink lists and no
+      // rule text. Deliver the body minus every trail section; a page left
+      // with nothing but the trail delivers its principle instead.
+      const contentBody = stripTrailSections(body);
+      const deliveryBody =
+        contentBody.length > 0 ? contentBody : principle.trim() || body;
+      const guarded = guardBrainContextSnippet(deliveryBody, {
         source: { id, path: full, metadata: meta },
         ...(meta["context_safety"] === "trusted-instruction"
           ? { trust: "trusted-instruction" as const }

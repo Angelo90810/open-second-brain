@@ -199,6 +199,51 @@ _CONTEXT_BUDGET_CHARS_ENV = "OPEN_SECOND_BRAIN_CONTEXT_BUDGET_CHARS"
 _COMPACT_DIGEST_ENV = "OPEN_SECOND_BRAIN_COMPACT_DIGEST"
 _PROMPT_MODE_ENV = "OPEN_SECOND_BRAIN_PROMPT_MODE"
 
+# Fork (2026-12-29, tool-surface economy): the 12 brain_* tool schemas cost
+# ~32.5k chars in EVERY request (measured on a 28/12 request dump: tools block
+# 71.4k, brain share 32.5k - nearly half of all tools). Drop the ones the model
+# never needs: the hooks call the bridge directly, and search / pack /
+# telemetry stay reachable by the CLI (`o2b brain ...`) and by brain_context.
+# The 6 kept: brain_feedback, brain_apply_evidence, brain_note,
+# brain_pinned_context, brain_context, brain_board (~12k chars).
+_MEMORY_TOOLS_DROP_ENV = "OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"
+_MEMORY_TOOLS_DROP_DEFAULT = frozenset(
+    {
+        "brain_search",
+        "brain_query",
+        "brain_context_pack",
+        "brain_context_pack_outcome",
+        "brain_recall_gate",
+        "brain_pre_compact_extract",
+    }
+)
+
+
+def _dropped_memory_tools() -> set[str]:
+    """Tool names hidden from the model surface (env override: list or off)."""
+    raw = os.environ.get(_MEMORY_TOOLS_DROP_ENV)
+    if raw is None:
+        return set(_MEMORY_TOOLS_DROP_DEFAULT)
+    value = raw.strip()
+    if value.lower() in {"off", "none", "0", "false"}:
+        return set()
+    return {name.strip() for name in value.split(",") if name.strip()}
+
+
+def _apply_tool_drops(schemas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    drop = _dropped_memory_tools()
+    if not drop:
+        return schemas
+    return [s for s in schemas if s.get("name") not in drop]
+
+
+
+def _is_retired_pack_item(item: dict[str, Any]) -> bool:
+    """Fork (2026-12-29, recall economy): a retired page injects only its origin
+    trail and rejection note - nothing to act on. The Hermes prefetch drops it
+    (active rules stay in the facts lane, now as their principle text)."""
+    path = str(item.get("path") or "").replace("\\", "/")
+    return "/Brain/retired/" in f"/{path}"
 
 def _prompt_mode() -> str:
     """``pointer`` (default): one line urges the model to read the compact rules
@@ -896,7 +941,7 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
         up, live schemas from ``tools/list`` win.
         """
         if self._bridge is None:
-            return static_tool_schemas()
+            return _apply_tool_drops(static_tool_schemas())
         try:
             tools = self._bridge.list_tools()
         except Exception:  # noqa: BLE001 - static fallback rather than a crash
@@ -909,10 +954,11 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
                 self.PROVIDER_NAME,
                 exc_info=True,
             )
-            return static_tool_schemas()
+            return _apply_tool_drops(static_tool_schemas())
         filtered = []
+        drop = _dropped_memory_tools()
         for t in tools:
-            if t.get("name") not in MEMORY_TOOLS:
+            if t.get("name") not in MEMORY_TOOLS or t.get("name") in drop:
                 continue
             # MCP uses "inputSchema"; Hermes adapters expect "parameters"
             if "inputSchema" in t and "parameters" not in t:
@@ -948,6 +994,9 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
         if tool_name not in MEMORY_TOOLS:
             # Enforce the curated surface at execution time, not just discovery.
             raise BridgeError(f"unsupported memory tool: {tool_name}")
+        if tool_name in _dropped_memory_tools():
+            # Fork: the dropped tools are not advertised; keep execution closed too.
+            raise BridgeError(f"memory tool not exposed to the model: {tool_name}")
         forward_args = dict(args or {})
         # Correlation defaults for the outcome POST only. `host` and
         # `session_id` are also READ filters on list/summary, so supplying
@@ -1200,7 +1249,7 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
             if recalled:
                 parts.append(recalled)
                 receipt_id = self._receipt_id(pack)
-                if receipt_id:
+                if receipt_id and "brain_context_pack_outcome" not in _dropped_memory_tools():
                     parts.append(
                         "[O2B context-pack metadata] "
                         + json.dumps(
@@ -1449,7 +1498,9 @@ class OpenSecondBrainMemoryProvider(MemoryProvider):
             return "\n\n".join(
                 str(item.get("body"))
                 for item in (structured.get("items") or [])
-                if isinstance(item, dict) and str(item.get("body") or "").strip()
+                if isinstance(item, dict)
+                and str(item.get("body") or "").strip()
+                and not _is_retired_pack_item(item)
             )
         return OpenSecondBrainMemoryProvider._text(result)
 

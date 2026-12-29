@@ -183,12 +183,23 @@ class ProviderRequiredSurfaceTests(unittest.TestCase):
 
     def setUp(self):
         self._saved = {k: os.environ.pop(k, None) for k in self._ENV_KEYS}
+        # Fork (2026-12-29): upstream surface assertions expect the full curated
+        # set; the fork drops 6 tools by default, so pin the drop off here.
+        self._saved["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = os.environ.pop(
+            "OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None
+        )
+        os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = "off"
 
     def tearDown(self):
         for k in self._ENV_KEYS:
             os.environ.pop(k, None)
             if self._saved[k] is not None:
                 os.environ[k] = self._saved[k]
+        os.environ.pop("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None)
+        if self._saved.get("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP") is not None:
+            os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = self._saved[
+                "OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"
+            ]
 
     def _provider(self, bridge):
         return OpenSecondBrainMemoryProvider(bridge=bridge)
@@ -486,6 +497,16 @@ class ProviderStaticSchemaFallbackTests(unittest.TestCase):
     """Hermes builds its tool routing table BEFORE initialize(); the provider
     must advertise the curated tool set from the very first
     get_tool_schemas() call, not only after the bridge is up."""
+
+    def setUp(self):
+        # Fork (2026-12-29): these tests assert the full upstream surface.
+        self._saved_drop = os.environ.pop("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None)
+        os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = "off"
+
+    def tearDown(self):
+        os.environ.pop("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None)
+        if self._saved_drop is not None:
+            os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = self._saved_drop
 
     def _curated_live_tools(self):
         return [
@@ -909,6 +930,10 @@ class ProviderLifecycleTests(unittest.TestCase):
             "OPEN_SECOND_BRAIN_PROMPT_MODE", None
         )
         os.environ["OPEN_SECOND_BRAIN_PROMPT_MODE"] = "digest"
+        self._saved["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = os.environ.pop(
+            "OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None
+        )
+        os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = "off"
 
     def tearDown(self):
         for k in self._ENV_KEYS:
@@ -918,6 +943,11 @@ class ProviderLifecycleTests(unittest.TestCase):
         os.environ.pop("OPEN_SECOND_BRAIN_PROMPT_MODE", None)
         if self._saved.get("OPEN_SECOND_BRAIN_PROMPT_MODE") is not None:
             os.environ["OPEN_SECOND_BRAIN_PROMPT_MODE"] = self._saved["OPEN_SECOND_BRAIN_PROMPT_MODE"]
+        os.environ.pop("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None)
+        if self._saved.get("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP") is not None:
+            os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = self._saved[
+                "OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"
+            ]
 
     def _init(self, bridge, **kwargs):
         provider = OpenSecondBrainMemoryProvider(bridge=bridge)
@@ -2333,6 +2363,49 @@ class FakeBrainBridgeTests(unittest.TestCase):
         self.assertEqual(bridge.calls, [("brain_query", {"q": "x"})])
         bridge.stop()
         self.assertTrue(bridge.stopped)
+
+
+class ForkToolDropTests(unittest.TestCase):
+    """Fork (2026-12-29): the default model tool surface drops the 6 unused
+    brain tools (32.5k -> 11.3k chars per request); the kept writer/board set
+    stays, and the env override restores the full surface."""
+
+    _DROPPED = {
+        "brain_search",
+        "brain_query",
+        "brain_context_pack",
+        "brain_context_pack_outcome",
+        "brain_recall_gate",
+        "brain_pre_compact_extract",
+    }
+
+    def setUp(self):
+        self._saved = os.environ.pop("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None)
+        self._saved_mode = os.environ.pop("OPEN_SECOND_BRAIN_PROMPT_MODE", None)
+
+    def tearDown(self):
+        os.environ.pop("OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP", None)
+        if self._saved is not None:
+            os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = self._saved
+        os.environ.pop("OPEN_SECOND_BRAIN_PROMPT_MODE", None)
+        if self._saved_mode is not None:
+            os.environ["OPEN_SECOND_BRAIN_PROMPT_MODE"] = self._saved_mode
+
+    def test_default_surface_drops_the_unused_six(self):
+        provider = OpenSecondBrainMemoryProvider(bridge=FakeBrainBridge())
+        names = {s["name"] for s in provider.get_tool_schemas()}
+        self.assertEqual(names, set(MEMORY_TOOLS) - self._DROPPED)
+
+    def test_dropped_tool_is_not_executable(self):
+        provider = OpenSecondBrainMemoryProvider(bridge=FakeBrainBridge())
+        with self.assertRaises(BridgeError):
+            provider.handle_tool_call("brain_search", {"query": "x"})
+
+    def test_env_off_restores_full_surface(self):
+        os.environ["OPEN_SECOND_BRAIN_MODEL_TOOLS_DROP"] = "off"
+        provider = OpenSecondBrainMemoryProvider(bridge=FakeBrainBridge())
+        names = {s["name"] for s in provider.get_tool_schemas()}
+        self.assertEqual(names, set(MEMORY_TOOLS))
 
 
 if __name__ == "__main__":
