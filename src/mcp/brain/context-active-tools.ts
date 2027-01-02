@@ -1,15 +1,15 @@
 import { defaultConfigPath } from "../../core/config.ts";
 /**
- * `brain_context` (task 3.19): the active-digest regeneration the agent
- * context opens with, with the standing-rules and scoped-rules blocks it
- * renders and the counts it reports. Split from `context-tools.ts`;
+ * `brain_context` (task 3.19): the answer the agent context opens with, and
+ * the standing-rules and scoped-rules blocks it renders. The digest and its
+ * choice by project come from `context-digest.ts`. Split from `context-tools.ts`;
  * registration happens through that module's registry, which preserves
  * the public CONTEXT_TOOLS surface.
  */
 
 import { MissingOperationError } from "../../core/paths/index.ts";
-import { processDirsEnv, loadVaultPathField } from "../../core/runtime/index.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { loadSessionRole, loadVaultPathField, processDirsEnv } from "../../core/runtime/index.ts";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { brainDirsOf, brainStandingRulesPath } from "../../core/brain/paths.ts";
 import {
@@ -38,11 +38,10 @@ import { callerLinkConfigPaths, readDeviceId, resolveDeviceId } from "../../core
 import type { BrainConfig } from "../../core/brain/types.ts";
 import { openRules } from "../../core/rules/index.ts";
 import { budgetActiveBody } from "../../core/rules/active-budget.ts";
-import type { RegenerateActiveResult } from "../../core/rules/index.ts";
 import { computeMaintenanceOverdueFlag } from "../../core/delivery/status.ts";
-import { GATE_MODE } from "../../core/integrity/index.ts";
+import { type LogReading, openLogReading } from "../../core/audit/log-days.ts";
+import { withVerifiedOnceAsync } from "../../core/store/verified-prefixes.ts";
 import { readerRequestRuns, TRANSPORT_REACH } from "../../core/paths/index.ts";
-import { parseFrontmatter, parseFrontmatterText } from "../../core/vault.ts";
 import { withoutPrivateParts } from "../../core/redactor.ts";
 import {
   purposeLine,
@@ -50,7 +49,6 @@ import {
   readVaultPurpose,
   type VaultInstructionReach,
 } from "../../core/brain/vault-instruction-file.ts";
-import { readPinnedContext } from "../../core/delivery/pinned.ts";
 import { VaultUnexaminableError } from "../../core/fs/index.ts";
 import { openPulse } from "../../core/pulse/index.ts";
 import { openMaintenance } from "../../core/maintenance/index.ts";
@@ -61,23 +59,22 @@ import {
   type ServerContext,
   type VaultMissing,
   type VaultUnreachable,
-  openRulePolicy,
 } from "../tool-contract.ts";
 import { pageTextAt } from "../../core/sources/provenance/reach-read.ts";
 import type { ArtifactRefView } from "../../core/brain/artifact-ref-view.ts";
 import { reachView } from "../../core/sources/reach-view.ts";
-import { deliveryView, requestRefView, rulesShown } from "./reach-events.ts";
-import { readableAtContextReach, readableAtContextReachOrUndefined } from "./reach-readable.ts";
+import { deliveryView } from "./reach-events.ts";
+import { readableAtContextReach } from "./reach-readable.ts";
 import { holdsDeviceRoot, pathsForCaller, toolPath } from "./device-path.ts";
+import type { BrainContextCounts, ContextScope } from "./context-digest.ts";
 import {
   appendPinnedToContextContent,
-  serializePinnedContext,
-  shapedPinnedContent,
+  openingPinned,
+  pinnedFacts,
+  shapedPinned,
 } from "./context-pinned-tools.ts";
 
-export type BrainContextCounts = RegenerateActiveResult["counts"];
-
-export const EMPTY_CONTEXT_COUNTS: BrainContextCounts = {
+const EMPTY_CONTEXT_COUNTS: BrainContextCounts = {
   confirmed: 0,
   quarantine: 0,
   retired_recent: 0,
@@ -85,11 +82,11 @@ export const EMPTY_CONTEXT_COUNTS: BrainContextCounts = {
 };
 
 /**
- * The pulse block of the server's group, or "" with the name of the member
- * on standard error when the board lacks an operation: the rules of the
- * answer never wait for the board.
+ * The pulse block of the server's group: "" in a declared child session, and "" with
+ * the member's name on standard error when the board lacks an operation (no wait for it).
  */
 async function pulseBlockOf(ctx: ServerContext, vault: string | null): Promise<string> {
+  if ((await loadSessionRole()).isChildSession()) return "";
   const { pulseViewOperations } = await openMaintenance().pulse();
   const { pulseSessionBlock } = await openPulse().block();
   try {
@@ -132,20 +129,42 @@ async function pulseBlockOf(ctx: ServerContext, vault: string | null): Promise<s
  *   - Brain/ present, active.md fresh  → idempotent regenerate leaves an
  *                                        equal body on disk; the on-disk
  *                                        body is returned verbatim.
+ *
+ * The rules are those of the caller's project, or with `scope` `all` those of
+ * every project (`context-digest.ts`); the file always keeps them all.
+ *
+ * On a store-only machine the maintenance flag and the digest take their
+ * events from one reading of the log, and no line of the store is verified
+ * twice. Both belong to this call alone: nothing is kept for the next one,
+ * on disk or in the process.
  */
 export async function toolBrainContext(
   ctx: ServerContext,
   args: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
+  const scope = (await import("./context-digest.ts")).coerceContextScope(args);
+  // Fork knobs (2026-12-29): `max_chars` fits the digest through the same
+  // injection-budget ladder the SessionStart hook uses; `compact` drops the
+  // id and (scope, confidence) tag of every confirmed rule first.
   const maxCharsArg = (args ?? {})["max_chars"];
   const maxChars =
     typeof maxCharsArg === "number" && Number.isFinite(maxCharsArg) && maxCharsArg >= 500
       ? Math.floor(maxCharsArg)
       : null;
   const compact = (args ?? {})["compact"] === true;
+  return withVerifiedOnceAsync(() =>
+    assembleContext(ctx, openLogReading(), scope, { maxChars, compact }),
+  );
+}
+
+/** The answer, its log readers served from `reading` and no other call's. */
+async function assembleContext(
+  ctx: ServerContext,
+  reading: LogReading,
+  scope: ContextScope,
+  fork: { maxChars: number | null; compact: boolean } = { maxChars: null, compact: false },
+): Promise<Record<string, unknown>> {
   const { compiledDigestPath, digestsRenderedOnDemand } = await openRules().digests();
-  const { regenerateActive, readerNarrowsActive, renderActiveForReader } =
-    await openRules().digests();
   const { vaultPathField } = await loadVaultPathField();
   // `null` on a server with no vault (design D14): the digest renders from
   // the store's folds into the device-local cache, and there is no vault
@@ -189,11 +208,7 @@ export async function toolBrainContext(
       content: prependBlock(standing.text, prependBlock(scoped?.text ?? "", "")),
       counts: EMPTY_CONTEXT_COUNTS,
       generated_at: null,
-      pinned: serializePinnedContext(ctx, {
-        path: join(dirs.brain, "pinned.md"),
-        present: false,
-        content: "",
-      }),
+      pinned: { present: false, path: "store:shared/pinned", absolute_path: "store:shared/pinned" },
       maintenance_overdue: null,
       error: err.message,
       pulse,
@@ -201,7 +216,7 @@ export async function toolBrainContext(
       ...scopedRulesField(scoped),
     };
   }
-  const pinned = readPinnedContext(vault, ctx.configPath);
+  const pinned = await openingPinned(ctx);
   // The request's delivery binding, resolved ONCE and used for the active
   // body AND the pinned scratchpad beside it (delivery-trust, lane A): one
   // frontmatter cache serves the whole assembly, instead of the pinned
@@ -214,7 +229,7 @@ export async function toolBrainContext(
   const reach = contextReach(ctx);
   const atReach: { readonly refs?: ArtifactRefView } =
     reach === TRANSPORT_REACH.local ? {} : { refs: reachView(vault, reach) };
-  const maintenanceOverdue = computeMaintenanceOverdueFlag(vault, atReach);
+  const maintenanceOverdue = computeMaintenanceOverdueFlag(vault, { ...atReach, reading });
 
   // The operator's standing rules, resolved before anything else this
   // surface assembles - INCLUDING the no-Brain return below. `brain_context`
@@ -243,10 +258,7 @@ export async function toolBrainContext(
       content: prependBlock(standing.text, prependBlock(scoped?.text ?? "", "")),
       counts: EMPTY_CONTEXT_COUNTS,
       generated_at: null,
-      pinned: serializePinnedContext(ctx, pinned, undefined, undefined, {
-        shapeBody: true,
-        delivery,
-      }),
+      pinned: pinnedFacts(ctx, pinned),
       maintenance_overdue: maintenanceOverdue,
       pulse,
       ...standingRulesField(ctx, standing),
@@ -254,101 +266,16 @@ export async function toolBrainContext(
     };
   }
 
-  let counts: BrainContextCounts = EMPTY_CONTEXT_COUNTS;
-  let error: string | undefined;
-  const policy = await openRulePolicy();
-  const readOnly = readerRequestRuns();
-  try {
-    // The SHARED file is regenerated unscoped, always. `active.md` is one
-    // file for the whole vault - injected into every agent's SessionStart
-    // by `hooks/active-inject.ts` and regenerated unscoped by the
-    // `o2b://preferences/active` resource - so narrowing the WRITE to this
-    // caller would make it thrash and could drop an agent's own memories
-    // from its session start (context-integrity-gates, A3).
-    if (!readOnly) {
-      counts = regenerateActive(vault, {
-        policy,
-        configPath: ctx.configPath ?? defaultConfigPath(),
-      }).counts;
-    }
-  } catch (err) {
-    error = (err as Error)?.message ?? String(err);
-  }
-
-  // After a successful regenerateActive, active.md is guaranteed to
-  // exist (the function either wrote it or confirmed an equal body
-  // already on disk). A read failure here is an unrelated filesystem
-  // race, not a missing-file branch — handle it in the same `error`
-  // slot the regenerate failure uses.
-  let content = "";
-  let generatedAt: string | null = null;
-  if (!error && !readOnly) {
-    try {
-      content = readFileSync(activePath, "utf8");
-      const [meta] = parseFrontmatter(activePath);
-      const v = meta["generated_at"];
-      if (typeof v === "string" && v.trim().length > 0) {
-        generatedAt = v;
-      }
-    } catch (err) {
-      error = (err as Error)?.message ?? String(err);
-      content = "";
-      generatedAt = null;
-    }
-  }
-  // What this ONE caller is handed, not what is on disk, answers at its
-  // reach and under the owner gate. This surface takes no arguments, so
-  // `ServerContext.agentName` is its only source of identity and the
-  // minted reach its only source of distance. A preference or retired
-  // record the caller cannot read is absent from its digest - principle,
-  // counts and most-applied entry alike. A local caller with no enforced
-  // owner scope keeps the file's own bytes; any other caller gets the
-  // reader render, decided on its reach rather than on what is withheld,
-  // and stamped with the generation already on disk. A token that may only
-  // read always gets the render: nothing above brought the file up to date.
-  if (!error) {
-    let isNarrowed = true;
-    try {
-      const configPath = ctx.configPath ?? defaultConfigPath();
-      // The name of the caller may be what cannot be read below: with an
-      // enforced owner scope it could be anyone.
-      const gate = policy.loadIntegrityConfigSafe(vault, configPath).owner_scope_delivery;
-      isNarrowed = contextReach(ctx) !== TRANSPORT_REACH.local || gate === GATE_MODE.fail;
-      const readable = readableAtContextReachOrUndefined(ctx);
-      // With a vault the uses are judged by the owner gate too, as in
-      // `brain_query`; with none every page is a store record.
-      const judge = atReach.refs !== undefined && vault !== null ? requestRefView(ctx) : null;
-      const refs = judge ?? atReach.refs;
-      const reader = {
-        policy,
-        ...(readable !== undefined ? { readable } : {}),
-        restricted: contextReach(ctx) !== TRANSPORT_REACH.local,
-        ...(refs === undefined ? {} : { refs, ...(await rulesShown(false, refs, vault)) }),
-        ...(ctx.agentName !== undefined ? { agentScope: ctx.agentName } : {}),
-      };
-      isNarrowed = readerNarrowsActive(vault, reader, configPath);
-      if (readOnly) {
-        const render = renderActiveForReader(vault, { ...reader, unrefreshed: true }, configPath);
-        content = render.document;
-        counts = render.counts;
-        const stamp = parseFrontmatterText(content)[0]["generated_at"];
-        if (typeof stamp === "string" && stamp.trim().length > 0) generatedAt = stamp;
-      } else if (isNarrowed) {
-        const narrowed = renderActiveForReader(vault, reader, configPath);
-        content = narrowed.document;
-        counts = narrowed.counts;
-      }
-    } catch (err) {
-      error = (err as Error)?.message ?? String(err);
-      // What was read above is the file of every reader, which one with a digest
-      // of its own may not see. Any other keeps it beside the error.
-      if (isNarrowed) {
-        content = "";
-        counts = EMPTY_CONTEXT_COUNTS;
-        generatedAt = null;
-      }
-    }
-  }
+  const { chooseFor, digestForCaller } = await import("./context-digest.ts");
+  const digest = await digestForCaller(ctx, { vault, reading, activePath, ...atReach });
+  const { generatedAt, error } = digest;
+  const counts = digest.counts ?? EMPTY_CONTEXT_COUNTS;
+  // A digest that could not be read is answered as it is: nothing is chosen from it.
+  const chosen = error === undefined ? await chooseFor(ctx, vault, scope, digest.content) : null;
+  let content = chosen?.content ?? digest.content;
+  // Fork knobs (see toolBrainContext): applied to the rule text before the fence.
+  if (fork.compact && content.length > 0) content = compactDigestText(content);
+  if (fork.maxChars !== null) content = budgetActiveBody(content, fork.maxChars);
 
   // Constitution first, then the scoped rules, then the memory body -
   // and the body is shaped BEFORE the assembly (delivery-trust, lane A):
@@ -359,17 +286,18 @@ export async function toolBrainContext(
   // An unfetchable body has nothing to fence: the pinned scratchpad's
   // shaper skips empty bodies, and the main body answers the same way
   // instead of wrapping an empty block in the fence.
-  // Fork knob (2026-12-29): an explicit `max_chars` fits the digest through
-  // the same injection-budget ladder the SessionStart hook uses, notice included.
-  // `compact` drops the id and the (scope, confidence) tag of every confirmed
-  // rule first, so the whole rule set fits a smaller budget.
-  if (compact && content.length > 0) content = compactDigestText(content);
-  if (maxChars !== null) content = budgetActiveBody(content, maxChars);
   if (content.length > 0) {
     content = delivery.shape(content, `${BRAIN_ROOT_REL}/${BRAIN_ACTIVE_FILE}`);
   }
+  // The product's own line, outside the fence of the stored text.
+  if (chosen !== null && chosen.line !== "") {
+    content = `${content.trimEnd()}${content === "" ? "" : "\n\n"}${chosen.line}\n`;
+  }
   content = prependBlock(standing.text, prependBlock(scoped?.text ?? "", content));
-  content = appendPinnedToContextContent(content, shapedPinnedContent(ctx, pinned, delivery));
+  content = appendPinnedToContextContent(
+    content,
+    shapedPinned(ctx, pinned, pinned.delivered, delivery),
+  );
 
   // Optional vault-root instruction file (v0.10.17). Absent file =
   // field omitted so hosts that strip unknown fields stay
@@ -405,14 +333,12 @@ export async function toolBrainContext(
     present: true,
     active_path: activePath,
     content,
-    counts,
+    counts: chosen?.counts(counts) ?? counts,
     generated_at: generatedAt,
-    pinned: serializePinnedContext(ctx, pinned, undefined, undefined, {
-      shapeBody: true,
-      delivery,
-    }),
+    pinned: pinnedFacts(ctx, pinned),
     maintenance_overdue: maintenanceOverdue,
     ...(error ? { error } : {}),
+    ...(chosen === null ? {} : { rules: chosen.facts }),
     pulse,
     ...standingRulesField(ctx, standing),
     ...scopedRulesField(scoped),
@@ -605,7 +531,7 @@ export function prependBlock(block: string, content: string): string {
  * answer is byte-identical whether or not any scoped file exists.
  *
  * The identity comes from {@link ServerContext.ruleScope} and the device
- * id; no argument of this tool can name it (the tool takes none).
+ * id; no argument of this tool can name it.
  */
 export function readScopedBlock(ctx: ServerContext): ScopedRules | null {
   if (contextReach(ctx) !== TRANSPORT_REACH.local) return null;
